@@ -51,6 +51,35 @@ final class Orchard_Object_Plugin {
 		return $cache instanceof Orchard_Object_Cache ? $cache : null;
 	}
 
+	public static function limit_revision_comparison( $query ) {
+		$parent = (int) $query->get( 'post_parent' );
+		if ( 'revision' !== $query->get( 'post_type' ) || $parent <= 0
+			|| 'inherit' !== $query->get( 'post_status' ) || 'DESC' !== $query->get( 'order' )
+			|| 'date ID' !== $query->get( 'orderby' ) || -1 !== (int) $query->get( 'posts_per_page' )
+			|| $query->get( 'post__in' ) || $query->get( 'fields' ) || ! self::active() ) {
+			return;
+		}
+
+		// Only core's save-time comparison needs this shortcut. The editor and retention queries need the full history.
+		$stack = array_column( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 18 ), 'function' );
+		$frame = array_search( 'wp_get_post_revisions', $stack, true );
+		if ( false === $frame || 'wp_save_post_revision' !== ( $stack[ $frame + 1 ] ?? '' ) ) {
+			return;
+		}
+
+		// Match core's latest non-autosave selection, including its date/ID tie-break.
+		global $wpdb;
+		$latest = $wpdb->get_var( $wpdb->prepare(
+			"SELECT ID FROM $wpdb->posts WHERE post_parent = %d AND post_type = 'revision'
+			 AND post_status = 'inherit' AND BINARY post_name LIKE %s ORDER BY post_date DESC, ID DESC LIMIT 1",
+			$parent, '%' . $wpdb->esc_like( $parent . '-revision' ) . '%'
+		) );
+		if ( '' === $wpdb->last_error ) {
+			$query->set( 'post__in', array( (int) $latest ) );
+			$query->set( 'posts_per_page', 1 );
+		}
+	}
+
 	public static function issue(): string {
 		$cache = self::active();
 		return $cache ? $cache->health() : 'The Orchard object-cache.php drop-in is inactive.';

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orchard Object Cache
  * Description: Persistent WordPress object caching with PhpRedis, URL-aware prefetch, optional compression and hourly analytics.
- * Version: 1.3.8
+ * Version: 1.3.9
  * Requires at least: 6.1
  * Requires PHP: 8.0
  * Network: true
@@ -29,6 +29,7 @@ if ( defined( 'ABSPATH' ) ) {
 	add_filter( 'site_status_tests', array( Plugin::class, 'site_tests' ) );
 	add_filter( 'debug_information', array( Plugin::class, 'debug_info' ) );
 	add_action( 'init', array( Plugin::class, 'prefetch' ), 1 );
+	add_action( 'pre_get_posts', array( Plugin::class, 'limit_revision_comparison' ) );
 	add_action( 'pre_get_posts', array( Plugin::class, 'prime_main_query' ), PHP_INT_MAX );
 	add_filter( 'template_include', array( Plugin::class, 'learn_route' ), 1 );
 	add_action( 'shutdown', array( Plugin::class, 'record' ), PHP_INT_MAX );

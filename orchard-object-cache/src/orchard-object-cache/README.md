@@ -41,6 +41,8 @@ Multisite global groups share values across blogs. Other groups have separate bl
 
 Allow EVALSHA, EVAL, GET, GETRANGE, MGET, SET, SCAN, HGET, HMGET, HSET, HDEL, HGETALL, HINCRBY, HLEN, HKEYS, HSTRLEN, PTTL, UNLINK and EXPIRE on the Orchard namespace. Redis 7.4+ also uses HEXISTS, HEXPIRE, HPTTL, HPEXPIRETIME, HPEXPIREAT, PEXPIRETIME and PERSIST. Allow AUTH and SELECT as required by the connection. Restrict Redis write access to trusted applications because WordPress cache values can contain serialized PHP objects.
 
+When WordPress saves a post, Orchard limits the revision comparison to the latest non-autosave revision. This keeps large revision histories out of Redis during ordinary saves. WordPress continues to manage revision browsing and retention.
+
 ### Upgrading
 
 For a WP-CLI upgrade, run `wp plugin install /path/to/orchard-object-cache.zip --force`, then run `wp plugin activate orchard-object-cache` in a fresh command if needed. The fresh process loads the updated activation code.
