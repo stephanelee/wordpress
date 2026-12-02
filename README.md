@@ -1,5 +1,7 @@
 # WordPress plugins
 
+Both plugin projects live in [plugins/](plugins/). Each contains its WordPress plugin files in `src/` and its installable ZIP in `releases/`.
+
 ## Orchard Page Cache
 
 Orchard stores public WordPress pages on disk and refreshes affected pages when content changes. It supports optional Cloudflare edge caching and lazy loading of images and videos. Signed-in visitors and pages containing WordPress security tokens bypass the shared page cache.
@@ -8,7 +10,7 @@ Orchard stores public WordPress pages on disk and refreshes affected pages when 
 
 Requires single-site WordPress 6.5+ and PHP 7.4+.
 
-1. [Download Orchard Page Cache 1.2.7 (ZIP)](https://github.com/stephanelee/wordpress/raw/refs/heads/main/orchard-page-cache/releases/orchard-page-cache-1.2.7.zip).
+1. [Download Orchard Page Cache 1.2.7 (ZIP)](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.7.zip).
 2. In WordPress, open **Plugins → Add Plugin → Upload Plugin**, select the ZIP, click **Install Now**, then **Activate Plugin**.
 3. Open **Settings → Orchard Page Cache** to configure caching and check Cloudflare status.
 
@@ -18,7 +20,7 @@ WordPress creates the plugin folder during installation. On activation, Orchard 
 
 Request the same public page twice directly from the origin, using a normal GET with no cookies or query string. Check the `X-Orchard-Cache` response header. For a cold, cacheable page, the first request returns `MISS` when Orchard stores it. The second returns `HIT` (or `EARLY-HIT` if early delivery is enabled). If Cloudflare serves the page, `CF-Cache-Status: HIT` confirms an edge hit and the accompanying Orchard header reflects the request that filled Cloudflare’s cache.
 
-[Installation and settings guide](orchard-page-cache/src/orchard-page-cache/README.md) · [Plugin source](orchard-page-cache/src/orchard-page-cache/)
+[Installation and settings guide](plugins/orchard-page-cache/src/orchard-page-cache/README.md) · [Plugin source](plugins/orchard-page-cache/src/orchard-page-cache/)
 
 ## Orchard Object Cache
 
@@ -26,4 +28,4 @@ Orchard Object Cache stores WordPress objects in Redis between requests. It supp
 
 Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+, and a standalone Redis 6.0+ server. Configure the Redis connection before activating the plugin.
 
-[Download Orchard Object Cache 1.3.9 (ZIP)](https://github.com/stephanelee/wordpress/raw/refs/heads/main/orchard-object-cache/releases/orchard-object-cache-1.3.9.zip) · [Installation and settings guide](orchard-object-cache/src/orchard-object-cache/README.md)
+[Download Orchard Object Cache 1.3.9 (ZIP)](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-object-cache/releases/orchard-object-cache-1.3.9.zip) · [Installation and settings guide](plugins/orchard-object-cache/src/orchard-object-cache/README.md)

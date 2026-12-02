@@ -1,3 +1,3 @@
 /tests/
-/orchard-object-cache/tests/
-/orchard-page-cache/tests/
+/plugins/orchard-object-cache/tests/
+/plugins/orchard-page-cache/tests/
