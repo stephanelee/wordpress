@@ -4,7 +4,9 @@ Both plugin projects live in [plugins/](plugins/). Each contains its WordPress p
 
 ## Orchard Page Cache
 
-Orchard stores public WordPress pages on disk and refreshes affected pages when content changes. It supports optional Cloudflare edge caching and lazy loading of images and videos. Signed-in visitors and pages containing WordPress security tokens bypass the shared page cache.
+Orchard stores public WordPress pages on disk and refreshes affected pages when content changes. It supports lazy loading of images and videos. Signed-in visitors and pages containing WordPress security tokens bypass the shared page cache.
+
+We recommend Cloudflare CDN with Orchard Page Cache to serve public assets and eligible public pages near visitors. [Cloudflare setup and API token instructions](plugins/orchard-page-cache/install.md)
 
 ### Install
 
@@ -25,8 +27,6 @@ Request the same public page twice directly from the origin, using a normal GET 
 ## Orchard Object Cache
 
 Orchard Object Cache stores WordPress objects in Redis between requests. It supports URL-aware prefetching, optional compression, and hourly performance metrics and site-wide Redis memory usage in Settings.
-
-We recommend Cloudflare CDN for public assets alongside Orchard Object Cache. For public HTML caching and automatic Cloudflare purges, pair it with Orchard Page Cache. [Cloudflare setup and API token instructions](plugins/orchard-object-cache/install.md)
 
 Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+, and a standalone Redis 6.0+ server. Configure the Redis connection before activating the plugin.
 
