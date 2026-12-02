@@ -1,0 +1,170 @@
+# Orchard Page Cache
+
+Orchard stores rendered public WordPress pages on disk. In normal mode WordPress resolves the request and runs its redirect hooks. A disk hit skips theme rendering. Reviewed uniform public URLs can use the optional early reader. Cloudflare HTML caching is optional and ships disabled.
+
+## Installation
+
+Requires single-site WordPress 6.5+ and PHP 7.4+. Disable any existing full-page cache before activating Orchard.
+
+1. Download the [Orchard Page Cache ZIP](https://github.com/stephanelee/wordpress/raw/refs/heads/main/orchard-page-cache/releases/orchard-page-cache-1.2.7.zip).
+2. In WordPress, open **Plugins → Add Plugin → Upload Plugin**. Select the ZIP, then click **Install Now → Activate Plugin**.
+
+WordPress creates the plugin folder. Orchard creates its cache folder on activation. Open **Settings → Orchard Page Cache** to change the defaults.
+
+### Optional cache check
+
+Request the same public permalink twice through the origin, with a regular GET, no cookies and no request cache-control headers. Look at `X-Orchard-Cache`. A successful write reports `MISS`, then the second visit reports `HIT`. A request with a cookie should report `BYPASS`. Browsers often send a cache-control directive on forced reload, which also produces a bypass.
+
+For example, set `page_url` to a public page on your installation and run:
+
+```sh
+ua='Orchard-Cache-Check/1.0'
+page_url='https://www.example.com/about/'
+curl -sS -A "$ua" -D - -o /dev/null "$page_url"
+curl -sS -A "$ua" -D - -o /dev/null "$page_url"
+curl -sS -A "$ua" -D - -o /dev/null -H 'Cookie: test=1' "$page_url"
+```
+
+## Storage and invalidation
+
+The default disk lifetime of **0** keeps valid pages until a relevant change or manual purge. Set a lifetime of 1 to 86,400 seconds for automatic expiry. Upgrades preserve the configured lifetime. Use **Clear all cached pages** after editing template files directly. Media optimization is enabled by default.
+
+Orchard prepares `WP_CONTENT_DIR/orchard-page-cache/<site>/disk_cache/` on activation and again when a cache write needs it. For a site whose home URL is `https://www.example.com/`, the directory is `wp-content/orchard-page-cache/www.example.com/disk_cache/`. The site name comes from the configured home URL. A nonstandard port adds `@<port>`, and a home URL in a subdirectory adds `+` and the first 24 hexadecimal characters of the directory path's SHA-256 digest. IPv6 addresses and very long site names use filesystem-safe identifiers.
+
+Each 64-character `.html` filename is the SHA-256 checksum of its complete HTML response. The file contains the exact response bytes, including whitespace. A separate JSON manifest records the body checksum, content type and time for a particular request key. Orchard publishes the body with a same-directory rename, then atomically replaces the manifest. A missing, expired, damaged or incomplete entry renders normally. The site also renders normally when storage preparation or a write fails.
+
+**Web server access.** Keep the cache tree inaccessible through HTTP. The initializer installs a complete Apache deny rule at `wp-content/orchard-page-cache/.htaccess` before publishing pages. Apache must honor authorization directives in that directory. Existing custom configuration is preserved. Orchard declines storage if a different `.htaccess` at the cache root, site or leaf could change access, or if a generated directory is a symbolic link or writable by group/other users. Set up the web server's equivalent denial for servers that ignore `.htaccess`. For Nginx, put this location in the site's server block, adapt the URL prefix if the public content directory differs, and reload the checked configuration:
+
+```nginx
+location ^~ /wp-content/orchard-page-cache/ {
+    deny all;
+}
+```
+
+Verify the denial by requesting a **known existing** cached HTML filename via its public URL. Expect a denial such as 403 or a deliberately configured 404. If your hosting configuration cannot block direct access, define `ORCHARD_CACHE_DIR` in `wp-config.php` as an absolute PHP-writable parent outside all served paths, such as `define( 'ORCHARD_CACHE_DIR', '/srv/private/wordpress-cache' );`. An explicit parent is a trusted administrator choice. Orchard resolves that parent to its real filesystem location, then uses its private per-installation `orchard-<digest>/disk_cache/` child. Its Apache guard is inside that installation directory.
+
+**Prepare storage independently.** With WordPress bootstrapped, load only the plugin's `storage.php` and call `orchard_page_cache_prepare_directory()`. It returns the absolute fallback directory on success and `false` on failure. This entry point registers no hooks and does not activate Orchard. For a conventional installation, run this command as the site's PHP service user from the WordPress root:
+
+```sh
+wp eval 'require_once WP_PLUGIN_DIR . "/orchard-page-cache/storage.php"; $path = orchard_page_cache_prepare_directory(); if ($path === false) { WP_CLI::error("Storage preparation failed."); } WP_CLI::line($path);'
+```
+
+On upgrade from 1.0.0, normal requests build fresh HTML entries. The previous `.page` files in the installation's old private directory become eligible for cleanup after their retention period. Existing `ORCHARD_CACHE_DIR` values keep their configured parent and per-installation child. On multiple origin hosts use consistent site settings, salts and an object cache that propagates option changes to every host. Each host may keep its own page files.
+
+## Targeted purging and warming
+
+Publishing, editing, moving, hiding, or removing a public post invalidates its old and new permalinks, the home and posts indexes, its public post-type archive, applicable author/date archives, and taxonomy archives including ancestor terms. Orchard indexes split article sections such as `/article/2/`, archive pages, and comment pages by their parent URL before caching them. Edits invalidate and queue purges for those exact child URLs. An approved comment or a change to its visibility refreshes the associated post and listing URLs. A private draft edit leaves unrelated pages and the Cloudflare zone intact. For custom listing blocks that depend on a post, append their URLs using the `orchard_page_cache_related_urls` filter.
+
+Each affected URL gets a new revision. Unrelated pages keep their disk entries. Editing or deleting a public taxonomy term changes the site-wide revision because articles, menus and listings can display it. Menus, themes, widgets, common presentation settings and the manual clear also use a site-wide revision. Full clears also purge the **entire Cloudflare zone**, including other hostnames and static assets, if edge caching is enabled. A custom integration can call `orchard_page_cache_invalidate_urls( $affected_urls, $public_urls_to_warm )` with canonical absolute URLs after a write, or `orchard_page_cache_invalidate()` for a site-wide change.
+
+Normal WordPress delivery keeps up to 16 response-header and locale variants per URL revision. Orchard checks the full fingerprint before serving a variant. When all slots are occupied, additional variants render dynamically. Early delivery and shared CDN caching still require uniform routes.
+
+Hourly maintenance reclaims up to 250 obsolete URL metadata records per pass, including entries from the previous format. It also removes expired or superseded manifests and unreferenced bodies after an hour of write-race protection. A current manifest with disk TTL 0 survives cleanup regardless of age. Deactivation removes recognized entries and scheduled hooks, and retains the protected directory.
+
+Automatic warming queues affected public URLs and optionally recent public visits (up to 24 URLs from the previous day). The queue holds up to 100 URLs. Workers send three cookie-free GETs per run by default, configurable from one to eight. They wait for outstanding Cloudflare purges, follow no redirects, and retry temporary failures up to three times. **Warm public pages now** seeds the homepage, recent posts and applicable recent visits, and continues in bounded cron batches even with automatic warming off. The settings screen shows queue counts and the latest result. A fetched dynamic page can remain uncached. Set up a system runner for WordPress cron if normal WP-Cron is disabled.
+
+## Recommended cache profile
+
+In **Settings → Orchard Page Cache**, click **Apply recommended cache profile** to apply the following values to an existing or fresh installation.
+
+| Setting | Profile |
+| --- | --- |
+| Disk page lifetime | 0, until purge |
+| Cloudflare HTML / browser HTML | 31,536,000 / 60 seconds |
+| Public CSS and JS / media | 2,592,000 / 31,536,000 seconds |
+| Warming | Affected pages and recent public URLs |
+| Images | JavaScript source deferral for all eligible images. The fixed-skip count of 2 applies only when that mode is enabled. |
+| Video, iframe and background deferral | Off |
+| Guest token refresh | Off |
+| Stale-while-revalidate and minification | Off. Orchard serves fresh entries and preserves the source markup outside its media/form features. |
+
+The profile retains your URL exclusions, approved cookie names, early route list, current Cloudflare edge switch, credentials, manually configured or managed Cloudflare rules and static-server/early-delivery opt-ins. It adds the observed private cookie families to any existing exclusion list. On a fresh installation, configure the Cloudflare and static-server sections separately to enable those parts of the profile.
+
+## Pages that stay dynamic
+
+Orchard accepts cookie-free anonymous GET requests to public canonical host/scheme paths. It caches complete 200 HTML documents up to 2 MiB. Query strings, encoded or dotted paths, conditional and range requests, logins, admin, REST, previews, feeds, search, carts, checkout, password-protected posts and common account routes stay dynamic. Redirects, streams, late or private response headers, cookies, unsupported Vary headers, and WordPress's `DONOTCACHEPAGE` flag also cause a bypass. All bypasses that reach the template handler request private, no-store delivery.
+
+Pages that generate guest nonces stay dynamic even when a script encodes the token. Core prepares some nonce-bearing scripts on every page. Orchard allows their registration, then checks the rendered HTML for nonce fields, scripts and token values. This conservative check can also bypass pages with unrelated ten-character hexadecimal identifiers.
+
+Add private paths or paths that vary by visitor to **Excluded paths**, one per line. For example, `/members` excludes both `/members` and `/members/profile`. Use the full URL path for subdirectory installs. A line containing `/` excludes the entire site. Exclude pages that rely on IP, language headers, custom request headers, server-side sessions, random tokens or device-specific output. Exclude each such route at the edge as well.
+
+For conditional exclusions, use a small site plugin or a theme hook that runs before template rendering:
+
+```php
+add_filter( 'orchard_page_cache_bypass', function ( $bypass, $path ) {
+    return $bypass || is_page_template( 'regional-offers.php' );
+}, 10, 2 );
+```
+
+**Selective cookies.** Cookie-bearing requests bypass by default. The exact-name allowlist applies only to cookies you verified cannot change page content. Every incoming cookie must match the list and a simple scalar format. Built-in login, session, authorization, cart, customer, comment and token names retain their bypass. You can add exact exclusions or a trailing `*` for a prefix. The recommended cache profile adds `comment_*`, `woocommerce_*`, `wordpress*`, `xf_*`, `edd_*`, `jetpack*`, `yith_wcwl_session_*`, `yith_wrvp_*`, `wpsc_*`, `ecwid*`, `ec_*` and `bookly*`. The managed edge rules and early reader require cookie-free HTML requests. Public static assets use separate rules and can be cached when a visitor sends cookies.
+
+## Early disk delivery
+
+Enable **Install the Orchard early-delivery drop-in** and enter exact reviewed public paths, including the subdirectory on a subdirectory installation. Enable `define( 'WP_CACHE', true );` in `wp-config.php` before WordPress loads. The administrator controls this setting. The installer preserves foreign or modified `wp-content/advanced-cache.php` files. Check the Early delivery status after saving.
+
+Only list paths that are uniform for every visitor and can be served without ordinary plugins' runtime access checks, redirects, personalization or device/language negotiation. Leave membership, paywall, experiment, location-based and conditionally protected routes on the ordinary WordPress path. After a normal verified render, Orchard can serve a subsequent eligible request at `muplugins_loaded`, before ordinary plugins, the main query and theme rendering. The early reader checks the canonical host/scheme, exact path, request headers, cookies, opt-outs, plugin activation, current database revisions, singular visibility, stored headers, expiry and checksum. A successful read reports `EARLY-HIT`. An existing custom `orchard_page_cache_bypass` filter prevents publishing early entries. Edge-enabled sites use normal delivery so the response can use current purge state and origin policy.
+
+## Media
+
+Choose **Native browser loading** or **JavaScript source deferral**. Source deferral moves the real image URLs and responsive picture sources into data attributes, preserves sizes and dimensions, and restores sources near the viewport. The original image or picture is included for browsers with scripting disabled. Browsers without IntersectionObserver restore image sources immediately. Native mode keeps image URLs in place. Optional fixed-skip holds back the first N images from deferral. Explicit eager/high-priority images, common hero/logo/banner classes and `data-orchard-keep` are respected.
+
+Video optimization changes the default preload or `preload="metadata"` to `none` until the video is near the viewport. URLs, native controls and tracks remain available for playback with JavaScript disabled. Autoplay, explicit eager, high-priority and explicit auto/none preloads are preserved. The iframe option adds native lazy loading to unmarked iframes.
+
+For an optional deferred CSS background, put `data-orchard-background="/images/example.webp"` on the target and supply its normal CSS background for uncached pages. Use a root-relative local raster image path. Orchard applies a class that suppresses the background until intersection only when the observer is available. Preserve layout with the element's ordinary dimensions.
+
+## Explicit public guest token refresh
+
+Ordinary nonce-generating forms stay dynamic. For a public guest-only form you control, enter its exact dedicated action under **Public guest token actions** and replace the form's nonce field with the following helper or shortcode:
+
+```php
+echo orchard_page_cache_guest_nonce_field( 'orchard_public_survey', 'survey_key' );
+```
+
+```text
+[orchard_guest_nonce action="orchard_public_survey" name="survey_key"]
+```
+
+The namespace is reserved for public guest actions. Keep authorization and submission validation in the form handler. A script fills the field via a same-origin POST without credentials, refreshes periodically, and refreshes after history restoration. The endpoint checks the exact allowlist, rejects authenticated/session requests, privileged action names and customized guest nonce identities, and emits no-store. The placeholder contains a live-form link for failed or disabled JavaScript. Removing an action restores dynamic rendering. Core REST/admin nonces and arbitrary script tokens cannot be fetched by this endpoint.
+
+## Optional public static headers
+
+Enable **Install Apache browser-cache rules for public static assets** only if the physical theme, plugin and upload asset directories contain public files for the matched extensions. Orchard installs a scoped `.htaccess` in each available root, preserves an existing foreign/modified file, and reports each directory's status. Reconciliation updates only recognized owned files. Apache 2.4 with `mod_headers` and a compatible `AllowOverride` policy is required. The rules use `setifempty` on physical files so an existing Cache-Control value takes precedence. Verify a real static asset and private/excluded paths after installation. File contents and URLs are unchanged; use versioned static asset URLs when using long browser lifetimes.
+
+For Nginx, configure equivalent locations in the site's server block, adapted to your actual public paths and any pre-existing access restrictions. Keep private uploads outside the listed locations. The separate deny rule for Orchard's page-cache directory still applies.
+
+```nginx
+location ~* ^/wp-content/(?:themes|plugins|uploads)/.+\.(?:css|js|mjs)$ {
+    try_files $uri =404;
+    add_header Cache-Control "public, max-age=2592000";
+}
+location ~* ^/wp-content/(?:themes|plugins|uploads)/.+\.(?:avif|gif|jpe?g|png|svg|webp|ico|mp4|webm|ogg|mp3|woff2?)$ {
+    try_files $uri =404;
+    add_header Cache-Control "public, max-age=31536000";
+}
+```
+
+## Optional Cloudflare HTML caching
+
+Content edits use Cloudflare URL purges in batches of up to 30 files. Full clears and broad site changes clear the whole zone. Configure request-time rules first because a warmed edge can respond without contacting WordPress.
+
+1. Set `ORCHARD_CF_ZONE_ID` and `ORCHARD_CF_API_TOKEN` in `wp-config.php`. For purges, scope the token to the zone with **Cache Purge** permission. For optional rule management, Cloudflare's setup guide also lists **Zone → Cache Rules → Edit**, **Account Rulesets → Edit** and **Account Filter Lists → Edit**. Limit resources to the intended account and zone. Keep a purge-only token when you manage rules manually. [Cloudflare's Cache Rules API requirements](https://developers.cloudflare.com/cache/how-to/cache-rules/create-api/).
+2. For a new site, leave **Manage the Orchard Cloudflare Cache Rule** and **Apply the rule to eligible public pages across this site** selected. Enable Cloudflare HTML caching and save. Orchard creates one rule for the site's hostname and installation path. To restrict coverage to an exact list, turn off site-wide eligibility and enter the reviewed public paths.
+3. Add custom private routes to **Excluded paths**. Cookie-bearing requests, credentials, query strings, WordPress administration, contact and account routes are excluded from the public HTML rule. Public assets use Cloudflare's normal static caching. Cloudflare must respect the origin's cache policy. Review any Workers, APO and Page Rules that can independently cache HTML.
+4. In **Cloudflare CDN**, select **Check Cloudflare now**. Confirm a public page returns `CF-Cache-Status: HIT` and a cookie-bearing request to that same page bypasses the edge.
+
+```php
+define( 'ORCHARD_CF_ZONE_ID', 'your-32-character-zone-id' );
+define( 'ORCHARD_CF_API_TOKEN', 'your-zone-scoped-token' );
+```
+
+Anonymous GET requests can send a browser HTML Accept header or the exact wildcard `Accept: */*` used by curl. To apply the updated rule on an existing installation, select **Reconcile configured integrations** in Orchard settings.
+
+The manager reuses its public rule on subsequent saves. On reconciliation, it updates the earlier managed public rule before retiring its legacy bypass rule. It reports a conflict if another active Cache Rule also enables eligibility. Sites with externally managed rules can keep automatic management disabled. Existing saved settings retain their management and path preferences.
+
+**Origin policy and failures.** Verified public pages request `Cache-Control: private, max-age=60` by default. This permits a short browser copy and directs general shared proxies to keep the HTML private. Bypasses request no-store. A purge cannot recall an already delivered browser copy. All intermediary caches must respect these directives and preserve cookie and authorization headers. With edge mode enabled it emits `Cloudflare-CDN-Cache-Control: public, max-age=N` only after qualifying and successfully storing a page, or when serving a valid entry. Cloudflare gets its configured HTML TTL (31,536,000 seconds by default). A positive disk TTL caps both browser and edge freshness at the remaining disk lifetime. All other pages default to edge no-store. Cloudflare consumes its dedicated header before sending the response downstream. [Cloudflare header precedence](https://developers.cloudflare.com/cache/concepts/cdn-cache-control/).
+
+Invalidation records a pending purge before the network call. After an edit the plugin attempts one purge at request shutdown, checks both the HTTP status and Cloudflare's success flag, and retains failed work. WP-Cron retries with increasing delays up to one hour. While a purge is pending, new origin responses request edge no-store. Already-cached public pages can remain at the edge until the purge succeeds or their TTL expires. Configure a system runner for WordPress cron if normal WP-Cron is disabled. After fixing credentials, check **Settings → Orchard Page Cache** for the pending status and last error. [Cloudflare purge API](https://developers.cloudflare.com/api/resources/cache/methods/purge/).
+
+To turn the integration off, disable the eligible HTML rule, uncheck the setting, and keep credentials available until the final purge succeeds. Deactivating the plugin stops its cron runner. If the last purge failed, clear the zone in the Cloudflare dashboard before re-enabling a rule for the affected paths.
+
+**Rule ownership and shutdown.** The manager records installation-specific rule references. It reads the zone cache phase, creates the phase entry point only when missing, and adds, updates or removes its public HTML rule by reference. Other rules retain their definitions and relative ordering. Use **Reconcile configured integrations** after fixing permissions or an API error. To retire manually installed rules, remove them yourself. For Orchard-managed rules, turn management off with credentials available. Disabling the plugin removes owned rules before its origin protections stop. If rule cleanup fails, deactivation reports the error and can be retried. If an administrator has independently verified removal of all owned rules in Cloudflare, `wp option delete orchard_pc_remote_rules` clears the pending ownership flag so deactivation can proceed. Reactivation restores enabled integration settings and reports individual failures. Use Cloudflare Trace and a warmed-URL cookie test to verify the zone after deployment.

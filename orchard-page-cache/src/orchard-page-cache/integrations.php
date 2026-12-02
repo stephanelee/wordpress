@@ -1,0 +1,258 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) {
+	$before = get_option( $option, '' );
+	clearstatcache( true, $path );
+	if ( is_link( $path ) || ( file_exists( $path ) && ! is_file( $path ) ) ) {
+		return 'An existing filesystem entry prevents setup.';
+	}
+	if ( file_exists( $path ) ) {
+		$hash = @hash_file( 'sha256', $path );
+		if ( ! $hash || $hash !== $before ) {
+			return 'An existing file belongs to another configuration. It was preserved.';
+		}
+		if ( ! $enabled ) {
+			if ( ! @unlink( $path ) ) {
+				return 'The owned file could not be removed.';
+			}
+			delete_option( $option );
+			return 'Disabled.';
+		}
+		// Republish a private-mode owned rule through a fresh inode. An in-place chmod
+		// could change permissions on another file hard-linked to the old rule.
+		$mode_ok = basename( $path ) !== '.htaccess' || ( @fileperms( $path ) & 07777 ) === 0644;
+		if ( $mode_ok && $hash === hash( 'sha256', $contents ) ) {
+			return 'Installed.';
+		}
+	} elseif ( ! $enabled ) {
+		delete_option( $option );
+		return 'Disabled.';
+	}
+	$dir = realpath( dirname( $path ) );
+	$tmp = $dir ? @tempnam( $dir, '.orchard-' ) : false;
+	if ( ! $tmp ) {
+		return 'The target directory is unavailable.';
+	}
+	$ok = dirname( $tmp ) === $dir && @file_put_contents( $tmp, $contents ) === strlen( $contents ) && @chmod( $tmp, 0644 );
+	if ( $ok ) {
+		$ok = isset( $hash ) ? ( @hash_file( 'sha256', $path ) === $hash && @rename( $tmp, $path ) )
+			: ( function_exists( 'link' ) && @link( $tmp, $path ) );
+	}
+	if ( is_file( $tmp ) ) {
+		@unlink( $tmp );
+	}
+	if ( $ok ) {
+		update_option( $option, hash( 'sha256', $contents ), false );
+	}
+	return $ok ? 'Installed.' : 'The owned file could not be published.';
+}
+
+function orchard_page_cache_sync_early( $enabled = null ) {
+	$config = orchard_page_cache_settings();
+	$enabled = $enabled === null ? (bool) $config['early'] : (bool) $enabled;
+	$file = WP_CONTENT_DIR . '/advanced-cache.php';
+	$runtime = var_export( __DIR__ . '/early.php', true );
+	$code = "<?php\n// Orchard Page Cache owned drop-in, format 1.\ndefined( 'ABSPATH' ) || exit;\n";
+	$code .= "add_action( 'muplugins_loaded', static function () { if ( is_file( $runtime ) ) { require $runtime; } }, PHP_INT_MAX );\n";
+	$status = orchard_page_cache_managed_file( $file, $code, $enabled, 'orchard_pc_dropin_hash' );
+	if ( $enabled && $status === 'Installed.' && ( ! defined( 'WP_CACHE' ) || ! WP_CACHE ) ) {
+		$status = 'Installed. Set WP_CACHE to true in wp-config.php to enable early reads.';
+	}
+	update_option( 'orchard_pc_early_status', $status, false );
+	return $status;
+}
+
+function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
+	$config = orchard_page_cache_settings();
+	if ( ! $config['early'] || has_filter( 'orchard_page_cache_bypass' ) || ! empty( $_COOKIE ) ||
+		! in_array( wp_parse_url( $ctx['url'], PHP_URL_PATH ), orchard_page_cache_lines( $config['early_paths'] ), true ) ) {
+		return;
+	}
+	$replay = array();
+	foreach ( $headers as $name => $values ) {
+		if ( in_array( $name, array( 'cache-control', 'cloudflare-cdn-cache-control', 'content-type', 'x-orchard-cache', 'x-powered-by' ), true ) ) {
+			continue;
+		}
+		if ( ! in_array( $name, array( 'link', 'x-frame-options', 'x-content-type-options', 'x-robots-tag', 'content-security-policy',
+			'content-security-policy-report-only', 'referrer-policy', 'strict-transport-security', 'permissions-policy', 'vary', 'content-language' ), true ) ) {
+			return;
+		}
+		$replay[ $name ] = $values;
+	}
+	$ctx['headers'] = $replay;
+	$ctx['post_id'] = is_singular() ? get_queried_object_id() : 0;
+	$ctx['release'] = ORCHARD_CACHE_RELEASE;
+	$dir = orchard_page_cache_prepare_directory();
+	if ( $dir ) {
+		update_option( 'orchard_pc_early_dir', $dir, false );
+		Orchard_Page_Store::write( orchard_page_cache_early_key( $ctx ), $body, $type, $ctx );
+	}
+}
+
+function orchard_page_cache_static_rules( $enabled = null ) {
+	$config = orchard_page_cache_settings();
+	$enabled = $enabled === null ? (bool) $config['static_headers'] : (bool) $enabled;
+	$upload = wp_get_upload_dir();
+	$dirs = array( WP_CONTENT_DIR . '/themes', WP_CONTENT_DIR . '/plugins', $upload['basedir'] );
+	$css = max( 0, min( YEAR_IN_SECONDS, (int) $config['static_ttl'] ) );
+	$media = max( 0, min( YEAR_IN_SECONDS, (int) $config['media_ttl'] ) );
+	$rules = "# Orchard Page Cache public static assets\n<IfModule mod_headers.c>\n";
+	foreach ( array( 'css|js|mjs' => $css, 'avif|gif|jpe?g|png|svg|webp|ico|mp4|webm|ogg|mp3|woff2?' => $media ) as $extensions => $ttl ) {
+		$rules .= '<FilesMatch "(?i)\\.(?:' . $extensions . ')$">' . "\n" .
+			'<If "-f %{REQUEST_FILENAME}">' . "\nHeader setifempty Cache-Control \"public, max-age=" . $ttl . "\"\n</If>\n</FilesMatch>\n";
+	}
+	$rules .= "</IfModule>\n";
+	$statuses = array();
+	foreach ( array_unique( $dirs ) as $dir ) {
+		$key = 'orchard_pc_static_' . hash( 'sha256', $dir );
+		if ( ! is_dir( $dir ) || is_link( $dir ) ) {
+			continue;
+		}
+		$statuses[ $dir ] = orchard_page_cache_managed_file( $dir . '/.htaccess', $rules, $enabled, $key );
+	}
+	update_option( 'orchard_pc_static_status', $statuses, false );
+	return $statuses;
+}
+
+function orchard_page_cache_cf( $method, $path, $data = null ) {
+	if ( ! orchard_page_cache_credentials() ) {
+		return new WP_Error( 'credentials', 'Cloudflare credentials are missing.' );
+	}
+	$args = array( 'method' => $method, 'timeout' => 7, 'redirection' => 0, 'user-agent' => ORCHARD_HTTP_AGENT,
+		'headers' => array( 'Authorization' => 'Bearer ' . ORCHARD_CF_API_TOKEN, 'Content-Type' => 'application/json' ) );
+	if ( $data !== null ) {
+		$args['body'] = wp_json_encode( $data );
+	}
+	$response = wp_remote_request( 'https://api.cloudflare.com/client/v4/zones/' . ORCHARD_CF_ZONE_ID . $path, $args );
+	$code = (int) wp_remote_retrieve_response_code( $response );
+	$reply = json_decode( wp_remote_retrieve_body( $response ), true );
+	if ( $code < 200 || $code >= 300 || ( $reply['success'] ?? false ) !== true ) {
+		return new WP_Error( 'cf_' . $code, 'Cloudflare request failed (HTTP ' . $code . ').' );
+	}
+	return $reply['result'] ?? array();
+}
+
+function orchard_page_cache_rule_specs( $config ) {
+	$site = wp_parse_url( home_url( '/' ) );
+	$root = trailingslashit( $site['path'] ?? '/' );
+	$conditions = array(
+		'http.host eq ' . wp_json_encode( strtolower( $site['host'] ) ), 'ssl',
+		'http.request.uri.path eq raw.http.request.uri.path', 'not (raw.http.request.uri contains "?")',
+		'not (http.request.uri.path contains ".")', 'not (http.request.uri.path contains "%")', 'not (http.request.uri.path contains "//")',
+	);
+	if ( ! empty( $config['all_public_routes'] ) ) {
+		if ( '/' !== $root ) {
+			$conditions[] = 'starts_with(http.request.uri.path,' . wp_json_encode( $root, JSON_UNESCAPED_SLASHES ) . ')';
+		}
+	} else {
+		$paths = array();
+		foreach ( orchard_page_cache_lines( $config['edge_paths'] ) as $path ) {
+			if ( strpos( $path, $root ) === 0 && orchard_page_cache_public_path( $path, $config['exclusions'] ) ) {
+				$paths[] = wp_json_encode( $path, JSON_UNESCAPED_SLASHES );
+			}
+		}
+		if ( ! $paths ) {
+			return array();
+		}
+		$conditions[] = 'http.request.uri.path in {' . implode( ' ', $paths ) . '}';
+	}
+	$protected = array( 'wp-admin', 'wp-login', 'wp-json', 'wp-content', 'wp-includes', 'contact', 'my-account',
+		'account', 'checkout', 'cart', 'basket', 'login', 'logout', 'register', 'wc-api', 'edd-api', 'feed', 'search', 'preview', 'embed', 'trackback' );
+	$excluded = orchard_page_cache_lines( $config['exclusions'] );
+	foreach ( $protected as $path ) {
+		$excluded[] = $root . $path;
+	}
+	$private = array();
+	foreach ( array_unique( array_map( 'strtolower', $excluded ) ) as $prefix ) {
+		$private[] = 'starts_with(lower(http.request.uri.path),' . wp_json_encode( $prefix, JSON_UNESCAPED_SLASHES ) . ')';
+	}
+	$conditions[] = 'not (' . implode( ' or ', $private ) . ')';
+	$private_headers = '"cookie" "authorization" "proxy-authorization" "x-forwarded-authorization" "x-forwarded-host" "x-forwarded-user" ' .
+		'"x-remote-user" "cf-access-jwt-assertion" "cf-access-authenticated-user-email" "x-api-key" "x-auth-token" "x-wp-nonce" ' .
+		'"range" "if-range" "if-match" "if-none-match" "if-modified-since" "if-unmodified-since" "x-requested-with" "origin" ' .
+		'"cache-control" "pragma" "x-http-method-override" "x-original-url" "x-rewrite-url" "transfer-encoding" "content-length"';
+	$navigation = '(http.request.method eq "GET" and not http.request.headers.truncated and len(http.request.headers["accept"]) eq 1 ' .
+		'and (http.request.headers["accept"][0] eq "*/*" or http.request.headers["accept"][0] eq "text/html" or starts_with(http.request.headers["accept"][0],"text/html,")) ' .
+		'and not (lower(http.request.headers["accept"][0]) contains "json") ' .
+		'and not any(lower(http.request.headers.names[*])[*] in {' . $private_headers . '}))';
+	$conditions[] = '(http.request.method eq "PURGE" or ' . $navigation . ')';
+	return array( 'public' => array( 'expression' => '(' . implode( ' and ', $conditions ) . ')',
+		'action_parameters' => array( 'cache' => true, 'edge_ttl' => array( 'mode' => 'bypass_by_default' ),
+			'browser_ttl' => array( 'mode' => 'respect_origin' ) ) ) );
+}
+
+function orchard_page_cache_sync_rules( $enable = null ) {
+	$config = orchard_page_cache_settings();
+	$enable = $enable === null ? ( $config['edge'] && $config['manage_rules'] ) : (bool) $enable;
+	$ref = get_option( 'orchard_pc_rule_ref' );
+	if ( ! $ref && ! $enable ) {
+		return 'Disabled.';
+	}
+	if ( ! $ref ) {
+		add_option( 'orchard_pc_rule_ref', 'orchard_' . str_replace( '-', '', wp_generate_uuid4() ), '', false );
+		$ref = get_option( 'orchard_pc_rule_ref' );
+	}
+	$ruleset = orchard_page_cache_cf( 'GET', '/rulesets/phases/http_request_cache_settings/entrypoint' );
+	if ( is_wp_error( $ruleset ) && $ruleset->get_error_code() === 'cf_404' ) {
+		if ( ! $enable ) {
+			update_option( 'orchard_pc_remote_rules', 0, false );
+			return orchard_page_cache_rule_status( 'Disabled.' );
+		}
+		$ruleset = orchard_page_cache_cf( 'POST', '/rulesets', array( 'kind' => 'zone', 'phase' => 'http_request_cache_settings',
+			'name' => 'Zone Cache Rules', 'rules' => array() ) );
+	}
+	if ( is_wp_error( $ruleset ) || empty( $ruleset['id'] ) ) {
+		return orchard_page_cache_rule_status( is_wp_error( $ruleset ) ? $ruleset->get_error_message() : 'Missing ruleset ID.' );
+	}
+	$base = '/rulesets/' . rawurlencode( $ruleset['id'] ) . '/rules';
+	$specs = $enable ? orchard_page_cache_rule_specs( $config ) : array();
+	if ( $specs && strlen( $specs['public']['expression'] ) > 4096 ) {
+		return orchard_page_cache_rule_status( 'The configured paths exceed the Cloudflare expression size limit.' );
+	}
+	if ( $specs ) {
+		foreach ( $ruleset['rules'] ?? array() as $existing ) {
+			if ( ! empty( $existing['enabled'] ) && ! empty( $existing['action_parameters']['cache'] ) &&
+				( $existing['ref'] ?? '' ) !== $ref . '_public' ) {
+				return orchard_page_cache_rule_status( 'Another active cache eligibility rule requires review. Use manual rule management for a shared ruleset.' );
+			}
+		}
+	}
+	// The earlier two-rule format used the same public ref. Update it before retiring its bypass.
+	foreach ( array( 'public', 'bypass' ) as $role ) {
+		$own = null;
+		foreach ( $ruleset['rules'] ?? array() as $rule ) {
+			if ( ( $rule['ref'] ?? '' ) === $ref . '_' . $role ) {
+				$own = $rule;
+				break;
+			}
+		}
+		if ( isset( $specs[ $role ] ) ) {
+			$rule = $specs[ $role ] + array( 'action' => 'set_cache_settings', 'ref' => $ref . '_' . $role,
+				'description' => 'Orchard Page Cache | public HTML | ' . wp_parse_url( home_url(), PHP_URL_HOST ), 'enabled' => true );
+			if ( ! $own ) {
+				$rule['position'] = array( 'before' => '' );
+			}
+			if ( $own && array_intersect_key( $own, $specs[ $role ] ) == $specs[ $role ] && ! empty( $own['enabled'] ) &&
+				$own['action'] === $rule['action'] && $own['description'] === $rule['description'] ) {
+				continue;
+			}
+			update_option( 'orchard_pc_remote_rules', 1, false );
+			$result = orchard_page_cache_cf( $own ? 'PATCH' : 'POST', $base . ( $own ? '/' . rawurlencode( $own['id'] ) : '' ), $rule );
+		} elseif ( $own ) {
+			$result = orchard_page_cache_cf( 'DELETE', $base . '/' . rawurlencode( $own['id'] ) );
+		} else {
+			continue;
+		}
+		if ( is_wp_error( $result ) ) {
+			return orchard_page_cache_rule_status( $result->get_error_message() );
+		}
+	}
+	update_option( 'orchard_pc_remote_rules', $specs ? 1 : 0, false );
+	return orchard_page_cache_rule_status( $specs ? 'Synchronized.' : ( $enable ? 'No eligible paths configured.' : 'Disabled.' ) );
+}
+
+function orchard_page_cache_rule_status( $message ) {
+	update_option( 'orchard_pc_rules_status', $message, false );
+	return $message;
+}

@@ -1,0 +1,180 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+function orchard_page_cache_credentials() {
+	return defined( 'ORCHARD_CF_ZONE_ID' ) && preg_match( '/^[0-9a-f]{32}$/iD', ORCHARD_CF_ZONE_ID )
+		&& defined( 'ORCHARD_CF_API_TOKEN' ) && is_string( ORCHARD_CF_API_TOKEN ) && ORCHARD_CF_API_TOKEN !== '';
+}
+
+function orchard_page_cache_full_pending() {
+	return get_option( 'orchard_page_cache_edge_wanted', '' ) !== get_option( 'orchard_page_cache_edge_done', '' );
+}
+
+function orchard_page_cache_edge_pending() {
+	return orchard_page_cache_full_pending() || orchard_page_cache_job_count( 'purge' ) > 0;
+}
+
+function orchard_page_cache_request_purge() {
+	orchard_page_cache_schedule_purge( 15 );
+	if ( ! has_action( 'shutdown', 'orchard_page_cache_purge_edge' ) ) {
+		add_action( 'shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX );
+	}
+}
+
+function orchard_page_cache_schedule_purge( $delay ) {
+	if ( ! wp_next_scheduled( 'orchard_page_cache_purge_edge' ) ) {
+		wp_schedule_single_event( time() + $delay, 'orchard_page_cache_purge_edge' );
+	}
+}
+
+function orchard_page_cache_invalidate( $force_edge = false ) {
+	$epoch = wp_generate_uuid4();
+	update_option( 'orchard_page_cache_epoch', $epoch, false );
+	if ( orchard_page_cache_settings()['preload'] ) {
+		orchard_page_cache_seed_warm();
+	}
+	if ( orchard_page_cache_settings()['edge'] || true === $force_edge || orchard_page_cache_edge_pending() ) {
+		update_option( 'orchard_page_cache_edge_wanted', $epoch, false );
+		orchard_page_cache_request_purge();
+	}
+}
+
+// Hook arguments can be IDs, flags or objects. Only an explicit caller may force an edge purge.
+function orchard_page_cache_content_changed() {
+	orchard_page_cache_invalidate();
+}
+
+function orchard_page_cache_purge_edge() {
+	if ( ! orchard_page_cache_edge_pending() ) {
+		return;
+	}
+	$retry = (int) get_option( 'orchard_page_cache_edge_retry', 0 );
+	if ( $retry > time() ) {
+		orchard_page_cache_schedule_purge( max( 20, $retry - time() ) );
+		return;
+	}
+	$lease = orchard_page_cache_lease( 'edge', 60 );
+	if ( ! $lease ) {
+		orchard_page_cache_schedule_purge( 20 );
+		return;
+	}
+	$wanted = get_option( 'orchard_page_cache_edge_wanted', '' );
+	$full = orchard_page_cache_full_pending();
+	$rows = orchard_page_cache_jobs( 'purge', 30 );
+	$files = array();
+	foreach ( $rows as $row ) {
+		$job = json_decode( $row->option_value, true );
+		if ( isset( $job['url'] ) ) {
+			$files[] = $job['url'];
+		}
+	}
+	$success = false;
+	$status = 'Cloudflare credentials are missing or invalid.';
+	if ( orchard_page_cache_credentials() ) {
+		$result = wp_remote_post( 'https://api.cloudflare.com/client/v4/zones/' . ORCHARD_CF_ZONE_ID . '/purge_cache', array(
+			'headers' => array( 'Authorization' => 'Bearer ' . ORCHARD_CF_API_TOKEN, 'Content-Type' => 'application/json' ),
+			'body' => wp_json_encode( $full ? array( 'purge_everything' => true ) : array( 'files' => $files ) ),
+			'timeout' => 5,
+			'redirection' => 0,
+			'limit_response_size' => 32768,
+			'user-agent' => ORCHARD_HTTP_AGENT,
+		) );
+		$code = (int) wp_remote_retrieve_response_code( $result );
+		$reply = json_decode( wp_remote_retrieve_body( $result ), true );
+		$success = $code >= 200 && $code < 300 && isset( $reply['success'] ) && true === $reply['success'];
+		$status = $code ? 'Cloudflare did not confirm the purge (HTTP ' . $code . ').' : 'Cloudflare could not be reached.';
+	}
+	if ( $success ) {
+		if ( $full ) {
+			update_option( 'orchard_page_cache_edge_done', $wanted, false );
+		}
+		foreach ( $rows as $row ) {
+			orchard_page_cache_ack( $row );
+		}
+		delete_option( 'orchard_page_cache_edge_error' );
+		delete_option( 'orchard_page_cache_edge_retry' );
+		delete_option( 'orchard_page_cache_edge_failures' );
+	} else {
+		$count = min( 7, 1 + (int) get_option( 'orchard_page_cache_edge_failures', 0 ) );
+		$delay = min( HOUR_IN_SECONDS, 30 * ( 2 ** ( $count - 1 ) ) );
+		update_option( 'orchard_page_cache_edge_failures', $count, false );
+		update_option( 'orchard_page_cache_edge_error', $status, false );
+		update_option( 'orchard_page_cache_edge_retry', time() + $delay, false );
+	}
+	orchard_page_cache_ack( $lease );
+	if ( orchard_page_cache_edge_pending() ) {
+		orchard_page_cache_schedule_purge( $success ? 15 : $delay );
+	}
+}
+
+// UUID epochs are never reused. Select obsolete rows against the database's current epoch
+// in the same statement, so a concurrent full invalidation cannot retire new metadata.
+function orchard_page_cache_prune_metadata() {
+	global $wpdb;
+	$prefix = 'orchard_pc_v2_';
+	$rows = $wpdb->get_results( $wpdb->prepare(
+		"SELECT meta.option_name, meta.option_value FROM $wpdb->options AS meta
+		JOIN $wpdb->options AS active_epoch ON active_epoch.option_name = %s
+		WHERE (meta.option_name LIKE %s AND SUBSTR(meta.option_name, %d, 36) <> active_epoch.option_value)
+		OR meta.option_name LIKE %s OR meta.option_name LIKE %s
+		ORDER BY meta.option_id LIMIT 250",
+		'orchard_page_cache_epoch', $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1,
+		$wpdb->esc_like( 'orchard_pc_seen_' ) . '%', $wpdb->esc_like( 'orchard_pc_rev_' ) . '%'
+	) );
+	foreach ( $rows as $row ) {
+		orchard_page_cache_ack( $row );
+	}
+}
+
+function orchard_page_cache_maintenance() {
+	orchard_page_cache_prune_metadata();
+	Orchard_Page_Store::collect();
+	orchard_page_cache_purge_edge();
+	orchard_page_cache_warm();
+}
+
+function orchard_page_cache_option_change( $name, $old = null, $new = null ) {
+	if ( $name === 'orchard_page_cache_settings' ) {
+		orchard_page_cache_invalidate( ! empty( $old['edge'] ) || ! empty( $new['edge'] ) );
+		$old = (array) $old;
+		$new = (array) $new;
+		foreach ( array( 'early' => array( 'early' ), 'static' => array( 'static_headers', 'static_ttl', 'media_ttl' ),
+			'rules' => array( 'edge', 'manage_rules', 'all_public_routes', 'edge_paths', 'exclusions' ) ) as $integration => $keys ) {
+			$changed = false;
+			foreach ( $keys as $key ) {
+				if ( ( $old[ $key ] ?? null ) !== ( $new[ $key ] ?? null ) ) {
+					$changed = true;
+				}
+			}
+			if ( $changed && $integration === 'early' && ( ! empty( $old['early'] ) || ! empty( $new['early'] ) ) ) {
+				orchard_page_cache_sync_early();
+			} elseif ( $changed && $integration === 'static' && ( ! empty( $old['static_headers'] ) || ! empty( $new['static_headers'] ) ) ) {
+				orchard_page_cache_static_rules();
+			} elseif ( $changed && $integration === 'rules' && ( ! empty( $old['manage_rules'] ) || ! empty( $new['manage_rules'] ) ) ) {
+				orchard_page_cache_sync_rules();
+			}
+		}
+		return;
+	}
+	if ( in_array( $name, array( 'blogname', 'blogdescription', 'home', 'siteurl', 'permalink_structure', 'category_base',
+		'tag_base', 'sidebars_widgets', 'show_on_front', 'page_on_front', 'page_for_posts', 'posts_per_page', 'sticky_posts',
+		'WPLANG', 'timezone_string', 'date_format', 'time_format', 'default_category', 'blog_public', 'stylesheet', 'template',
+		'comment_registration', 'page_comments', 'comments_per_page', 'show_avatars', 'site_icon' ), true ) ||
+		strpos( $name, 'theme_mods_' ) === 0 || strpos( $name, 'widget_' ) === 0 ) {
+		orchard_page_cache_invalidate();
+	}
+}
+
+function orchard_page_cache_register_maintenance() {
+	orchard_page_cache_register_changes();
+	add_action( 'orchard_page_cache_warm', 'orchard_page_cache_warm' );
+	add_action( 'updated_option', 'orchard_page_cache_option_change', 10, 3 );
+	add_action( 'added_option', 'orchard_page_cache_added_option', 10, 2 );
+	add_action( 'deleted_option', 'orchard_page_cache_option_change', 10, 1 );
+	add_action( 'orchard_page_cache_purge_edge', 'orchard_page_cache_purge_edge' );
+	add_action( 'orchard_page_cache_maintenance', 'orchard_page_cache_maintenance' );
+}
+
+function orchard_page_cache_added_option( $name, $value ) {
+	orchard_page_cache_option_change( $name, null, $value );
+}

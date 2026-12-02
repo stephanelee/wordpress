@@ -1,0 +1,67 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+const ORCHARD_CACHE_RELEASE = '1.2.7';
+
+function orchard_page_cache_revision_name( $epoch, $url ) {
+	return 'orchard_pc_v2_' . $epoch . '_r_' . hash( 'sha256', $url );
+}
+
+function orchard_page_cache_early_key( $ctx ) {
+	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, $ctx['epoch'], $ctx['url'], $ctx['rev'] ) ) );
+}
+
+function orchard_page_cache_lines( $list ) {
+	return array_values( array_unique( array_filter( array_map( 'trim', preg_split( '/\R/', (string) $list ) ), 'strlen' ) ) );
+}
+
+function orchard_page_cache_public_path( $path, $exclusions ) {
+	if ( ! is_string( $path ) || ! preg_match( '~^/[a-z0-9/_\~-]*$~iD', $path ) || strpos( $path, '//' ) !== false ||
+		preg_match( '~(?:^|/)(?:wp-admin|wp-login|wp-json|wp-content|wp-includes|feed|search|preview|embed|trackback|checkout|cart|basket|my-account|account|login|logout|register|wc-api)(?:/|$)~i', $path ) ) {
+		return false;
+	}
+	foreach ( orchard_page_cache_lines( $exclusions ) as $prefix ) {
+		if ( $prefix === '/' || stripos( rtrim( $path, '/' ) . '/', rtrim( $prefix, '/' ) . '/' ) === 0 ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function orchard_page_cache_safe_cookie_name( $name ) {
+	return preg_match( '/^[A-Za-z0-9_-]{1,80}$/D', $name ) &&
+		! preg_match( '/wordpress|wp[-_]|woocommerce|wc[-_]|sess|auth|login|user|member|pass|cart|token|nonce|csrf|customer|identity|account|comment|phpsess|sso|jwt|sid|logged|private|secure|access/i', $name );
+}
+
+function orchard_page_cache_cookies_ok( $names, $excluded = '' ) {
+	$raw = $_SERVER['HTTP_COOKIE'] ?? '';
+	if ( $raw === '' ) {
+		return empty( $_COOKIE );
+	}
+	$allow = orchard_page_cache_lines( $names );
+	if ( ! $allow ) {
+		return false;
+	}
+	$found = array();
+	foreach ( explode( ';', $raw ) as $cookie ) {
+		$pair = explode( '=', trim( $cookie ), 2 );
+		$name = $pair[0];
+		if ( count( $pair ) !== 2 || ! orchard_page_cache_safe_cookie_name( $name ) || ! in_array( $name, $allow, true ) ||
+			isset( $found[ $name ] ) || ! preg_match( '/^[a-zA-Z0-9._%~-]{0,256}$/D', $pair[1] ) ) {
+			return false;
+		}
+		foreach ( orchard_page_cache_lines( $excluded ) as $pattern ) {
+			$prefix = substr( $pattern, -1 ) === '*';
+			if ( $prefix ? strpos( $name, substr( $pattern, 0, -1 ) ) === 0 : $name === $pattern ) {
+				return false;
+			}
+		}
+		$found[ $name ] = true;
+	}
+	return ! array_diff( array_keys( $_COOKIE ), array_keys( $found ) );
+}
+
+// Performance plugins can append plain HTML comments after the document closes.
+function orchard_page_cache_complete_html( $html ) {
+	return 1 === preg_match( '~</html>\s*(?:<!--[^<>]*-->\s*)*$~iD', $html );
+}

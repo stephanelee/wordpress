@@ -1,0 +1,254 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+const ORCHARD_HTTP_AGENT = 'Orchard-Cache-Check/1.0';
+
+function orchard_page_cache_url( $url ) {
+	if ( ! is_string( $url ) || $url === '' ) {
+		return false;
+	}
+	$home = untrailingslashit( (string) get_option( 'home' ) );
+	if ( strpos( $url, $home . '/' ) !== 0 && $url !== $home ) {
+		return false;
+	}
+	$parts = wp_parse_url( $url );
+	if ( ! $parts || isset( $parts['query'] ) || isset( $parts['fragment'] ) || isset( $parts['user'] ) ||
+		! orchard_page_cache_public_path( $parts['path'] ?? '/', orchard_page_cache_settings()['exclusions'] ) ) {
+		return false;
+	}
+	return $url === $home ? $home . '/' : $url;
+}
+
+function orchard_page_cache_job_name( $kind, $url ) {
+	return 'orchard_pc_' . $kind . '_' . hash( 'sha256', $url );
+}
+
+function orchard_page_cache_queue( $kind, $url ) {
+	$name = orchard_page_cache_job_name( $kind, $url );
+	if ( $kind === 'warm' && ! get_option( $name ) && orchard_page_cache_job_count( 'warm' ) >= 100 ) {
+		return;
+	}
+	update_option( $name, wp_json_encode( array( 'url' => $url, 'token' => wp_generate_uuid4() ) ), false );
+}
+
+function orchard_page_cache_job_count( $kind ) {
+	global $wpdb;
+	$like = $wpdb->esc_like( 'orchard_pc_' . $kind . '_' ) . '%';
+	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $wpdb->options WHERE option_name LIKE %s", $like ) );
+}
+
+function orchard_page_cache_jobs( $kind, $limit ) {
+	global $wpdb;
+	$like = $wpdb->esc_like( 'orchard_pc_' . $kind . '_' ) . '%';
+	return $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM $wpdb->options WHERE option_name LIKE %s ORDER BY option_id LIMIT %d", $like, $limit ) );
+}
+
+function orchard_page_cache_ack( $row ) {
+	global $wpdb;
+	// Only acknowledge the exact revision sent. A concurrent content edit keeps its newer job.
+	$wpdb->query( $wpdb->prepare( "DELETE FROM $wpdb->options WHERE option_name=%s AND option_value=%s", $row->option_name, $row->option_value ) );
+	wp_cache_delete( $row->option_name, 'options' );
+}
+
+function orchard_page_cache_lease( $worker, $seconds ) {
+	global $wpdb;
+	$name = 'orchard_pc_lock_' . $worker;
+	$value = ( time() + $seconds ) . ':' . wp_generate_uuid4();
+	$old = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name=%s", $name ) );
+	if ( is_string( $old ) && (int) $old < time() ) {
+		orchard_page_cache_ack( (object) array( 'option_name' => $name, 'option_value' => $old ) );
+	}
+	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $wpdb->options (option_name,option_value,autoload) VALUES (%s,%s,'no')", $name, $value ) );
+	return $inserted === 1 ? (object) array( 'option_name' => $name, 'option_value' => $value ) : false;
+}
+
+function orchard_page_cache_retry_warm( $row, $job ) {
+	global $wpdb;
+	$job['attempts'] = 1 + (int) ( $job['attempts'] ?? 0 );
+	if ( $job['attempts'] >= 3 ) {
+		return false;
+	}
+	$job['due'] = time() + 30 * $job['attempts'];
+	$wpdb->query( $wpdb->prepare( "UPDATE $wpdb->options SET option_value=%s WHERE option_name=%s AND option_value=%s",
+		wp_json_encode( $job ), $row->option_name, $row->option_value ) );
+	wp_cache_delete( $row->option_name, 'options' );
+	return true;
+}
+
+function orchard_page_cache_schedule( $hook, $delay ) {
+	if ( ! wp_next_scheduled( $hook ) ) {
+		wp_schedule_single_event( time() + max( 1, $delay ), $hook );
+	}
+}
+
+function orchard_page_cache_child_prefix( $epoch, $parent ) {
+	return 'orchard_pc_v2_' . $epoch . '_p_' . hash( 'sha256', untrailingslashit( $parent ) ) . '_';
+}
+
+// Record a child before it can be published, so edits can purge the exact URL at the edge.
+function orchard_page_cache_register_child( $epoch, $url ) {
+	global $wp_rewrite;
+	if ( is_singular() && ( (int) get_query_var( 'page' ) > 1 || (int) get_query_var( 'cpage' ) > 0 ) ) {
+		$parent = get_permalink( get_queried_object_id() );
+	} else {
+		$pagination = preg_quote( $wp_rewrite->pagination_base, '~' );
+		$comments = preg_quote( $wp_rewrite->comments_pagination_base, '~' );
+		$parent = preg_replace( '~/(?:' . $pagination . '/|' . $comments . '-)[0-9]+/?$~D', '/', $url );
+	}
+	if ( ! $parent || untrailingslashit( $url ) === untrailingslashit( $parent ) ) {
+		return true;
+	}
+	$name = orchard_page_cache_child_prefix( $epoch, $parent ) . hash( 'sha256', $url );
+	return get_option( $name ) === $url || add_option( $name, $url, '', false ) || get_option( $name ) === $url;
+}
+
+function orchard_page_cache_related_pages( $urls, $epoch = null ) {
+	global $wpdb;
+	$epoch = $epoch ?? get_option( 'orchard_page_cache_epoch' );
+	$all = array();
+	foreach ( array_unique( array_filter( $urls, 'is_string' ) ) as $original ) {
+		$url = orchard_page_cache_url( $original );
+		if ( ! $url ) {
+			continue;
+		}
+		$all[ $url ] = true;
+		$prefix = orchard_page_cache_child_prefix( $epoch, $url );
+		$children = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name LIKE %s",
+			$wpdb->esc_like( $prefix ) . '%' ) );
+		foreach ( $children as $child ) {
+			if ( orchard_page_cache_url( $child ) ) {
+				$all[ $child ] = true;
+			}
+		}
+	}
+	return array_keys( $all );
+}
+
+function orchard_page_cache_invalidate_urls( $urls, $warm = array() ) {
+	$settings = orchard_page_cache_settings();
+	$epoch = get_option( 'orchard_page_cache_epoch' );
+	foreach ( orchard_page_cache_related_pages( $urls, $epoch ) as $url ) {
+		update_option( orchard_page_cache_revision_name( $epoch, $url ), wp_generate_uuid4(), false );
+		if ( $settings['edge'] ) {
+			orchard_page_cache_queue( 'purge', $url );
+		}
+	}
+	if ( $settings['edge'] ) {
+		orchard_page_cache_request_purge();
+	}
+	if ( $settings['preload'] ) {
+		foreach ( orchard_page_cache_related_pages( $warm, $epoch ) as $url ) {
+			orchard_page_cache_queue( 'warm', $url );
+		}
+		orchard_page_cache_warm_recent();
+		orchard_page_cache_schedule( 'orchard_page_cache_warm', 20 );
+	}
+}
+
+function orchard_page_cache_seed_warm() {
+	orchard_page_cache_warm_recent();
+	foreach ( array_merge( array( home_url( '/' ) ), array_map( 'get_permalink', get_posts( array(
+		'numberposts' => 15, 'post_status' => 'publish', 'has_password' => false, 'fields' => 'ids',
+	) ) ) ) as $url ) {
+		if ( orchard_page_cache_url( $url ) ) {
+			orchard_page_cache_queue( 'warm', $url );
+		}
+	}
+	orchard_page_cache_schedule( 'orchard_page_cache_warm', 5 );
+}
+
+function orchard_page_cache_warm( $manual = false ) {
+	$config = orchard_page_cache_settings();
+	if ( $manual ) {
+		update_option( 'orchard_pc_manual_warming', wp_generate_uuid4(), false );
+	}
+	$manual_token = get_option( 'orchard_pc_manual_warming', '' );
+	if ( ! $manual_token && ! $config['preload'] ) {
+		return;
+	}
+	if ( orchard_page_cache_edge_pending() ) {
+		orchard_page_cache_schedule( 'orchard_page_cache_warm', 60 );
+		return;
+	}
+	$lease = orchard_page_cache_lease( 'warm', 90 );
+	if ( ! $lease ) {
+		orchard_page_cache_schedule( 'orchard_page_cache_warm', 30 );
+		return;
+	}
+	$rows = orchard_page_cache_jobs( 'warm', min( 8, max( 1, (int) $config['warm_batch'] ) ) );
+	foreach ( $rows as $row ) {
+		$job = json_decode( $row->option_value, true );
+		if ( ( $job['due'] ?? 0 ) > time() ) {
+			continue;
+		}
+		$url = orchard_page_cache_url( $job['url'] ?? false );
+		$status = 'Skipped an ineligible URL.';
+		if ( $url ) {
+			$response = wp_safe_remote_get( $url, array( 'timeout' => 5, 'redirection' => 0, 'user-agent' => ORCHARD_HTTP_AGENT,
+				'headers' => array( 'Accept' => 'text/html' ), 'cookies' => array(), 'limit_response_size' => Orchard_Page_Store::LIMIT + 1 ) );
+			$code = (int) wp_remote_retrieve_response_code( $response );
+			if ( ( $code === 0 || $code === 429 || $code >= 500 ) && orchard_page_cache_retry_warm( $row, $job ) ) {
+				update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url, false );
+				continue;
+			}
+			$html = wp_remote_retrieve_body( $response );
+			$complete = strlen( $html ) <= Orchard_Page_Store::LIMIT && orchard_page_cache_complete_html( $html );
+			$state = strtoupper( (string) wp_remote_retrieve_header( $response, 'x-orchard-cache' ) );
+			if ( $code === 200 && $complete && in_array( $state, array( 'MISS', 'HIT', 'EARLY-HIT' ), true ) ) {
+				$status = 'Warmed ' . $url;
+			} else {
+				$status = $code === 200 ? 'Fetched; cache fill unconfirmed for ' . $url : 'Fetch failed (' . $code . ') ' . $url;
+			}
+		}
+		update_option( 'orchard_page_cache_warm_status', $status, false );
+		orchard_page_cache_ack( $row );
+	}
+	orchard_page_cache_ack( $lease );
+	if ( orchard_page_cache_job_count( 'warm' ) ) {
+		orchard_page_cache_schedule( 'orchard_page_cache_warm', 20 );
+	} elseif ( $manual_token ) {
+		orchard_page_cache_ack( (object) array( 'option_name' => 'orchard_pc_manual_warming', 'option_value' => $manual_token ) );
+	}
+}
+
+function orchard_page_cache_revision( $url, $epoch = null ) {
+	$epoch = $epoch ?? get_option( 'orchard_page_cache_epoch' );
+	return (string) get_option( orchard_page_cache_revision_name( $epoch, $url ), '' );
+}
+
+function orchard_page_cache_request_url( $path ) {
+	$parts = wp_parse_url( get_option( 'home' ) );
+	return $parts['scheme'] . '://' . $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' ) . $path;
+}
+
+function orchard_page_cache_recent( $url ) {
+	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
+		return;
+	}
+	$recent = (array) get_option( 'orchard_pc_recent', array() );
+	if ( isset( $recent[ $url ] ) && $recent[ $url ] + 600 > time() ) {
+		return;
+	}
+	$recent[ $url ] = time();
+	arsort( $recent );
+	update_option( 'orchard_pc_recent', array_slice( $recent, 0, 24, true ), false );
+}
+
+function orchard_page_cache_warm_recent() {
+	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
+		return;
+	}
+	foreach ( (array) get_option( 'orchard_pc_recent', array() ) as $url => $visited ) {
+		if ( $visited > time() - DAY_IN_SECONDS && orchard_page_cache_url( $url ) ) {
+			orchard_page_cache_queue( 'warm', $url );
+		}
+	}
+}
+
+function orchard_page_cache_context_current( $context ) {
+	global $wpdb;
+	$revision = orchard_page_cache_revision_name( $context['epoch'], $context['url'] );
+	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name,option_value FROM $wpdb->options WHERE option_name IN (%s,%s)", 'orchard_page_cache_epoch', $revision ), OBJECT_K );
+	return isset( $rows['orchard_page_cache_epoch'] ) && $rows['orchard_page_cache_epoch']->option_value === $context['epoch'] &&
+		( $rows[ $revision ]->option_value ?? '' ) === $context['rev'];
+}

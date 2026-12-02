@@ -1,0 +1,99 @@
+# Orchard Object Cache
+
+Orchard persists WordPress objects in standalone Redis through PhpRedis. It caches repeated reads within each PHP request, batches Redis operations in groups of up to 256 keys, and exposes operational checks in Site Health and WP-CLI.
+
+## Install
+
+Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+ and standalone Redis 6.0+. Enable the PHP extension for both the web server and WP-CLI.
+
+1. If another object cache is active, use its own disable control to remove its object-cache.php drop-in, then deactivate that plugin. WordPress loads one object cache per installation.
+2. Configure the endpoint in wp-config.php before WordPress loads. With no configuration Orchard uses TCP at 127.0.0.1 port 6379, database 0 and a 0.5-second timeout.
+3. Upload the Orchard ZIP under **Plugins → Add Plugin → Upload Plugin** and activate it. Use network activation on multisite. Keep the folder name orchard-object-cache. Activation verifies a Redis write, read and delete, clears the Orchard namespace and installs the loader in wp-content. The default installer needs write permission and hard-link support in that directory. An existing foreign drop-in stops installation.
+4. Open **Tools → Site Health → Status** or run `wp orchard-cache health`. A fresh WordPress request must pass the persistent write/read/delete check.
+
+For a managed read-only webroot, deploy the plugin directory and copy its drop-in.php to wp-content/object-cache.php as part of the release, after removing the previous owner's loader. Activate the plugin, run the health check, then run `wp cache flush` before reopening traffic if this namespace has been used before. To remove Orchard, deactivate it. For managed deployments remove the deployed loader as part of rollback.
+
+### TLS example
+
+```php
+define('ORCHARD_REDIS', [
+    'host'     => 'redis.internal.example',
+    'port'     => 6380,
+    'tls'      => true,
+    'cafile'   => '/etc/ssl/certs/redis-ca.pem',
+    'username' => 'wordpress',
+    'password' => getenv('ORCHARD_REDIS_PASSWORD'),
+    'prefix'   => 'example-production',
+    'timeout'  => 0.5,
+    'log'      => true,
+]);
+```
+
+Use the DNS name on the server certificate. TLS verifies the chain and hostname and uses the system trust store if cafile and capath are omitted. For mutual TLS, set local_cert, local_pk and, if needed, passphrase. The database option selects a logical Redis database. Supply the password in the PHP-FPM and CLI environments when using the example.
+
+### Redis namespace on a new website
+
+With a dedicated Redis database, leave `prefix` unset. Orchard automatically derives its key namespace from the WordPress installation path, database name and base table prefix. The Redis root is `orchard:v1:` followed by the SHA-256 hash of `ABSPATH|DB_NAME|base_table_prefix`, using the literal values and vertical-bar separators. An explicit prefix replaces that entire hash input. You can see whether the namespace is automatic or custom under **Settings → Orchard Object Cache**.
+
+If separate sites or staging copies share a Redis database and have identical installation paths and database identifiers, set a different stable `prefix` on each before activation. For example, set `'prefix' => 'example-production'` on production and `'prefix' => 'example-staging'` on staging in their respective `ORCHARD_REDIS` arrays. All web servers for the same site must share its prefix. A prefix identifies cached data. Redis credentials and ACLs control access. Orchard needs no extra random salt and does not read `WP_CACHE_KEY_SALT`. Changing the prefix makes the site start with a cold cache.
+
+Multisite global groups share values across blogs. Other groups have separate blog scopes.
+
+Allow EVALSHA, EVAL, GET, GETRANGE, MGET, SET, SCAN, HGET, HMGET, HSET, HDEL, HGETALL, HINCRBY, HLEN, HKEYS, HSTRLEN, PTTL, UNLINK and EXPIRE on the Orchard namespace. Redis 7.4+ also uses HEXISTS, HEXPIRE, HPTTL, HPEXPIRETIME, HPEXPIREAT, PEXPIRETIME and PERSIST. Allow AUTH and SELECT as required by the connection. Restrict Redis write access to trusted applications because WordPress cache values can contain serialized PHP objects.
+
+### Upgrading
+
+For a WP-CLI upgrade, run `wp plugin install /path/to/orchard-object-cache.zip --force`, then run `wp plugin activate orchard-object-cache` in a fresh command if needed. The fresh process loads the updated activation code.
+
+Version 1.3 reads existing cache entries. URL-aware prefetch is enabled by default. Compression is off by default for low-latency local Redis. To enable fast zlib compression, add `'compression' => true` to the existing `ORCHARD_REDIS` array in wp-config.php. All PHP workers must have zlib. Values from 1 KiB through 8 MiB are compressed at level 1 only when the result is smaller. Smaller entries use the original format. Disabling compression stops new compressed writes and keeps existing values readable. Flush the installation’s object cache before rolling back to an older reader if compression was enabled.
+
+Version 1.2 reads cache entries created by 1.0 and 1.1. When upgrading an installation with the older loader through the dashboard, deactivate Orchard before replacing the plugin and reactivate it afterward. This refreshes `wp-content/object-cache.php`. On a managed installation, deploy the new `drop-in.php` to that path alongside the plugin files. Deploy 1.2 to all workers together. Older versions do not understand the shared-expiry hash layout on Redis versions before 7.4. If rolling back, flush the Orchard namespace while switching workers. Flushing an existing large hash group lets the next bulk population select its layout immediately.
+
+## Prefetching
+
+Orchard learns individual and bulk object reads during the main WordPress query and theme rendering on anonymous pages. When a path is revisited, Orchard fetches the groups in its saved plan in one Redis request and decodes each value when WordPress uses it. The plan stores key names and a path digest for up to one day. Each installation has at most 4,096 plan slots. A plan tracks up to 64 keys across posts, post metadata, terms, term metadata, options, post and term query results, and the built-in category, tag and post-format relationships. A route with at least three distinct observed keys can batch them across groups. Speculative reads share a 64 KiB wire budget with ordinary read-ahead.
+
+Requests with cookies, authentication, or query strings are skipped. The optimizer checks eligibility at `pre_get_posts` for the main query and again at `template_include`. It saves a plan only when the request reaches an eligible theme template. Disable it with `'url_prefetch' => false`, or use the `orchard_object_cache_prefetch_url` filter (boolean, request path) to enable it for specific hot paths.
+
+After a successful cold lookup, the next ordinary cold read in the same group can fetch nearby values. Small hashes supply up to 128 fields and 32 KiB. Bulk sets in string-backed groups record up to 256 key names. Successful adds can record up to 32 names for values of 8 KiB or less. The shared WordPress translation directory group also records names on individual sets and can prime on its first ordinary lookup. Redis reads their current values when priming, subject to a 64 KiB request budget. Orchard decodes prefetched entries on first use. A runtime flush clears the prefetched values and forced reads go to Redis. Set `'read_ahead' => false` in ORCHARD_REDIS to disable automatic prefetching.
+
+WordPress automatically uses the bulk API when core or a plugin calls wp_cache_get_multiple(). For keys that a route will need later, register a prefetch plan before init priority 1. Use the same group and keys that the consuming code will read. For example, on a site that regularly reads these non-autoloaded options on the front end:
+
+```php
+add_filter('orchard_object_cache_prefetch', static function (array $groups): array {
+    if (!is_admin()) {
+        $groups['options'] = ['orchard_catalog_settings', 'orchard_delivery_zones'];
+    }
+    return $groups;
+});
+```
+
+Use wp_cache_get_multiple() directly when the keys become known later in the request. Prefetch loads existing Redis values into request memory. The caller still computes or queries missing values as usual.
+
+## Health, analytics and debugging
+
+Open **Settings → Orchard Object Cache** to see the estimated Redis memory used by this installation. The page sums Redis `MEMORY USAGE` for the installation’s namespace, including key overhead, analytics and entries awaiting expiry. Other namespaces and server-wide overhead are excluded. On multisite this is the whole installation. Measurement runs in batches while the settings page is open and requires JavaScript and permission to run `SCAN` and `MEMORY USAGE`. Concurrent changes and Redis sampling can affect the estimate.
+
+Settings shows a 24-hour UTC table with hit rates, Redis calls and milliseconds per request, requests spending at least 20 ms on cache I/O, URL-prefetched values used versus fetched, and payload bytes saved during encoding. The current-hour totals also break out request count and Redis time for frontend, admin, AJAX, REST, cron and CLI traffic. Timing covers cache operations in WordPress. The combined hit rate includes PHP memory and Redis. Encoded bytes saved is cumulative write activity, not a measurement of allocated Redis memory. Analytics adds counters to the existing shutdown update. URL learning works independently when analytics is disabled.
+
+- **Dashboard → Home** shows the connection status to administrators. **Plugins → Installed Plugins → Orchard Object Cache → Settings** opens connection diagnostics and hourly metrics. Administrators can toggle analytics here when the deployment has no explicit analytics override.
+- **Settings → Orchard Object Cache → Flush object cache** invalidates WordPress objects in this installation’s Redis namespace. On multisite this applies to all sites and requires network settings privileges. The flush also removes keys retired by earlier versions. Hourly analytics remain available.
+- **Settings → Orchard Object Cache → Show Redis contents** browses keys owned by this installation. Open a hash to inspect its fields. Each page shows up to 16 entries with 256-byte value previews. Binary data uses Base64. On multisite, the viewer requires network settings privileges. The viewer additionally uses HSCAN, TYPE and HLEN with the configured Redis ACL.
+- **Site Health → Status** tests a short-lived write, a forced read and a delete. The CLI equivalent is `wp orchard-cache health`, which exits nonzero when the check fails.
+- **Site Health → Info → Orchard Object Cache** displays totals for the current UTC hour. Run `wp orchard-cache stats` for the same fields as JSON. requests counts completed requests, local_hits and redis_hits identify the cache layer, misses counts unsuccessful lookups, and prefetched counts objects loaded by explicit prefetch plans. read_ahead_hits counts lookup results served from the automatically fetched fields and is included in redis_hits. redis_calls counts Redis data round trips, including native read pipelines, and redis_us measures cumulative client-side Redis time in microseconds. Prefetch lookups are included in hits and misses.
+- Analytics uses one aggregate update at shutdown. Hourly counters expire after 25 hours. Set analytics to false in ORCHARD_REDIS to stop recording. Sites sharing a multisite installation see aggregate traffic for the installation.
+- Set log to true for one diagnostic per failed request in the configured PHP error log. Errors identify connection, TLS, authentication, database or command problems using fixed messages. Cache values and credentials are excluded.
+- A Redis error disables further Redis calls for that request. WordPress can continue using unexpired request-local objects, including after a forced refresh loses its Redis connection. Add and replace return false for persistent groups when Redis cannot confirm the write. Explicitly nonpersistent groups keep their request-local behavior. If application data changed during a Redis outage, run `wp cache flush` after recovery to invalidate previously persisted values.
+
+## Cache behavior
+
+- Handles the single and multiple WordPress cache operations, forced reads, cached false and null, cloned objects, suspended additions, runtime and group flushes, non-persistent groups and blog switching. Core's salted-cache compatibility functions can use the same API.
+- Atomic conditional writes implement add and replace. Counters use compare-and-set with up to 32 attempts and preserve the original TTL. An exhausted retry or missing key returns false.
+- A fresh batch of 2–128 objects can share a Redis hash and a common expiry. On Redis 6.0–7.2, a later write that needs an independent deadline moves the cohort to expiring strings. On Redis 7.4+, a group can use one key-level expiry when a fresh batch shares a deadline. A subsequent write transfers the original absolute expiry to the existing fields before applying the new TTL. An individual field can then expire or be replaced independently.
+- Larger initial batches use independently expiring string keys. When repeated single writes grow a 7.4 hash past 128 fields, Orchard migrates bounded groups of up to 384 fields while retaining their remaining TTLs. Larger existing hashes remain readable.
+- Native read pipelines check the current group generation. Sustained single-key reads can use an additional binary-safe Redis connection with the same endpoint, credentials, database and TLS settings. Writes resolve the current generation and store the value in a single Redis script.
+- A full flush immediately invalidates the installation’s generation map, then scans Redis in small batches and unlinks retired object keys, group hashes and sample directories. Each batch checks the current directory so concurrent writes into fresh generations survive. Cleanup time depends on the size of the selected Redis database. A successful flush has finished the scan. If cleanup is interrupted, another full flush also collects the remaining retired keys.
+- A group flush removes its directory entry and unlinks its hash or scans for that generation’s individual object keys. A runtime flush clears only request-local values. Other requests can retain already-loaded values until they end or force a Redis read.
+- Redis memory eviction on the hash layout can evict a whole group. Entries with an explicit positive TTL keep that TTL. Entries requested with zero expiry use a seven-day Redis retention period.
+- Orchard connects to a standalone writable Redis endpoint through PhpRedis.
+

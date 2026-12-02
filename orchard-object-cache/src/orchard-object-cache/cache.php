@@ -1,0 +1,643 @@
+<?php
+namespace Orchard\ObjectCache;
+
+final class Orchard_Object_Cache {
+	public $cache_hits   = 0;
+	public $cache_misses = 0;
+	private $local       = array();
+	private $globals     = array();
+	private $volatile    = array();
+	private $blog_prefix;
+	private $multisite;
+	private $store;
+	private $local_hits      = 0;
+	private $cold_reads      = array();
+	private $ahead           = array();
+	private $ahead_budget    = 65536;
+	private $read_ahead_hits = 0;
+	private $remote_hits     = 0;
+	private $prefetched      = 0;
+	private $compress;
+	private $compressed = 0;
+	private $bytes_saved = 0;
+	private $route;
+	private $route_groups = array( 'posts' => true, 'post_meta' => true, 'terms' => true, 'term_meta' => true, 'options' => true, 'post-queries' => true, 'term-queries' => true, 'category_relationships' => true, 'post_tag_relationships' => true, 'post_format_relationships' => true );
+	private $learned = array();
+	private $learned_count = 0;
+	private $route_loaded = 0;
+	private $route_hits = 0;
+
+	public function __construct( ?Orchard_Object_Store $store = null, ?bool $multisite = null, ?int $blog = null ) {
+		$this->compress  = ( settings()['compression'] ?? false ) && function_exists( 'gzcompress' );
+		$this->store     = $store ?? make_store();
+		$this->multisite = $multisite ?? is_multisite();
+		$this->switch_to_blog( $blog ?? (int) get_current_blog_id() );
+	}
+
+	public function switch_to_blog( $blog_id ) {
+		$this->blog_prefix = 'b' . ( $this->multisite ? (int) $blog_id : 1 ) . ':';
+	}
+
+	public function add_global_groups( $groups ) {
+		$this->globals += array_fill_keys( (array) $groups, true );
+	}
+
+	public function add_non_persistent_groups( $groups ) {
+		$this->volatile += array_fill_keys( (array) $groups, true );
+		// A plugin can register a group after an earlier read primed other keys.
+		foreach ( $this->ahead as $scope => $unused ) {
+			$group = substr( $scope, strpos( $scope, ':' ) + 1 );
+			if ( isset( $this->volatile[ $group ] ) ) {
+				unset( $this->ahead[ $scope ] );
+			}
+		}
+	}
+
+	private function scope( $group ): string {
+		return ( isset( $this->globals[ $group ] ) ? 'g:' : $this->blog_prefix ) . $group;
+	}
+
+	// The NUL prefix cannot start a legacy PHP-serialized value.
+	private function encode( array $entry ): string {
+		$plain = serialize( $entry );
+		$size  = strlen( $plain );
+		if ( ! $this->compress || $size < 1024 || $size > 8388608 ) {
+			return $plain;
+		}
+		$body = gzcompress( $plain, 1 );
+		if ( false === $body || strlen( $body ) + 5 >= $size ) {
+			return $plain;
+		}
+		$wire = "\x00OCZ1" . $body;
+		++$this->compressed;
+		$this->bytes_saved += $size - strlen( $wire );
+		return $wire;
+	}
+
+	private function decode( string $wire ) {
+		if ( str_starts_with( $wire, "\x00OCZ1" ) ) {
+			$wire = function_exists( 'gzuncompress' ) ? @gzuncompress( substr( $wire, 5 ), 8388608 ) : false;
+			if ( false === $wire ) {
+				return null;
+			}
+		}
+		return @unserialize( $wire );
+	}
+
+	private function valid( $key ): bool {
+		if ( \is_int( $key ) || ( \is_string( $key ) && \trim( $key ) !== '' ) ) {
+			return true;
+		}
+		_doing_it_wrong( 'WP_Object_Cache', 'Cache keys must be integers or non-empty strings.', '6.1.0' );
+		return false;
+	}
+
+	private function present( $scope, $key ): bool {
+		if ( ! isset( $this->local[ $scope ][ $key ] ) ) {
+			return false;
+		}
+		if ( $this->local[ $scope ][ $key ][1] && $this->local[ $scope ][ $key ][1] <= \time() ) {
+			unset( $this->local[ $scope ][ $key ] );
+			return false;
+		}
+		return true;
+	}
+
+	private function copy( $value ) {
+		return \is_object( $value ) ? clone $value : $value;
+	}
+
+	// URL plans wrap raw values so useful URL hits can be counted separately.
+	private function take_ahead( $scope, $key, $force ) {
+		$raw = $this->ahead[ $scope ][ $key ];
+		unset( $this->ahead[ $scope ][ $key ] );
+		if ( $force ) {
+			return null;
+		}
+		$planned = is_array( $raw );
+		$entry   = $this->decode( $planned ? $raw[0] : $raw );
+		if ( ! is_array( $entry ) || ! array_key_exists( 0, $entry ) || ! isset( $entry[1] ) || ( $entry[1] && $entry[1] <= time() ) ) {
+			return null;
+		}
+		if ( $planned ) {
+			++$this->route_hits;
+		} else {
+			++$this->read_ahead_hits;
+		}
+		return $entry;
+	}
+
+	public function get_multiple( $keys, $group = '', $force = false ) {
+		$group  = $group ?: 'default';
+		$scope  = $this->scope( $group );
+		$values = $pending = array();
+		$use_local = ! empty( $this->local[ $scope ] ) &&
+			( ! $force || isset( $this->volatile[ $group ] ) || $this->store->error !== '' );
+		foreach ( $keys as $key ) {
+			if ( ! \is_int( $key ) && ! $this->valid( $key ) ) {
+				if ( \is_string( $key ) ) {
+					$values[ $key ] = false;
+				}
+				continue;
+			}
+			$values[ $key ] = false;
+			if ( $use_local && $this->present( $scope, $key ) ) {
+				$values[ $key ] = $this->copy( $this->local[ $scope ][ $key ][0] );
+				++$this->local_hits;
+				++$this->cache_hits;
+				continue;
+			}
+			if ( null !== $this->route && ! $force ) {
+				$this->learn_key( $group, $key );
+			}
+			if ( isset( $this->ahead[ $scope ][ $key ] ) && null !== ( $entry = $this->take_ahead( $scope, $key, $force ) ) ) {
+				$this->local[ $scope ][ $key ] = $entry;
+				$values[ $key ] = $this->copy( $entry[0] );
+				++$this->cache_hits;
+				++$this->remote_hits;
+			} else {
+				$pending[ $key ] = $key;
+			}
+		}
+		if ( ! $pending ) {
+			return $values;
+		}
+		$batches = \count( $pending ) <= 256 ? array( array_values( $pending ) ) : array_chunk( $pending, 256 );
+		foreach ( $batches as $batch ) {
+			$reply = isset( $this->volatile[ $group ] ) ? null : $this->store->run( 'get', $scope, $batch );
+			$hits  = 0;
+			$local_hits = 0;
+			foreach ( $batch as $i => $key ) {
+				if ( null === $reply && $this->present( $scope, $key ) ) {
+					$values[ $key ] = $this->copy( $this->local[ $scope ][ $key ][0] );
+					++$local_hits;
+					continue;
+				}
+				$entry = \is_string( $reply[ $i ] ?? null ) ? $this->decode( $reply[ $i ] ) : null;
+				if ( ! \is_array( $entry ) || ! \array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
+					unset( $this->local[ $scope ][ $key ] );
+					continue;
+				}
+				$this->local[ $scope ][ $key ] = $entry;
+				$value                         = $entry[0];
+				$values[ $key ]                = \is_object( $value ) ? clone $value : $value;
+				++$hits;
+			}
+			$this->cache_misses += \count( $batch ) - $hits - $local_hits;
+			$this->remote_hits  += $hits;
+			$this->local_hits   += $local_hits;
+			$this->cache_hits   += $hits + $local_hits;
+		}
+		return $values;
+	}
+
+	public function get( $key, $group = '', $force = false, &$found = null ) {
+		$group = $group ?: 'default';
+		$scope = $this->scope( $group );
+		// Only validated integer and string keys enter the local cache. A hit
+		// can skip trimming the same key on every get_option() or metadata read.
+		$usable = ! $force || isset( $this->volatile[ $group ] ) || $this->store->error !== '';
+		if ( $usable && ( \is_string( $key ) || \is_int( $key ) ) && isset( $this->local[ $scope ][ $key ] ) ) {
+			$entry = $this->local[ $scope ][ $key ];
+			if ( ! $entry[1] || $entry[1] > \time() ) {
+				$found = true;
+				++$this->local_hits;
+				++$this->cache_hits;
+				return \is_object( $entry[0] ) ? clone $entry[0] : $entry[0];
+			}
+			unset( $this->local[ $scope ][ $key ] );
+		}
+		$found = false;
+		if ( ! \is_int( $key ) && ! $this->valid( $key ) ) {
+			return false;
+		}
+		$volatile = isset( $this->volatile[ $group ] );
+		if ( null !== $this->route && ! $force ) {
+			$this->learn_key( $group, $key );
+		}
+		$entry = isset( $this->ahead[ $scope ][ $key ] ) ? $this->take_ahead( $scope, $key, $force ) : null;
+		if ( $entry === null && ! $volatile ) {
+			$cold = $this->cold_reads[ $scope ] ?? null;
+			// WordPress reads several shared translation directories during bootstrap.
+			$first_directory = null === $cold && 'g:translation_files' === $scope;
+			if ( ! $force && ( $first_directory || is_string( $cold ) ) && $this->ahead_budget > 0 && $this->store->can_read_ahead( $scope, $first_directory ) ) {
+				$this->cold_reads[ $scope ] = false;
+				$reply                      = $this->store->run( 'prime', $scope, array( $key, $this->ahead_budget, $cold ?? '' ) );
+				for ( $i = 1, $n = \count( $reply ?? array() ); $i < $n; $i += 2 ) {
+					$name                           = $reply[ $i ];
+					$encoded                        = $reply[ $i + 1 ];
+					$this->ahead[ $scope ][ $name ] = $encoded;
+					$this->ahead_budget            -= \strlen( $name ) + \strlen( $encoded );
+				}
+			} else {
+				$reply = $this->store->run( 'get', $scope, array( $key ) );
+			}
+			if ( null === $reply && $this->present( $scope, $key ) ) {
+				$found = true;
+				++$this->local_hits;
+				++$this->cache_hits;
+				return $this->copy( $this->local[ $scope ][ $key ][0] );
+			}
+			$raw   = $reply[0] ?? null;
+			$entry = \is_string( $raw ) ? $this->decode( $raw ) : null;
+			if ( ! $force && null === $cold && \is_string( $raw ) ) {
+				$this->cold_reads[ $scope ] = (string) $key;
+			}
+		}
+		if ( ! \is_array( $entry ) || ! \array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
+			unset( $this->local[ $scope ][ $key ] );
+			++$this->cache_misses;
+			return false;
+		}
+		$this->local[ $scope ][ $key ] = $entry;
+		$found                         = true;
+		++$this->remote_hits;
+		++$this->cache_hits;
+		return \is_object( $entry[0] ) ? clone $entry[0] : $entry[0];
+	}
+
+	/** Start learning after WordPress resolves a public route. Replay only raw cache entries. */
+	public function start_route( string $path, bool $rendering = true ) {
+		$id = hash( 'sha256', $path );
+		if ( null !== $this->route ) {
+			if ( $this->route['id'] === $id && $this->route['blog'] === $this->blog_prefix ) {
+				if ( $rendering ) {
+					$this->route['rendering'] = true;
+				}
+				return;
+			}
+			$this->finish_route();
+		}
+		// A fixed number of slots bounds metadata even on sites with millions of URLs.
+		$slot = hexdec( substr( $id, 0, 3 ) );
+		$plan = $this->get( $slot, 'orchard-url-plans' );
+		if ( is_array( $plan ) && ( $plan['id'] ?? '' ) === $id ) {
+			$args = array( $this->ahead_budget );
+			$remaining = 64;
+			foreach ( $plan['keys'] as $group => $keys ) {
+				if ( ! isset( $this->route_groups[ $group ] ) || isset( $this->volatile[ $group ] ) ) {
+					continue;
+				}
+				$scope = $this->scope( $group );
+				$keys = array_filter( $keys, function ( $key ) use ( $scope ) {
+					return ! isset( $this->ahead[ $scope ][ $key ] ) && ! $this->present( $scope, $key );
+				} );
+				if ( $keys ) {
+					$keys = array_slice( $keys, 0, $remaining );
+					$remaining -= count( $keys );
+					$args[] = $scope;
+					$args[] = count( $keys );
+					array_push( $args, ...$keys );
+					if ( ! $remaining ) {
+						break;
+					}
+				}
+			}
+			if ( count( $args ) > 1 && $this->ahead_budget > 0 ) {
+				$items = $this->store->run( 'route_prime', '', $args ) ?? array();
+				for ( $i = 0, $n = count( $items ); $i < $n; $i += 3 ) {
+					$scope = $items[ $i ];
+					$key   = $items[ $i + 1 ];
+					$value = $items[ $i + 2 ];
+					$this->ahead[ $scope ][ $key ] = array( $value );
+					$this->ahead_budget -= strlen( $scope ) + strlen( $key ) + strlen( $value );
+					++$this->route_loaded;
+				}
+			}
+		}
+		$this->route = array( 'slot' => $slot, 'id' => $id, 'blog' => $this->blog_prefix, 'previous' => $plan, 'rendering' => $rendering );
+	}
+
+	private function learn_key( $group, $key ) {
+		if ( isset( $this->route_groups[ $group ] ) && ! isset( $this->volatile[ $group ] ) &&
+			$this->route['blog'] === $this->blog_prefix && $this->learned_count < 64 &&
+			strlen( (string) $key ) <= 128 && ! isset( $this->learned[ $group ][ $key ] ) ) {
+			$this->learned[ $group ][ $key ] = $key;
+			++$this->learned_count;
+		}
+	}
+
+	public function finish_route() {
+		if ( null === $this->route ) {
+			return;
+		}
+		$route = $this->route;
+		$this->route = null;
+		// All groups share the same replay, including groups with only one key.
+		if ( $route['rendering'] && $route['blog'] === $this->blog_prefix && $this->learned_count >= 3 ) {
+			$keys = array_map( 'array_values', $this->learned );
+			$previous = $route['previous'];
+			if ( ( $previous['id'] ?? '' ) !== $route['id'] || $previous['keys'] !== $keys || time() - $previous['saved'] > 3600 ) {
+				$this->set( $route['slot'], array( 'id' => $route['id'], 'keys' => $keys, 'saved' => time() ), 'orchard-url-plans', 86400 );
+			}
+		}
+		$this->learned = array();
+		$this->learned_count = 0;
+	}
+
+	public function prefetch( array $keys, $group = '' ) {
+		$before = $this->remote_hits;
+		$this->get_multiple( $keys, $group );
+		$loaded            = $this->remote_hits - $before;
+		$this->prefetched += $loaded;
+		return $loaded;
+	}
+
+	private function write( string $op, array $data, $group, $expire ): array {
+		$group  = $group ?: 'default';
+		$scope  = $this->scope( $group );
+		$ttl    = \max( 0, (int) $expire );
+		$until  = $ttl ? \time() + $ttl : 0;
+		$result = array_fill_keys( array_keys( $data ), false );
+		if ( $op === 'add' && wp_suspend_cache_addition() ) {
+			return $result;
+		}
+		$batches = \count( $data ) <= 256 ? array( $data ) : array_chunk( $data, 256, true );
+		foreach ( $batches as $batch ) {
+			$args       = array( $ttl ?: 604800 );
+			$entries    = array();
+			$persistent = ! isset( $this->volatile[ $group ] ) && $this->store->error === '';
+			foreach ( $batch as $key => $value ) {
+				if ( ! \is_int( $key ) && ! $this->valid( $key ) ) {
+					continue;
+				}
+				unset( $this->ahead[ $scope ][ $key ] );
+				$entry = array( \is_object( $value ) ? clone $value : $value, $until );
+				if ( $persistent ) {
+					try {
+						$encoded = $this->encode( $entry );
+					} catch ( \Throwable $e ) {
+						continue;
+					}
+					$args[] = $key;
+					$args[] = $encoded;
+				}
+				$entries[ $key ] = $entry;
+			}
+			$reply = $persistent && $entries ? $this->store->run( $op, $scope, $args ) : null;
+			if ( $op === 'set' ) {
+				if ( empty( $this->local[ $scope ] ) ) {
+					$this->local[ $scope ] = $entries;
+				} else {
+					foreach ( $entries as $key => $entry ) {
+						$this->local[ $scope ][ $key ] = $entry;
+					}
+				}
+				foreach ( $entries as $key => $entry ) {
+					$result[ $key ] = true;
+				}
+				continue;
+			}
+			// A persistent conditional write needs confirmation from Redis, even in fallback mode.
+			if ( null === $reply && ! isset( $this->volatile[ $group ] ) ) {
+				continue;
+			}
+			$i = 0;
+			foreach ( $entries as $key => $entry ) {
+				if ( $reply === null ) {
+					$exists = $this->present( $scope, $key );
+					$ok     = $op === 'replace' ? $exists : ! $exists;
+				} else {
+					$ok = (bool) $reply[ $i++ ];
+				}
+				if ( $ok ) {
+					$this->local[ $scope ][ $key ] = $entry;
+				} elseif ( $reply !== null ) {
+					unset( $this->local[ $scope ][ $key ] );
+				}
+				$result[ $key ] = $ok;
+			}
+		}
+		return $result;
+	}
+
+	private function one( string $op, $key, $value, $group, $expire ) {
+		if ( ! $this->valid( $key ) ) {
+			return false;
+		}
+		return $this->write( $op, array( $key => $value ), $group, $expire )[ $key ];
+	}
+
+	public function set( $key, $data, $group = '', $expire = 0 ) {
+		if ( ! $this->valid( $key ) ) {
+			return false;
+		}
+		$group = $group ?: 'default';
+		$scope = $this->scope( $group );
+		$ttl   = \max( 0, (int) $expire );
+		$entry = array( \is_object( $data ) ? clone $data : $data, $ttl ? \time() + $ttl : 0 );
+		if ( ! isset( $this->volatile[ $group ] ) && $this->store->error === '' ) {
+			try {
+				$raw = $this->encode( $entry );
+			} catch ( \Throwable $error ) {
+				return false;
+			}
+			$this->store->run( 'set', $scope, array( $ttl ?: 604800, $key, $raw ) );
+		}
+		unset( $this->ahead[ $scope ][ $key ] );
+		$this->local[ $scope ][ $key ] = $entry;
+		return true;
+	}
+
+	public function add( $key, $data, $group = '', $expire = 0 ) {
+		return $this->one( 'add', $key, $data, $group, $expire );
+	}
+
+	public function replace( $key, $data, $group = '', $expire = 0 ) {
+		return $this->one( 'replace', $key, $data, $group, $expire );
+	}
+
+	public function set_multiple( array $data, $group = '', $expire = 0 ) {
+		return $this->write( 'set', $data, $group, $expire );
+	}
+
+	public function add_multiple( array $data, $group = '', $expire = 0 ) {
+		return $this->write( 'add', $data, $group, $expire );
+	}
+
+	public function delete_multiple( array $keys, $group = '' ) {
+		$group  = $group ?: 'default';
+		$scope  = $this->scope( $group );
+		$result = $pending = array();
+		foreach ( $keys as $key ) {
+			if ( $this->valid( $key ) ) {
+				$result[ $key ] = $this->present( $scope, $key );
+				unset( $this->local[ $scope ][ $key ] );
+				unset( $this->ahead[ $scope ][ $key ] );
+				$pending[ $key ] = $key;
+			} elseif ( \is_string( $key ) ) {
+				$result[ $key ] = false;
+			}
+		}
+		if ( ! isset( $this->volatile[ $group ] ) ) {
+			foreach ( array_chunk( $pending, 256 ) as $batch ) {
+				$reply = $this->store->run( 'delete', $scope, $batch );
+				foreach ( $reply ?? array() as $i => $deleted ) {
+					$result[ $batch[ $i ] ] = (bool) $deleted;
+				}
+			}
+		}
+		return $result;
+	}
+
+	public function delete( $key, $group = '' ) {
+		$result = $this->delete_multiple( array( $key ), $group );
+		return reset( $result );
+	}
+
+	private function change( $key, $offset, $group ) {
+		$group = $group ?: 'default';
+		$scope = $this->scope( $group );
+		if ( ! $this->valid( $key ) ) {
+			return false;
+		}
+		unset( $this->ahead[ $scope ][ $key ] );
+		for ( $attempt = 0; $attempt < 32; ++$attempt ) {
+			$raw = null;
+			if ( isset( $this->volatile[ $group ] ) || $this->store->error !== '' ) {
+				$entry = $this->present( $scope, $key ) ? $this->local[ $scope ][ $key ] : null;
+			} else {
+				$reply = $this->store->run( 'get', $scope, array( $key ) );
+				$raw   = $reply[0] ?? null;
+				$entry = \is_string( $raw ) ? $this->decode( $raw ) : null;
+			}
+			if ( ! \is_array( $entry ) || ! \array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
+				unset( $this->local[ $scope ][ $key ] );
+				return false;
+			}
+			$entry[0] = \max( 0, ( is_numeric( $entry[0] ) ? $entry[0] : 0 ) + $offset );
+			if ( $raw !== null ) {
+				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry ) ) );
+				if ( $reply === null ) {
+					return false;
+				}
+				if ( ! $reply[0] ) {
+					// Let overlapping writers finish before rereading the counter.
+					if ( $attempt >= 3 ) {
+						usleep( random_int( 25, 250 ) );
+					}
+					continue;
+				}
+			}
+			$this->local[ $scope ][ $key ] = $entry;
+			return $entry[0];
+		}
+		unset( $this->local[ $scope ][ $key ] );
+		return false;
+	}
+
+	public function incr( $key, $offset = 1, $group = '' ) {
+		return $this->change( $key, (int) $offset, $group );
+	}
+
+	public function decr( $key, $offset = 1, $group = '' ) {
+		return $this->change( $key, - (int) $offset, $group );
+	}
+
+	public function flush_runtime() {
+		$this->local        = $this->ahead = $this->cold_reads = array();
+		$this->ahead_budget = 65536;
+		return true;
+	}
+
+	public function reset() {
+		$this->ahead        = $this->cold_reads = array();
+		$this->ahead_budget = 65536;
+		foreach ( array_keys( $this->local ) as $scope ) {
+			if ( $scope[0] !== 'g' ) {
+				unset( $this->local[ $scope ] );
+			}
+		}
+	}
+
+	public function flush() {
+		$this->flush_runtime();
+		return $this->store->flush();
+	}
+
+	public function flush_group( $group ) {
+		$group = $group ?: 'default';
+		$scope = $this->scope( $group );
+		unset( $this->local[ $scope ], $this->ahead[ $scope ], $this->cold_reads[ $scope ] );
+		return isset( $this->volatile[ $group ] ) || $this->store->flush( $scope );
+	}
+
+	public function metrics(): array {
+		return array(
+			'requests'        => 1,
+			'url_prefetch_hits' => $this->route_hits,
+			'url_prefetched'  => $this->route_loaded,
+			'compressed_encodings' => $this->compressed,
+			'encoded_bytes_saved'  => $this->bytes_saved,
+			'local_hits'      => $this->local_hits,
+			'redis_hits'      => $this->remote_hits,
+			'misses'          => $this->cache_misses,
+			'prefetched'      => $this->prefetched,
+			'read_ahead_hits' => $this->read_ahead_hits,
+			'redis_calls'     => $this->store->calls,
+			'redis_us'        => $this->store->micros,
+		);
+	}
+
+	public function stats() {
+		echo '<p>Cache hits: ' . (int) $this->cache_hits . ' &middot; Misses: ' . (int) $this->cache_misses . '</p>';
+	}
+
+	public function history(): array {
+		$hours = array();
+		$now = time();
+		for ( $i = 0; $i < 24; ++$i ) {
+			$hours[] = gmdate( 'YmdH', $now - 3600 * $i );
+		}
+		$buckets = $this->store->run( 'history', '', $hours ) ?? array();
+		$rows = array();
+		foreach ( $buckets as $i => $pairs ) {
+			if ( ! $pairs ) {
+				continue;
+			}
+			$row = array();
+			for ( $j = 0; $j < count( $pairs ); $j += 2 ) {
+				$row[ $pairs[ $j ] ] = (int) $pairs[ $j + 1 ];
+			}
+			$rows[ $hours[ $i ] ] = $row;
+		}
+		return $rows;
+	}
+
+	public function record( string $context = 'frontend' ) {
+		$args = array();
+		$metrics = $this->metrics();
+		$metrics[ $context . '_requests' ] = 1;
+		$metrics[ $context . '_redis_us' ] = $metrics['redis_us'];
+		$metrics['requests_20ms_plus'] = (int) ( $metrics['redis_us'] >= 20000 );
+		foreach ( $metrics as $name => $value ) {
+			$args[] = $name;
+			$args[] = $value;
+		}
+		$this->store->run( 'record', gmdate( 'YmdH' ), $args );
+	}
+
+	public function hourly(): ?array {
+		$pairs = $this->store->run( 'stats', gmdate( 'YmdH' ) );
+		if ( $pairs === null ) {
+			return null;
+		}
+		$metrics = array_fill_keys( array_keys( $this->metrics() ), 0 );
+		for ( $i = 0; $i < \count( $pairs ); $i += 2 ) {
+			$metrics[ $pairs[ $i ] ] = (int) $pairs[ $i + 1 ];
+		}
+		return $metrics;
+	}
+
+	public function health(): string {
+		$token = bin2hex( random_bytes( 12 ) );
+		$group = 'orchard-health';
+		$this->set( $token, $token, $group, 10 );
+		$read    = $this->get( $token, $group, true );
+		$removed = $this->delete( $token, $group );
+		if ( $this->store->error !== '' ) {
+			return $this->store->error;
+		}
+		return $read === $token && $removed ? '' : 'The Redis write/read/delete check failed.';
+	}
+}
