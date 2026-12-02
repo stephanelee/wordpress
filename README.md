@@ -26,6 +26,8 @@ Request the same public page twice directly from the origin, using a normal GET 
 
 Orchard Object Cache stores WordPress objects in Redis between requests. It supports URL-aware prefetching, optional compression, and hourly performance metrics and site-wide Redis memory usage in Settings.
 
+We recommend Cloudflare CDN for public assets alongside Orchard Object Cache. For public HTML caching and automatic Cloudflare purges, pair it with Orchard Page Cache. [Cloudflare setup and API token instructions](plugins/orchard-object-cache/install.md)
+
 Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+, and a standalone Redis 6.0+ server. Configure the Redis connection before activating the plugin.
 
 [Download Orchard Object Cache 1.3.9 (ZIP)](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-object-cache/releases/orchard-object-cache-1.3.9.zip) · [Installation and settings guide](plugins/orchard-object-cache/src/orchard-object-cache/README.md)

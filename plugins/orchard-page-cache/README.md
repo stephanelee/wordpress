@@ -3,6 +3,7 @@
 A single-site WordPress plugin for full-page disk caching, Cloudflare integration, nonce-safe delivery and lazy media loading.
 
 - [Installation and settings guide](src/orchard-page-cache/README.md)
+- [Cloudflare CDN and API token setup](../orchard-object-cache/install.md)
 - [Plugin source](src/orchard-page-cache/)
 
 1. [Download Orchard Page Cache 1.2.7 (ZIP)](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.7.zip).
