@@ -1,7 +1,7 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-const ORCHARD_CACHE_RELEASE = '1.2.8';
+const ORCHARD_CACHE_RELEASE = '1.2.10';
 
 // Only these exact names may share a public page. Functional parameters keep their usual behavior.
 const ORCHARD_CAMPAIGN_NAMES = array(
@@ -96,4 +96,12 @@ function orchard_page_cache_cookies_ok( $names, $excluded = '' ) {
 // Performance plugins can append plain HTML comments after the document closes.
 function orchard_page_cache_complete_html( $html ) {
 	return 1 === preg_match( '~</html>\s*(?:<!--[^<>]*-->\s*)*$~iD', $html );
+}
+
+function orchard_page_cache_browser_headers( $browser, $remaining ) {
+	$browser = $remaining ? min( $browser, $remaining ) : $browser;
+	if ( $browser > 0 ) {
+		header( 'Vary: Cookie, Authorization', false );
+	}
+	header( 'Cache-Control: private, ' . ( $browser > 0 ? 'max-age=' . $browser : 'no-store' ) );
 }

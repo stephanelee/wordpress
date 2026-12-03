@@ -1,12 +1,38 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-function orchard_page_cache_post_urls( $post ) {
-	$post = get_post( $post );
-	if ( ! $post || $post->post_password !== '' || ! is_post_publicly_viewable( $post ) ) {
+function orchard_page_cache_attachment_ids( $parent_id ) {
+	global $wpdb;
+	if ( ! get_option( 'wp_attachment_pages_enabled' ) ) {
 		return array();
 	}
-	$urls = array( get_permalink( $post ), home_url( '/' ), get_post_type_archive_link( $post->post_type ) );
+	return $wpdb->get_col( $wpdb->prepare(
+		"SELECT ID FROM $wpdb->posts WHERE post_parent = %d AND post_type = 'attachment'", $parent_id
+	) );
+}
+
+function orchard_page_cache_attachment_urls( $ids ) {
+	$urls = array();
+	foreach ( $ids as $id ) {
+		if ( is_post_publicly_viewable( $id ) ) {
+			$urls[] = get_attachment_link( $id );
+		}
+	}
+	return $urls;
+}
+
+function orchard_page_cache_post_urls( $post, $include_attachments = false ) {
+	$post = get_post( $post );
+	if ( ! $post || ! is_post_publicly_viewable( $post ) ) {
+		return array();
+	}
+	$urls = array( home_url( '/' ), get_post_type_archive_link( $post->post_type ) );
+	if ( $post->post_password === '' ) {
+		array_unshift( $urls, get_permalink( $post ) );
+	}
+	if ( $include_attachments ) {
+		$urls = array_merge( $urls, orchard_page_cache_attachment_urls( orchard_page_cache_attachment_ids( $post->ID ) ) );
+	}
 	$index = (int) get_option( 'page_for_posts' );
 	if ( $index ) {
 		$urls[] = get_permalink( $index );
@@ -45,38 +71,104 @@ function orchard_page_cache_term_urls( $term ) {
 
 final class Orchard_Page_Changes {
 	private static $before = array();
+	private static $deletions = array();
+	private static $before_terms = array();
+	private static $comment_parents = array();
 
-	public static function remember( $id ) {
-		self::$before[ $id ] = orchard_page_cache_post_urls( $id );
+	public static function shared_content( $post ) {
+		return $post && $post->post_status === 'publish' && in_array( $post->post_type,
+			array( 'wp_block', 'wp_navigation', 'wp_template', 'wp_template_part', 'wp_global_styles' ), true );
 	}
 
-	public static function saved( $id, $post, $updated, $before ) {
-		$new = orchard_page_cache_post_urls( $post );
-		$old = self::$before[ $id ] ?? ( $before ? orchard_page_cache_post_urls( $before ) : array() );
+	private static function has_page_children( $post ) {
+		global $wpdb;
+		return is_post_type_hierarchical( $post->post_type ) && $wpdb->get_var( $wpdb->prepare(
+			"SELECT ID FROM $wpdb->posts WHERE post_parent = %d AND post_type = %s LIMIT 1", $post->ID, $post->post_type
+		) );
+	}
+
+	public static function remember( $id ) {
+		self::$before[ $id ] = orchard_page_cache_post_urls( $id, true );
+	}
+
+	public static function before_delete( $id, $post ) {
+		$urls = orchard_page_cache_post_urls( $post );
+		$attachments = orchard_page_cache_attachment_ids( $id );
+		self::$deletions[ $id ] = array(
+			'old' => array_merge( $urls, orchard_page_cache_attachment_urls( $attachments ) ),
+			'warm' => array_diff( $urls, array( get_permalink( $post ) ) ),
+			'attachments' => $attachments,
+			'sitewide' => self::shared_content( $post ) || self::has_page_children( $post ),
+		);
+	}
+
+	public static function committed( $id, $post, $before ) {
+		$new = orchard_page_cache_post_urls( $post, true );
+		$old = self::$before[ $id ] ?? ( $before ? orchard_page_cache_post_urls( $before, true ) : array() );
 		unset( self::$before[ $id ] );
+		if ( self::shared_content( $post ) || self::shared_content( $before ) ||
+			( $before && ( $before->post_name !== $post->post_name || (int) $before->post_parent !== (int) $post->post_parent ) &&
+				self::has_page_children( $post ) ) ) {
+			orchard_page_cache_content_changed();
+			return;
+		}
 		if ( $new || $old ) {
 			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new );
 		}
 	}
 
-	public static function removed( $id, $post ) {
-		$old = self::$before[ $id ] ?? orchard_page_cache_post_urls( $post );
-		unset( self::$before[ $id ] );
-		if ( $old ) {
-			orchard_page_cache_invalidate_urls( $old, array_diff( $old, array( get_permalink( $post ) ) ) );
+	public static function saved( $id, $post, $updated, $before ) {
+		// Also invalidate after deferred REST terms and additional fields have been saved.
+		self::committed( $id, $post, $before );
+	}
+
+	public static function removed( $id ) {
+		if ( ! isset( self::$deletions[ $id ] ) ) {
+			return;
+		}
+		$change = self::$deletions[ $id ];
+		unset( self::$deletions[ $id ] );
+		foreach ( $change['attachments'] as $attachment ) {
+			// Core reparents attachments with a bulk SQL update during parent deletion.
+			clean_post_cache( $attachment );
+		}
+		if ( $change['sitewide'] ) {
+			orchard_page_cache_content_changed();
+			return;
+		}
+		$new = orchard_page_cache_attachment_urls( $change['attachments'] );
+		if ( $change['old'] || $new ) {
+			orchard_page_cache_invalidate_urls( array_merge( $change['old'], $new ), array_merge( $change['warm'], $new ) );
 		}
 	}
 
 	public static function relationships( $id, $terms, $tt_ids, $taxonomy, $append, $old_tt_ids ) {
-		$new = orchard_page_cache_post_urls( $id );
-		if ( ! $new ) {
+		$new = orchard_page_cache_post_urls( $id, true );
+		$old = self::$before_terms[ $taxonomy ][ $id ] ?? array();
+		unset( self::$before_terms[ $taxonomy ][ $id ] );
+		if ( ! $new && ! $old ) {
 			return;
 		}
-		$old = array();
 		foreach ( $old_tt_ids as $tt_id ) {
 			$old = array_merge( $old, orchard_page_cache_term_urls( get_term_by( 'term_taxonomy_id', $tt_id, $taxonomy ) ) );
 		}
 		orchard_page_cache_invalidate_urls( array_merge( $new, $old ), $new );
+	}
+
+	public static function changing_terms( $id, $tt_ids, $taxonomy ) {
+		if ( ! isset( self::$before_terms[ $taxonomy ][ $id ] ) && is_object_in_taxonomy( get_post_type( $id ), $taxonomy ) ) {
+			// Preserve the first permalink across a batch of term additions and removals.
+			self::$before_terms[ $taxonomy ][ $id ] = orchard_page_cache_post_urls( $id, true );
+		}
+	}
+
+	public static function removed_terms( $id, $tt_ids, $taxonomy ) {
+		$old = self::$before_terms[ $taxonomy ][ $id ] ?? array();
+		unset( self::$before_terms[ $taxonomy ][ $id ] );
+		if ( $old ) {
+			$new = orchard_page_cache_post_urls( $id, true );
+			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new );
+		}
 	}
 
 	public static function term_changed( $id, $tt_id, $taxonomy ) {
@@ -97,10 +189,33 @@ final class Orchard_Page_Changes {
 			orchard_page_cache_invalidate_urls( $urls, $urls );
 		}
 	}
+
+	public static function remember_comment( $data, $before ) {
+		self::$comment_parents[ $before['comment_ID'] ] = (string) $before['comment_approved'] === '1' ? (int) $before['comment_post_ID'] : 0;
+		return $data;
+	}
+
+	public static function edited_comment( $id ) {
+		$old = self::$comment_parents[ $id ] ?? 0;
+		unset( self::$comment_parents[ $id ] );
+		$comment = get_comment( $id );
+		if ( $comment && $old && $old !== (int) $comment->comment_post_ID ) {
+			$urls = orchard_page_cache_post_urls( $old );
+			if ( $urls ) {
+				orchard_page_cache_invalidate_urls( $urls, $urls );
+			}
+		}
+		orchard_page_cache_public_comment( $id, $comment );
+	}
 }
 
 function orchard_page_cache_post_meta( $meta, $id, $key ) {
 	if ( $key !== '_edit_lock' && $key !== '_edit_last' ) {
+		$post = get_post( $id );
+		if ( Orchard_Page_Changes::shared_content( $post ) ) {
+			orchard_page_cache_content_changed();
+			return;
+		}
 		$urls = orchard_page_cache_post_urls( $id );
 		if ( $urls ) {
 			orchard_page_cache_invalidate_urls( $urls, $urls );
@@ -117,16 +232,30 @@ function orchard_page_cache_public_comment( $id, $comment = null ) {
 
 function orchard_page_cache_register_changes() {
 	add_action( 'pre_post_update', array( 'Orchard_Page_Changes', 'remember' ) );
-	add_action( 'before_delete_post', array( 'Orchard_Page_Changes', 'remember' ) );
+	add_action( 'before_delete_post', array( 'Orchard_Page_Changes', 'before_delete' ), 10, 2 );
+	add_action( 'post_updated', array( 'Orchard_Page_Changes', 'committed' ), 10, 3 );
+	add_action( 'attachment_updated', array( 'Orchard_Page_Changes', 'committed' ), 10, 3 );
 	add_action( 'wp_after_insert_post', array( 'Orchard_Page_Changes', 'saved' ), 10, 4 );
-	add_action( 'deleted_post', array( 'Orchard_Page_Changes', 'removed' ), 10, 2 );
+	add_action( 'after_delete_post', array( 'Orchard_Page_Changes', 'removed' ) );
+	// Attachment deletion takes a separate core path without after_delete_post.
+	add_action( 'delete_attachment', array( 'Orchard_Page_Changes', 'before_delete' ), 10, 2 );
+	add_action( 'deleted_post', static function ( $id, $post ) {
+		if ( $post->post_type === 'attachment' ) {
+			Orchard_Page_Changes::removed( $id );
+		}
+	}, 10, 2 );
 	add_action( 'set_object_terms', array( 'Orchard_Page_Changes', 'relationships' ), 10, 6 );
+	add_action( 'add_term_relationship', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
+	add_action( 'delete_term_relationships', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
+	add_action( 'deleted_term_relationships', array( 'Orchard_Page_Changes', 'removed_terms' ), 10, 3 );
 	add_action( 'edited_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
 	add_action( 'delete_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
 	foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) {
 		add_action( $hook, 'orchard_page_cache_post_meta', 10, 3 );
 	}
-	foreach ( array( 'wp_insert_comment', 'edit_comment', 'deleted_comment' ) as $hook ) {
+	add_filter( 'wp_update_comment_data', array( 'Orchard_Page_Changes', 'remember_comment' ), 10, 2 );
+	add_action( 'edit_comment', array( 'Orchard_Page_Changes', 'edited_comment' ) );
+	foreach ( array( 'wp_insert_comment', 'deleted_comment' ) as $hook ) {
 		add_action( $hook, 'orchard_page_cache_public_comment', 10, 2 );
 	}
 	add_action( 'transition_comment_status', function ( $new, $old, $comment ) {

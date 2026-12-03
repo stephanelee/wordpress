@@ -158,7 +158,7 @@ function orchard_page_cache_option_change( $name, $old = null, $new = null ) {
 	}
 	if ( in_array( $name, array( 'blogname', 'blogdescription', 'home', 'siteurl', 'permalink_structure', 'category_base',
 		'tag_base', 'sidebars_widgets', 'show_on_front', 'page_on_front', 'page_for_posts', 'posts_per_page', 'sticky_posts',
-		'WPLANG', 'timezone_string', 'date_format', 'time_format', 'default_category', 'blog_public', 'stylesheet', 'template',
+		'WPLANG', 'timezone_string', 'date_format', 'time_format', 'default_category', 'blog_public', 'stylesheet', 'template', 'wp_attachment_pages_enabled',
 		'comment_registration', 'page_comments', 'comments_per_page', 'show_avatars', 'site_icon' ), true ) ||
 		strpos( $name, 'theme_mods_' ) === 0 || strpos( $name, 'widget_' ) === 0 ) {
 		orchard_page_cache_invalidate();

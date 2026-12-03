@@ -71,6 +71,9 @@ if ( ! empty( $entry[3]['post_id'] ) ) {
 		return;
 	}
 }
+if ( http_response_code() !== 200 ) {
+	return;
+}
 foreach ( $entry[3]['headers'] as $name => $values ) {
 	foreach ( $values as $value ) {
 		if ( ! preg_match( '/^[a-z0-9-]+$/D', $name ) || ! is_string( $value ) || preg_match( '/[\r\n]/', $value ) ) {
@@ -83,12 +86,8 @@ foreach ( $entry[3]['headers'] as $name => $values ) {
 		header( $name . ': ' . $value, false );
 	}
 }
-$browser = (int) ( $config['browser_ttl'] ?? 60 );
-if ( $ttl ) {
-	$browser = min( $browser, max( 1, $entry[2] + $ttl - time() ) );
-}
 header( 'Content-Type: ' . $entry[1] );
-header( 'Cache-Control: private, ' . ( $browser ? 'max-age=' . $browser : 'no-store' ) );
+orchard_page_cache_browser_headers( (int) ( $config['browser_ttl'] ?? 60 ), $ttl ? max( 1, $entry[2] + $ttl - time() ) : 0 );
 header( 'Cloudflare-CDN-Cache-Control: no-store' );
 header( 'X-Orchard-Cache: EARLY-HIT' );
 echo $entry[0];

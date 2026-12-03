@@ -212,9 +212,7 @@ final class Orchard_Page_Delivery {
 
 	private static function public_response( $state, $ttl ) {
 		header( 'X-Orchard-Cache: ' . $state );
-		$browser = (int) self::$settings['browser_ttl'];
-		$browser = $ttl ? min( $browser, $ttl ) : $browser;
-		header( 'Cache-Control: private, ' . ( $browser ? 'max-age=' . $browser : 'no-store' ) );
+		orchard_page_cache_browser_headers( (int) self::$settings['browser_ttl'], $ttl );
 		$edge_ttl = max( 1, (int) self::$settings['edge_ttl'] );
 		$edge_ttl = $ttl ? min( $edge_ttl, $ttl ) : $edge_ttl;
 		$edge = ( $_SERVER['QUERY_STRING'] ?? '' ) === '' && self::$settings['edge'] && orchard_page_cache_credentials() && ! orchard_page_cache_edge_pending()
@@ -330,10 +328,12 @@ final class Orchard_Page_Delivery {
 		}
 		if ( $observe_video || strpos( $result, 'data-orchard-image' ) !== false ) {
 			$script = '<script defer src="' . esc_url( plugins_url( 'video.js', __FILE__ ) ) . '"></script>';
-			$end = strripos( $result, '</body>' );
-			if ( false !== $end ) {
-				$result = substr_replace( $result, $script, $end, 0 );
+			// The closing body tag is optional. Anchor at the document end so script
+			// text containing a literal closing tag cannot become the insertion point.
+			if ( ! preg_match( '~(?:</body>\s*(?:<!--[^<>]*-->\s*)*)?</html>\s*(?:<!--[^<>]*-->\s*)*$~iD', $result, $end, PREG_OFFSET_CAPTURE ) ) {
+				return $html;
 			}
+			$result = substr_replace( $result, $script, $end[0][1], 0 );
 		}
 		return $result;
 	}
