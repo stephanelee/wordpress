@@ -8,6 +8,7 @@ function orchard_page_cache_menu() {
 
 function orchard_page_cache_flags() {
 	return array(
+		'campaigns' => 'Share the clean page cache for recognized campaign parameters',
 		'preload' => 'Warm affected URLs after public changes', 'recent_warm' => 'Include recently visited public URLs when warming',
 		'media' => 'Optimize media on eligible pages', 'lazy_images' => 'Lazy-load eligible images',
 		'fixed_skip' => 'Keep the first N eligible images eager', 'lazy_videos' => 'Load video metadata near the viewport',
@@ -160,7 +161,7 @@ function orchard_page_cache_sync() {
 function orchard_page_cache_apply_profile() {
 	$config = array_replace( orchard_page_cache_settings(), array(
 		'ttl' => 0, 'browser_ttl' => 60, 'edge_ttl' => 31536000, 'static_ttl' => 2592000, 'media_ttl' => 31536000,
-		'preload' => 1, 'recent_warm' => 1, 'media' => 1, 'lazy_images' => 1, 'image_mode' => 'observer',
+		'campaigns' => 1, 'preload' => 1, 'recent_warm' => 1, 'media' => 1, 'lazy_images' => 1, 'image_mode' => 'observer',
 		'fixed_skip' => 0, 'eager_images' => 2, 'lazy_videos' => 0, 'lazy_iframes' => 0, 'backgrounds' => 0, 'nonce_actions' => '',
 	) );
 	$protected = array( 'comment_*', 'woocommerce_*', 'wordpress*', 'xf_*', 'edd_*', 'jetpack*', 'yith_wcwl_session_*',

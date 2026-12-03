@@ -53,8 +53,8 @@ final class Orchard_Page_Delivery {
 	}
 
 	private static function path() {
-		$uri = $_SERVER['REQUEST_URI'] ?? '';
-		if ( ! preg_match( '~^/[a-z0-9/_\~-]*$~iD', $uri ) || strpos( $uri, '//' ) !== false || ! empty( $_SERVER['QUERY_STRING'] ) ) {
+		$uri = orchard_page_cache_request_path( self::$settings['campaigns'] );
+		if ( false === $uri ) {
 			return false;
 		}
 		$home = wp_parse_url( home_url( '/' ) );
@@ -82,7 +82,7 @@ final class Orchard_Page_Delivery {
 			( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) || is_admin() || wp_doing_ajax() || wp_doing_cron() ||
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) ||
 			is_preview() || is_search() || is_feed() || is_embed() || is_trackback() || is_404() || is_customize_preview() ||
-			! ( is_home() || is_front_page() || is_singular() || is_archive() ) || ! empty( $_GET ) || ! empty( $_POST ) ) {
+			! ( is_home() || is_front_page() || is_singular() || is_archive() ) || ! empty( $_POST ) ) {
 			return false;
 		}
 		foreach ( array( 'HTTP_AUTHORIZATION', 'REDIRECT_HTTP_AUTHORIZATION', 'PHP_AUTH_USER', 'PHP_AUTH_PW',
@@ -190,6 +190,15 @@ final class Orchard_Page_Delivery {
 			echo $entry[0]; // The stored response is whole, verified public HTML.
 			exit;
 		}
+		// Only a clean render can fill the shared entry. Themes can echo campaign values.
+		if ( ( $_SERVER['QUERY_STRING'] ?? '' ) !== '' ) {
+			if ( self::$settings['preload'] && ! get_option( orchard_page_cache_job_name( 'warm', $url ) ) ) {
+				orchard_page_cache_queue( 'warm', $url );
+				orchard_page_cache_schedule( 'orchard_page_cache_warm', 1 );
+			}
+			self::private_response();
+			return;
+		}
 		ob_start( array( __CLASS__, 'finish' ), Orchard_Page_Store::LIMIT + 1 );
 	}
 
@@ -208,7 +217,7 @@ final class Orchard_Page_Delivery {
 		header( 'Cache-Control: private, ' . ( $browser ? 'max-age=' . $browser : 'no-store' ) );
 		$edge_ttl = max( 1, (int) self::$settings['edge_ttl'] );
 		$edge_ttl = $ttl ? min( $edge_ttl, $ttl ) : $edge_ttl;
-		$edge = self::$settings['edge'] && orchard_page_cache_credentials() && ! orchard_page_cache_edge_pending()
+		$edge = ( $_SERVER['QUERY_STRING'] ?? '' ) === '' && self::$settings['edge'] && orchard_page_cache_credentials() && ! orchard_page_cache_edge_pending()
 			&& orchard_page_cache_context_current( self::$context );
 		header( 'Cloudflare-CDN-Cache-Control: ' . ( $edge ? 'public, max-age=' . $edge_ttl : 'no-store' ) );
 	}
@@ -223,7 +232,7 @@ final class Orchard_Page_Delivery {
 			$headers = self::headers();
 			$fatal = error_get_last();
 			if ( self::$streamed || ( $fatal && in_array( $fatal['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR ), true ) ) ||
-				! self::candidate() || ! self::safe_headers( $headers ) || $headers !== self::$initial ||
+				! empty( $_GET ) || ! self::candidate() || ! self::safe_headers( $headers ) || $headers !== self::$initial ||
 				strlen( $html ) > Orchard_Page_Store::LIMIT || ! preg_match( '/<html[\s>]/i', $html ) ||
 				! orchard_page_cache_complete_html( $html ) || self::has_token( $html ) ) {
 				self::private_response();

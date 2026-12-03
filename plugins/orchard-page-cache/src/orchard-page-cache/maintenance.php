@@ -139,7 +139,7 @@ function orchard_page_cache_option_change( $name, $old = null, $new = null ) {
 		$old = (array) $old;
 		$new = (array) $new;
 		foreach ( array( 'early' => array( 'early' ), 'static' => array( 'static_headers', 'static_ttl', 'media_ttl' ),
-			'rules' => array( 'edge', 'manage_rules', 'all_public_routes', 'edge_paths', 'exclusions' ) ) as $integration => $keys ) {
+			'rules' => array( 'edge', 'manage_rules', 'all_public_routes', 'edge_paths', 'exclusions', 'campaigns' ) ) as $integration => $keys ) {
 			$changed = false;
 			foreach ( $keys as $key ) {
 				if ( ( $old[ $key ] ?? null ) !== ( $new[ $key ] ?? null ) ) {

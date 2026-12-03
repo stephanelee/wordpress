@@ -6,7 +6,7 @@ Orchard stores rendered public WordPress pages on disk. In normal mode WordPress
 
 Requires single-site WordPress 6.5+ and PHP 7.4+. Disable any existing full-page cache before activating Orchard.
 
-1. Download the [Orchard Page Cache ZIP](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.7.zip).
+1. Download the [Orchard Page Cache ZIP](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.8.zip).
 2. In WordPress, open **Plugins → Add Plugin → Upload Plugin**. Select the ZIP, then click **Install Now → Activate Plugin**.
 
 WordPress creates the plugin folder. Orchard creates its cache folder on activation. Open **Settings → Orchard Page Cache** to change the defaults.
@@ -82,7 +82,7 @@ The profile retains your URL exclusions, approved cookie names, early route list
 
 ## Pages that stay dynamic
 
-Orchard accepts cookie-free anonymous GET requests to public canonical host/scheme paths. It caches complete 200 HTML documents up to 2 MiB. Query strings, encoded or dotted paths, conditional and range requests, logins, admin, REST, previews, feeds, search, carts, checkout, password-protected posts and common account routes stay dynamic. Redirects, streams, late or private response headers, cookies, unsupported Vary headers, and WordPress's `DONOTCACHEPAGE` flag also cause a bypass. All bypasses that reach the template handler request private, no-store delivery.
+Orchard accepts cookie-free anonymous GET requests to public canonical host/scheme paths. It caches complete 200 HTML documents up to 2 MiB. Unrecognized or mixed query strings, encoded or dotted paths, conditional and range requests, logins, admin, REST, previews, feeds, search, carts, checkout, password-protected posts and common account routes stay dynamic. Redirects, streams, late or private response headers, cookies, unsupported Vary headers, and WordPress's `DONOTCACHEPAGE` flag also cause a bypass. All bypasses that reach the template handler request private, no-store delivery.
 
 Pages that generate guest nonces stay dynamic even when a script encodes the token. Core prepares some nonce-bearing scripts on every page. Orchard allows their registration, then checks the rendered HTML for nonce fields, scripts and token values. This conservative check can also bypass pages with unrelated ten-character hexadecimal identifiers.
 
@@ -143,13 +143,23 @@ location ~* ^/wp-content/(?:themes|plugins|uploads)/.+\.(?:avif|gif|jpe?g|png|sv
 }
 ```
 
+## Campaign links
+
+**Share the clean page cache for recognized campaign parameters** is enabled by default. Anonymous visitors keep the full URL for browser analytics. A URL containing only the following exact parameter names can read the clean page’s cached HTML.
+
+`utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `utm_id`, `utm_source_platform`, `utm_creative_format`, `utm_marketing_tactic`, `fbclid`, `gclid`, `msclkid`, `gbraid`, `wbraid`, `gad_source`.
+
+For example, `/article/?utm_source=newsletter` can hit the entry for `/article/`. Adding `&preview=true` bypasses the shared cache. If a tagged request reaches WordPress before the clean entry exists, Orchard serves that request privately and queues the clean URL when warming is enabled. Only a clean render can populate the shared entry. Exclude landing pages that use campaign parameters to change server-rendered content or record attribution in PHP.
+
+At Cloudflare, a URL Rewrite Rule must remove the campaign query before Orchard’s Cache Rule can serve the clean edge entry. Orchard checks the original parameter names as well as the rewritten URL. A tagged request that reaches WordPress can still hit disk. [Cloudflare setup](https://github.com/stephanelee/wordpress/blob/main/plugins/orchard-page-cache/install.md#share-campaign-links-at-the-edge)
+
 ## Optional Cloudflare HTML caching
 
 Content edits use Cloudflare URL purges in batches of up to 30 files. Full clears and broad site changes clear the whole zone. Configure request-time rules first because a warmed edge can respond without contacting WordPress.
 
 1. Set `ORCHARD_CF_ZONE_ID` and `ORCHARD_CF_API_TOKEN` in `wp-config.php`. For purges, scope the token to the zone with **Cache Purge** permission. For optional rule management, Cloudflare's setup guide also lists **Zone → Cache Rules → Edit**, **Account Rulesets → Edit** and **Account Filter Lists → Edit**. Limit resources to the intended account and zone. Keep a purge-only token when you manage rules manually. [Cloudflare's Cache Rules API requirements](https://developers.cloudflare.com/cache/how-to/cache-rules/create-api/).
 2. For a new site, leave **Manage the Orchard Cloudflare Cache Rule** and **Apply the rule to eligible public pages across this site** selected. Enable Cloudflare HTML caching and save. Orchard creates one rule for the site's hostname and installation path. To restrict coverage to an exact list, turn off site-wide eligibility and enter the reviewed public paths.
-3. Add custom private routes to **Excluded paths**. Cookie-bearing requests, credentials, query strings, WordPress administration, contact and account routes are excluded from the public HTML rule. Public assets use Cloudflare's normal static caching. Cloudflare must respect the origin's cache policy. Review any Workers, APO and Page Rules that can independently cache HTML.
+3. Add custom private routes to **Excluded paths**. Cookie-bearing requests, credentials, functional query strings, WordPress administration, contact and account routes are excluded from the public HTML rule. Public assets use Cloudflare's normal static caching. Cloudflare must respect the origin's cache policy. Review any Workers, APO and Page Rules that can independently cache HTML.
 4. In **Cloudflare CDN**, select **Check Cloudflare now**. Confirm a public page returns `CF-Cache-Status: HIT` and a cookie-bearing request to that same page bypasses the edge.
 
 ```php

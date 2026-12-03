@@ -1,7 +1,39 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-const ORCHARD_CACHE_RELEASE = '1.2.7';
+const ORCHARD_CACHE_RELEASE = '1.2.8';
+
+// Only these exact names may share a public page. Functional parameters keep their usual behavior.
+const ORCHARD_CAMPAIGN_NAMES = array(
+	'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
+	'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic',
+	'fbclid', 'gclid', 'msclkid', 'gbraid', 'wbraid', 'gad_source',
+);
+
+function orchard_page_cache_request_path( $campaigns ) {
+	$uri = $_SERVER['REQUEST_URI'] ?? '';
+	$parts = explode( '?', $uri, 2 );
+	$query = $_SERVER['QUERY_STRING'] ?? '';
+	if ( count( $parts ) === 1 ) {
+		return $query === '' && empty( $_GET ) ? $uri : false;
+	}
+	if ( ! $campaigns || $query === '' || $query !== $parts[1] || strpos( $query, ';' ) !== false ) {
+		return false;
+	}
+	// Inspect the wire names before PHP normalizes dots, brackets and encoded names.
+	foreach ( explode( '&', $query ) as $pair ) {
+		$name = explode( '=', $pair, 2 )[0];
+		if ( ! in_array( $name, ORCHARD_CAMPAIGN_NAMES, true ) ) {
+			return false;
+		}
+	}
+	foreach ( $_GET as $name => $value ) {
+		if ( ! in_array( $name, ORCHARD_CAMPAIGN_NAMES, true ) || ! is_string( $value ) ) {
+			return false;
+		}
+	}
+	return $parts[0];
+}
 
 function orchard_page_cache_revision_name( $epoch, $url ) {
 	return 'orchard_pc_v2_' . $epoch . '_r_' . hash( 'sha256', $url );

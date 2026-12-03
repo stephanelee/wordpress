@@ -136,9 +136,17 @@ function orchard_page_cache_cf( $method, $path, $data = null ) {
 function orchard_page_cache_rule_specs( $config ) {
 	$site = wp_parse_url( home_url( '/' ) );
 	$root = trailingslashit( $site['path'] ?? '/' );
+	$query = 'not (raw.http.request.uri contains "?")';
+	if ( ! empty( $config['campaigns'] ) ) {
+		$names = implode( ' ', array_map( 'wp_json_encode', ORCHARD_CAMPAIGN_NAMES ) );
+		$raw = 'raw.http.request.uri.query';
+		$query = '(' . $query . ' or (' . $raw . ' ne "" and not (' . $raw . ' contains ";") and not (' . $raw . ' contains "&&")' .
+			' and not starts_with(' . $raw . ',"&") and not ends_with(' . $raw . ',"&")' .
+			' and len(raw.http.request.uri.args.names) gt 0 and all(raw.http.request.uri.args.names[*] in {' . $names . '})))';
+	}
 	$conditions = array(
 		'http.host eq ' . wp_json_encode( strtolower( $site['host'] ) ), 'ssl',
-		'http.request.uri.path eq raw.http.request.uri.path', 'not (raw.http.request.uri contains "?")',
+		'http.request.uri.path eq raw.http.request.uri.path', 'http.request.uri.query eq ""', $query,
 		'not (http.request.uri.path contains ".")', 'not (http.request.uri.path contains "%")', 'not (http.request.uri.path contains "//")',
 	);
 	if ( ! empty( $config['all_public_routes'] ) ) {

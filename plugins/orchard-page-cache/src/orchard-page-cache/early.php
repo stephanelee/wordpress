@@ -4,8 +4,8 @@ defined( 'ABSPATH' ) || exit;
 // The advanced-cache drop-in runs this at muplugins_loaded, before ordinary plugins and the query.
 if ( ! defined( 'WP_CACHE' ) || ! WP_CACHE || ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) ||
 	( defined( 'WP_CLI' ) && WP_CLI ) || ( defined( 'DOING_CRON' ) && DOING_CRON ) || headers_sent() ||
-	( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'GET' || ! empty( $_GET ) || ! empty( $_POST ) || ! empty( $_COOKIE ) ||
-	! empty( $_SERVER['QUERY_STRING'] ) || ! empty( $_SERVER['CONTENT_LENGTH'] ) || ! empty( $_SERVER['REMOTE_USER'] ) ||
+	( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'GET' || ! empty( $_POST ) || ! empty( $_COOKIE ) ||
+	! empty( $_SERVER['CONTENT_LENGTH'] ) || ! empty( $_SERVER['REMOTE_USER'] ) ||
 	! empty( $_SERVER['PHP_AUTH_USER'] ) || ! empty( $_SERVER['PHP_AUTH_PW'] ) || ! empty( $_SERVER['PHP_AUTH_DIGEST'] ) ||
 	! empty( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) || has_filter( 'orchard_page_cache_bypass' ) || is_multisite() ) {
 	return;
@@ -20,7 +20,7 @@ if ( empty( $config['early'] ) || ! empty( $config['edge'] ) ) {
 }
 require_once __DIR__ . '/request.php';
 require_once __DIR__ . '/storage.php';
-$path = $_SERVER['REQUEST_URI'] ?? '';
+$path = orchard_page_cache_request_path( $config['campaigns'] ?? true );
 if ( ! in_array( $path, orchard_page_cache_lines( $config['early_paths'] ?? '' ), true ) ||
 	! orchard_page_cache_public_path( $path, $config['exclusions'] ?? '' ) ) {
 	return;
