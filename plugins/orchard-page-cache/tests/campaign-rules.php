@@ -1,0 +1,77 @@
+<?php
+// Run with wp eval-file on a disposable WordPress installation.
+if ( getenv( 'ORCHARD_TEST_SITE' ) !== 'disposable' || defined( 'ORCHARD_CF_API_TOKEN' ) ) {
+	throw new RuntimeException( 'Requires a disposable installation without Cloudflare credentials.' );
+}
+define( 'ORCHARD_CF_ZONE_ID', str_repeat( '0', 32 ) );
+define( 'ORCHARD_CF_API_TOKEN', 'offline-fixture' );
+
+$sets = array();
+$writes = 0;
+$deny_rewrite = false;
+$cache_phase = 'http_request_cache_settings';
+$rewrite_phase = 'http_request_transform';
+$config = array( 'edge' => 1, 'manage_rules' => 1, 'campaigns' => 1, 'all_public_routes' => 0, 'edge_paths' => '/' );
+add_filter( 'pre_option_orchard_page_cache_settings', static function () use ( &$config ) { return $config; } );
+add_filter( 'pre_http_request', static function ( $pre, $args, $url ) use ( &$sets, &$writes, &$deny_rewrite, $rewrite_phase ) {
+	$path = explode( '/', trim( wp_parse_url( $url, PHP_URL_PATH ), '/' ) );
+	if ( ( $path[4] ?? '' ) !== 'rulesets' ) {
+		return new WP_Error( 'offline', 'Unexpected HTTP request' );
+	}
+	$data = json_decode( $args['body'] ?? '', true );
+	$method = $args['method'];
+	$code = 200;
+	$result = array();
+	if ( $method === 'GET' ) {
+		$result = $sets[ $path[6] ] ?? null;
+		$code = $result ? 200 : 404;
+	} elseif ( ! isset( $path[5] ) && $method === 'POST' ) {
+		$phase = $data['phase'];
+		$result = $sets[ $phase ] = array( 'id' => $phase, 'rules' => array() );
+		++$writes;
+	} else {
+		$phase = $path[5];
+		$id = $path[7] ?? $data['ref'];
+		if ( $phase === $rewrite_phase && $deny_rewrite ) {
+			$code = 403;
+		} elseif ( $method === 'DELETE' ) {
+			unset( $sets[ $phase ]['rules'][ $id ] );
+			++$writes;
+		} else {
+			$sets[ $phase ]['rules'][ $id ] = $data + array( 'id' => $id );
+			++$writes;
+		}
+	}
+	return array( 'response' => array( 'code' => $code ), 'body' => wp_json_encode( array( 'success' => $code === 200, 'result' => $result ) ) );
+}, PHP_INT_MAX, 3 );
+function campaign_check( $ok, $message ) {
+	if ( ! $ok ) {
+		throw new RuntimeException( $message );
+	}
+}
+campaign_check( orchard_page_cache_sync_rules() === 'Synchronized.', 'New zone setup failed' );
+$prefix = get_option( 'orchard_pc_rule_ref' );
+$id = $prefix . '_campaign';
+$rule = $sets[ $rewrite_phase ]['rules'][ $id ];
+campaign_check( $rule['action'] === 'rewrite' && $rule['enabled'] && isset( $sets[ $cache_phase ]['rules'][ $prefix . '_public' ] ), 'Both rules must exist' );
+$query = $rule['action_parameters']['uri']['query']['expression'];
+foreach ( ORCHARD_CAMPAIGN_NAMES as $name ) {
+	campaign_check( strpos( $query, '"' . $name . '"' ) !== false, 'Missing campaign parameter' );
+}
+$foreign = array( 'id' => 'other', 'ref' => 'other', 'enabled' => true );
+$sets[ $rewrite_phase ]['rules']['other'] = $foreign;
+$count = $writes;
+campaign_check( orchard_page_cache_sync_rules() === 'Synchronized.' && $writes === $count, 'Repeated synchronization wrote rules' );
+$config['edge_paths'] = "/\n/landing/";
+orchard_page_cache_sync_rules();
+campaign_check( strpos( $sets[ $rewrite_phase ]['rules'][ $id ]['expression'], '"/landing/"' ) !== false, 'Path edit did not reach rewrite' );
+$config['campaigns'] = 0;
+$deny_rewrite = true;
+campaign_check( strpos( orchard_page_cache_sync_rules(), '403' ) !== false && get_option( 'orchard_pc_remote_campaign' ), 'Failed removal must be retryable' );
+$deny_rewrite = false;
+campaign_check( orchard_page_cache_sync_rules() === 'Synchronized.' && $sets[ $rewrite_phase ]['rules'] === array( 'other' => $foreign ), 'Campaign disable must remove only its own rewrite' );
+$config['campaigns'] = 1;
+orchard_page_cache_sync_rules();
+campaign_check( orchard_page_cache_sync_rules( false ) === 'Disabled.' && empty( $sets[ $cache_phase ]['rules'] ) &&
+	$sets[ $rewrite_phase ]['rules'] === array( 'other' => $foreign ), 'Failed to clean up managed rules' );
+WP_CLI::success( 'Campaign rules passed setup, idempotency, path update, error recovery and cleanup.' );

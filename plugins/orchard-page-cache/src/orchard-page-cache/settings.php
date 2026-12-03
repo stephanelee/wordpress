@@ -13,7 +13,7 @@ function orchard_page_cache_flags() {
 		'media' => 'Optimize media on eligible pages', 'lazy_images' => 'Lazy-load eligible images',
 		'fixed_skip' => 'Keep the first N eligible images eager', 'lazy_videos' => 'Load video metadata near the viewport',
 		'lazy_iframes' => 'Lazy-load eligible iframes', 'backgrounds' => 'Defer marked background images',
-		'edge' => 'Enable Cloudflare HTML headers and purge on changes', 'manage_rules' => 'Manage the Orchard Cloudflare Cache Rule',
+		'edge' => 'Enable Cloudflare HTML headers and purge on changes', 'manage_rules' => 'Manage Orchard Cloudflare cache and campaign rules',
 		'all_public_routes' => 'Apply the rule to eligible public pages across this site',
 		'early' => 'Install the Orchard early-delivery drop-in', 'static_headers' => 'Install Apache browser-cache rules for public static assets',
 	);

@@ -1,5 +1,10 @@
 # Orchard Page Cache changelog
 
+## 1.2.12
+
+- Orchard now creates and maintains a Cloudflare campaign URL Rewrite Rule when managed HTML caching and campaign sharing are enabled. Tagged visits can reuse the clean page’s edge entry.
+- The rewrite follows the configured public paths, exclusions and campaign parameter names. Turning campaign sharing off removes the installation’s rewrite. Reconciliation retries rule creation or cleanup after an API error.
+
 ## 1.2.11
 
 - Pages that render WordPress’s built-in Page List refresh when a listed page is published, hidden, deleted, renamed, moved, or reordered. Editing only the listed page’s body keeps a separate directory page warm.
