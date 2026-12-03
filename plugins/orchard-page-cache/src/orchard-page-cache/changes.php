@@ -104,6 +104,21 @@ final class Orchard_Page_Changes {
 		) );
 	}
 
+	private static function listed_page( $post ) {
+		return $post && $post->post_type === 'page' && $post->post_status === 'publish';
+	}
+
+	private static function page_list_changed( $post, $before, $old_link ) {
+		if ( self::listed_page( $before ) !== self::listed_page( $post ) ) {
+			return true;
+		}
+		return self::listed_page( $post ) && (
+			$before->post_title !== $post->post_title || $before->post_name !== $post->post_name ||
+			(int) $before->menu_order !== (int) $post->menu_order || (int) $before->post_parent !== (int) $post->post_parent ||
+			( $old_link !== null && $old_link !== get_permalink( $post ) )
+		);
+	}
+
 	public static function remember( $id ) {
 		self::$before[ $id ] = array( 'urls' => orchard_page_cache_post_urls( $id, true ), 'permalink' => get_permalink( $id ) );
 	}
@@ -115,6 +130,7 @@ final class Orchard_Page_Changes {
 			'old' => array_merge( $urls, orchard_page_cache_attachment_urls( $attachments ) ),
 			'warm' => array_diff( $urls, array( get_permalink( $post ) ) ),
 			'attachments' => $attachments,
+			'listed_page' => self::listed_page( $post ),
 			'sitewide' => self::shared_content( $post ) || self::has_page_children( $post ),
 		);
 	}
@@ -131,8 +147,9 @@ final class Orchard_Page_Changes {
 			orchard_page_cache_content_changed();
 			return;
 		}
-		if ( $new || $old ) {
-			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new );
+		$page_list_changed = self::page_list_changed( $post, $before, $old_link );
+		if ( $new || $old || $page_list_changed ) {
+			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new, $page_list_changed );
 		}
 	}
 
@@ -156,8 +173,8 @@ final class Orchard_Page_Changes {
 			return;
 		}
 		$new = orchard_page_cache_attachment_urls( $change['attachments'] );
-		if ( $change['old'] || $new ) {
-			orchard_page_cache_invalidate_urls( array_merge( $change['old'], $new ), array_merge( $change['warm'], $new ) );
+		if ( $change['old'] || $new || $change['listed_page'] ) {
+			orchard_page_cache_invalidate_urls( array_merge( $change['old'], $new ), array_merge( $change['warm'], $new ), $change['listed_page'] );
 		}
 	}
 

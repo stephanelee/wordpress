@@ -32,7 +32,7 @@ add_action('init', static function () {
         'has_archive'=>true, 'rewrite'=>array('slug'=>'fixture-bulletins', 'with_front'=>false)));
 });
 add_filter('pre_option_orchard_page_cache_settings', static function () {
-    return array('early' => 1, 'early_paths' => '/' . PHP_EOL . '/fixture-bulletins/' . PHP_EOL . getenv('ORCHARD_OTHER_PATH'), 'edge' => 0, 'preload' => 0,
+    return array('early' => 1, 'early_paths' => implode(PHP_EOL, array('/', '/fixture-bulletins/', getenv('ORCHARD_OTHER_PATH'), getenv('ORCHARD_LIST_PATH'))), 'edge' => 0, 'preload' => 0,
         'recent_warm' => 0, 'ttl' => 0, 'media' => 0);
 });
 """
@@ -43,6 +43,7 @@ echo is_user_logged_in() ? '<p>Member view</p>' : '<p>Guest view</p>';
 echo isset($_COOKIE['display_mode']) || isset($_GET['compact']) ? '<p>Compact</p>' : '<p>Default</p>';
 wp_nav_menu(array('menu' => (int) getenv('ORCHARD_MENU'), 'fallback_cb' => false));
 while (have_posts()) { the_post(); echo '<article>' . esc_html(get_the_title()) . '</article>'; }
+if (is_page((int)getenv('ORCHARD_LIST_ID'))) { echo do_blocks(get_post_field('post_content', get_queried_object_id())); }
 ?>
 </body></html>"""
 
@@ -54,7 +55,7 @@ def run_mode(work, mode):
             ['php', '-r', "require $argv[1]; require getenv('ORCHARD_WP').'/wp-load.php'; " + code,
              str(work / 'common.php')], env=env, text=True).strip()
 
-    def visit(label, expected_cache, *markers, cookie="", absent=(), path='/'):
+    def visit(label, expected_cache, *markers, cookie="", absent=(), ordered=(), path='/'):
         request = dict(env, REDIRECT_STATUS='200', REQUEST_METHOD='GET', REQUEST_URI=path,
                        SCRIPT_NAME='/index.php', SCRIPT_FILENAME=str(work / 'index.php'),
                        QUERY_STRING=path.partition('?')[2], DOCUMENT_ROOT=str(site), HTTP_HOST='orchard.invalid', HTTPS='on',
@@ -74,6 +75,8 @@ def run_mode(work, mode):
         stale = [m for m in absent if m.encode() in body]
         assert state == expected_cache and not missing and not stale, (
             f'{mode} {label}: expected {expected_cache}, got {state}; missing={missing}, stale={stale}, renders={renders}')
+        positions = [body.index(marker.encode()) for marker in ordered]
+        assert positions == sorted(positions), (label, ordered, positions)
         assert renders == int(expected_cache in ('MISS', 'BYPASS')), (label, state, renders)
         print(f'{mode} {label}: {state}, body OK, renders={renders}')
 
@@ -85,12 +88,15 @@ def run_mode(work, mode):
         $user = wp_insert_user(array('user_login'=>wp_generate_uuid4(), 'user_pass'=>wp_generate_password(), 'role'=>'subscriber'));
         $other = wp_insert_post(array('post_type'=>'page', 'post_title'=>'Independent fixture page',
             'post_name'=>'independent-'.wp_generate_uuid4(), 'post_status'=>'publish'));
+        $list = wp_insert_post(array('post_type'=>'page', 'post_title'=>'Directory fixture', 'post_content'=>'<!-- wp:page-list /-->',
+            'post_name'=>'directory-'.wp_generate_uuid4(), 'post_status'=>'publish'));
         flush_rewrite_rules(false);
         echo wp_json_encode(array($menu, $item, $id, $user, LOGGED_IN_COOKIE.'='.wp_generate_auth_cookie($user, time()+600, 'logged_in'),
-            $other, wp_parse_url(get_permalink($other), PHP_URL_PATH)));
+            $other, wp_parse_url(get_permalink($other), PHP_URL_PATH), $list, wp_parse_url(get_permalink($list), PHP_URL_PATH)));
     """)
-    menu, item, post, user, cookie, other, other_path = json.loads(setup)
-    env.update(ORCHARD_MENU=str(menu), ORCHARD_ITEM=str(item), ORCHARD_POST=str(post), ORCHARD_OTHER_PATH=other_path)
+    menu, item, post, user, cookie, other, other_path, directory, directory_path = json.loads(setup)
+    env.update(ORCHARD_MENU=str(menu), ORCHARD_ITEM=str(item), ORCHARD_POST=str(post), ORCHARD_OTHER_PATH=other_path,
+               ORCHARD_LIST_ID=str(directory), ORCHARD_LIST_PATH=directory_path)
     hit = 'EARLY-HIT' if mode == 'early' else 'HIT'
     try:
         if mode == 'early':
@@ -183,11 +189,45 @@ def run_mode(work, mode):
             visit('first after bulletin deletion', 'MISS', 'First bulletin', path=archive, absent=('Second bulletin',))
         finally:
             wp(f"wp_delete_post({first}, true);")
+        visit('directory cold', 'MISS', '>Independent fixture page</a>', path=directory_path)
+        visit('directory warm', hit, '>Independent fixture page</a>', path=directory_path)
+        visit('control cold', 'MISS', 'Independent fixture page', path=other_path)
+        listed, url = json.loads(wp("""$id = wp_insert_post(array('post_type'=>'page', 'post_title'=>'Listed fixture',
+            'post_name'=>'listed-'.wp_generate_uuid4(), 'post_status'=>'publish')); echo wp_json_encode(array($id,get_permalink($id)));"""))
+        try:
+            visit('first after listing added', 'MISS', '>Listed fixture</a>', f'href="{url}"', path=directory_path,
+                  ordered=('>Independent fixture page</a>', '>Listed fixture</a>'))
+            visit('control after listing added', hit, 'Independent fixture page', path=other_path)
+            env['ORCHARD_LISTED'] = str(listed)
+            wp("wp_update_post(array('ID'=>(int)getenv('ORCHARD_LISTED'), 'post_content'=>'New body only'));")
+            visit('directory after body edit', hit, '>Listed fixture</a>', path=directory_path)
+            wp("wp_update_post(array('ID'=>(int)getenv('ORCHARD_LISTED'), 'menu_order'=>-1));")
+            visit('first after listing reordered', 'MISS', '>Listed fixture</a>', path=directory_path,
+                  ordered=('>Listed fixture</a>', '>Independent fixture page</a>'))
+            renamed = wp("""$id=(int)getenv('ORCHARD_LISTED'); wp_update_post(array('ID'=>$id,
+                'post_title'=>'Renamed fixture', 'post_name'=>'renamed-'.wp_generate_uuid4())); echo get_permalink($id);""")
+            visit('first after listing renamed', 'MISS', '>Renamed fixture</a>', f'href="{renamed}"',
+                  path=directory_path, absent=('>Listed fixture</a>', f'href="{url}"'))
+            moved = wp("""$id=(int)getenv('ORCHARD_LISTED'); wp_update_post(array('ID'=>$id,
+                'post_parent'=>(int)getenv('ORCHARD_LIST_ID'))); echo get_permalink($id);""")
+            assert moved != renamed
+            visit('first after listing moved', 'MISS', '>Renamed fixture</a>', f'href="{moved}"',
+                  path=directory_path, absent=(f'href="{renamed}"',))
+            wp("wp_update_post(array('ID'=>(int)getenv('ORCHARD_LISTED'),'post_status'=>'draft'));")
+            visit('first after listing hidden', 'MISS', '>Independent fixture page</a>', path=directory_path, absent=(moved, '>Renamed fixture</a>'))
+            wp("wp_update_post(array('ID'=>(int)getenv('ORCHARD_LISTED'),'post_status'=>'publish'));")
+            visit('first after listing restored', 'MISS', '>Renamed fixture</a>', f'href="{moved}"', path=directory_path)
+        finally:
+            wp(f"wp_delete_post({int(listed)}, true);")
+        visit('first after listing deleted', 'MISS', '>Independent fixture page</a>', path=directory_path, absent=(moved, '>Renamed fixture</a>'))
+        visit('directory warm after deletion', hit, '>Independent fixture page</a>', path=directory_path, absent=(moved, '>Renamed fixture</a>'))
+        visit('control after listing deleted', hit, 'Independent fixture page', path=other_path)
     finally:
         if mode == 'early':
             wp("orchard_page_cache_sync_early(false);")
         wp(f"require_once ABSPATH.'wp-admin/includes/user.php'; wp_delete_user({int(user)}); "
-           f"wp_delete_nav_menu({int(menu)}); wp_delete_post({int(post)}, true); wp_delete_post({int(other)}, true);")
+           f"wp_delete_nav_menu({int(menu)}); wp_delete_post({int(post)}, true); wp_delete_post({int(other)}, true); "
+           f"wp_delete_post({int(directory)}, true);")
 
 
 failures = []

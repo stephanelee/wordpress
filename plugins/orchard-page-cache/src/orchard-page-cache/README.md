@@ -59,6 +59,8 @@ Each affected URL gets a new revision. Updates purge the previous public URLs wh
 
 New publications refresh their public listings as soon as WordPress commits the post, including when a later REST field fails. Published classic menu items can appear anywhere on the site, so editing an item or changing its menu membership triggers a site-wide refresh. A linked post also triggers that refresh when its permalink or publication status changes, or when the item inherits a changed post title. A fixed menu label keeps its cached pages on title-only edits when the link stays the same.
 
+Orchard records URLs that query the WordPress page list during rendering. Publishing, hiding, deleting, renaming, moving or reordering a listed page refreshes those URLs in both delivery modes. A body-only edit keeps a separate page with the built-in Page List block warm.
+
 Normal WordPress delivery keeps up to 16 response-header and locale variants per URL revision. Orchard checks the full fingerprint before serving a variant. When all slots are occupied, additional variants render dynamically. Early delivery and shared CDN caching still require uniform routes.
 
 Hourly maintenance reclaims up to 250 obsolete URL metadata records per pass, including entries from the previous format. It also removes expired or superseded manifests and unreferenced bodies after an hour of write-race protection. A current manifest with disk TTL 0 survives cleanup regardless of age. Deactivation removes recognized entries and scheduled hooks, and retains the protected directory.

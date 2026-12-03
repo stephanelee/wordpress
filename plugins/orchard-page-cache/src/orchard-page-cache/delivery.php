@@ -9,6 +9,18 @@ final class Orchard_Page_Delivery {
 	private static $initial = array();
 	private static $streamed = false;
 	private static $guest_nonce = false;
+	private static $page_list_registered = true;
+
+	public static function observe_page_list( $args ) {
+		if ( ( $args['post_type'] ?? '' ) === 'page' ) {
+			// Register before get_pages() reads the list, including when it returns no pages.
+			self::$page_list_registered = orchard_page_cache_register_dependency(
+				self::$context['epoch'], ORCHARD_PAGE_LIST_DEPENDENCY, self::$context['url']
+			);
+			remove_filter( 'get_pages_query_args', array( __CLASS__, 'observe_page_list' ), PHP_INT_MAX );
+		}
+		return $args;
+	}
 
 	public static function observe_guest_nonce( $uid ) {
 		// Core prepares nonces for registered scripts even when it never prints those scripts.
@@ -199,6 +211,7 @@ final class Orchard_Page_Delivery {
 			self::private_response();
 			return;
 		}
+		add_filter( 'get_pages_query_args', array( __CLASS__, 'observe_page_list' ), PHP_INT_MAX );
 		ob_start( array( __CLASS__, 'finish' ), Orchard_Page_Store::LIMIT + 1 );
 	}
 
@@ -237,7 +250,7 @@ final class Orchard_Page_Delivery {
 				return $html;
 			}
 			$body = self::$settings['media'] ? self::optimize( $html ) : $html;
-			if ( ! orchard_page_cache_context_current( self::$context ) ) {
+			if ( ! self::$page_list_registered || ! orchard_page_cache_context_current( self::$context ) ) {
 				self::private_response();
 				return $body;
 			}
