@@ -1,0 +1,210 @@
+"""Run with ORCHARD_TEST_SITE=disposable python3 freshness.py /path/to/test-wordpress.
+
+Requires php-cgi, an active Orchard Page Cache and an unused advanced-cache.php slot.
+Each request boots WordPress in its own process. No network service is required.
+"""
+from email.parser import BytesParser
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
+      "(KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1")
+if os.environ.get("ORCHARD_TEST_SITE") != "disposable":
+    sys.exit("Requires a disposable WordPress installation")
+site = Path(sys.argv[1]).resolve()
+if (site / "wp-content/advanced-cache.php").exists():
+    sys.exit("Requires an unused advanced-cache.php slot")
+
+common = """<?php
+define('WP_CACHE', getenv('ORCHARD_MODE') === 'early');
+define('ORCHARD_CACHE_DIR', __DIR__);
+require_once getenv('ORCHARD_WP') . '/wp-includes/plugin.php';
+add_filter('pre_http_request', static function () { return new WP_Error('offline'); });
+add_filter('pre_option_home', static function () { return 'https://orchard.invalid'; });
+add_filter('pre_option_show_on_front', static function () { return 'posts'; });
+add_filter('pre_option_permalink_structure', static function () { return '/%category%/%postname%/'; });
+add_action('init', static function () {
+    register_post_type('fixture_bulletin', array('public'=>true, 'show_in_rest'=>true,
+        'has_archive'=>true, 'rewrite'=>array('slug'=>'fixture-bulletins', 'with_front'=>false)));
+});
+add_filter('pre_option_orchard_page_cache_settings', static function () {
+    return array('early' => 1, 'early_paths' => '/' . PHP_EOL . '/fixture-bulletins/' . PHP_EOL . getenv('ORCHARD_OTHER_PATH'), 'edge' => 0, 'preload' => 0,
+        'recent_warm' => 0, 'ttl' => 0, 'media' => 0);
+});
+"""
+template = """<html><head><title>Public index</title></head><body>
+<?php
+file_put_contents(__DIR__.'/renders', "1", FILE_APPEND);
+echo is_user_logged_in() ? '<p>Member view</p>' : '<p>Guest view</p>';
+echo isset($_COOKIE['display_mode']) || isset($_GET['compact']) ? '<p>Compact</p>' : '<p>Default</p>';
+wp_nav_menu(array('menu' => (int) getenv('ORCHARD_MENU'), 'fallback_cb' => false));
+while (have_posts()) { the_post(); echo '<article>' . esc_html(get_the_title()) . '</article>'; }
+?>
+</body></html>"""
+
+
+def run_mode(work, mode):
+    env = dict(os.environ, ORCHARD_WP=str(site), ORCHARD_MODE=mode)
+    def wp(code):
+        return subprocess.check_output(
+            ['php', '-r', "require $argv[1]; require getenv('ORCHARD_WP').'/wp-load.php'; " + code,
+             str(work / 'common.php')], env=env, text=True).strip()
+
+    def visit(label, expected_cache, *markers, cookie="", absent=(), path='/'):
+        request = dict(env, REDIRECT_STATUS='200', REQUEST_METHOD='GET', REQUEST_URI=path,
+                       SCRIPT_NAME='/index.php', SCRIPT_FILENAME=str(work / 'index.php'),
+                       QUERY_STRING=path.partition('?')[2], DOCUMENT_ROOT=str(site), HTTP_HOST='orchard.invalid', HTTPS='on',
+                       SERVER_NAME='orchard.invalid', SERVER_PORT='443', SERVER_PROTOCOL='HTTP/1.1',
+                       HTTP_ACCEPT='text/html', HTTP_USER_AGENT=UA)
+        if cookie:
+            request['HTTP_COOKIE'] = cookie
+        counter = work / 'renders'
+        previous = counter.stat().st_size if counter.exists() else 0
+        raw = subprocess.check_output(['php-cgi'], env=request)
+        renders = counter.stat().st_size - previous if counter.exists() else 0
+        head, body = raw.split(b'\r\n\r\n', 1)
+        headers = BytesParser().parsebytes(head)
+        state = headers.get('X-Orchard-Cache')
+        assert headers.get('Status', '200').startswith('200') and b'</html>' in body
+        missing = [m for m in markers if m.encode() not in body]
+        stale = [m for m in absent if m.encode() in body]
+        assert state == expected_cache and not missing and not stale, (
+            f'{mode} {label}: expected {expected_cache}, got {state}; missing={missing}, stale={stale}, renders={renders}')
+        assert renders == int(expected_cache in ('MISS', 'BYPASS')), (label, state, renders)
+        print(f'{mode} {label}: {state}, body OK, renders={renders}')
+
+    setup = wp("""
+        $menu = wp_create_nav_menu('Fixture ' . wp_generate_uuid4());
+        $item = wp_update_nav_menu_item($menu, 0, array('menu-item-type'=>'custom',
+            'menu-item-url'=>home_url('/guide/'), 'menu-item-title'=>'Original menu label', 'menu-item-status'=>'publish'));
+        $id = wp_insert_post(array('post_title'=>'Original article title', 'post_status'=>'publish'));
+        $user = wp_insert_user(array('user_login'=>wp_generate_uuid4(), 'user_pass'=>wp_generate_password(), 'role'=>'subscriber'));
+        $other = wp_insert_post(array('post_type'=>'page', 'post_title'=>'Independent fixture page',
+            'post_name'=>'independent-'.wp_generate_uuid4(), 'post_status'=>'publish'));
+        flush_rewrite_rules(false);
+        echo wp_json_encode(array($menu, $item, $id, $user, LOGGED_IN_COOKIE.'='.wp_generate_auth_cookie($user, time()+600, 'logged_in'),
+            $other, wp_parse_url(get_permalink($other), PHP_URL_PATH)));
+    """)
+    menu, item, post, user, cookie, other, other_path = json.loads(setup)
+    env.update(ORCHARD_MENU=str(menu), ORCHARD_ITEM=str(item), ORCHARD_POST=str(post), ORCHARD_OTHER_PATH=other_path)
+    hit = 'EARLY-HIT' if mode == 'early' else 'HIT'
+    try:
+        if mode == 'early':
+            wp("orchard_page_cache_sync_early(true);")
+            assert (site / 'wp-content/advanced-cache.php').is_file()
+        visit('cold', 'MISS', 'Original menu label', 'Original article title', 'Guest view', 'Default')
+        visit('warm', hit, 'Original menu label', 'Original article title', 'Guest view', 'Default')
+        visit('preference', 'BYPASS', 'Guest view', 'Compact', cookie='display_mode=compact', absent=('Default</p>',))
+        visit('signed in', 'BYPASS', 'Member view', cookie=cookie, absent=('Guest view',))
+        visit('campaign', hit, 'Guest view', 'Default', path='/?utm_source=fixture')
+        visit('functional query', 'BYPASS', 'Guest view', 'Compact', path='/?compact=1', absent=('Default</p>',))
+        visit('guest again', hit, 'Guest view', 'Default', absent=('Member view', 'Compact</p>'))
+        wp("wp_update_post(array('ID'=>(int)getenv('ORCHARD_POST'),'post_title'=>'Edited article title'));")
+        visit('first after article edit', 'MISS', 'Edited article title', absent=('Original article title',))
+        visit('warm after article edit', hit, 'Edited article title')
+        wp("""wp_update_nav_menu_item((int)getenv('ORCHARD_MENU'), (int)getenv('ORCHARD_ITEM'), array(
+            'menu-item-type'=>'custom', 'menu-item-url'=>home_url('/guide/'),
+            'menu-item-title'=>'Edited menu label', 'menu-item-status'=>'publish'));""")
+        visit('first after menu edit', 'MISS', 'Edited menu label', absent=('Original menu label',))
+        visit('warm after menu edit', hit, 'Edited menu label')
+        wp("wp_delete_post((int)getenv('ORCHARD_ITEM'), true);")
+        visit('first after menu item deletion', 'MISS', 'Edited article title', absent=('Edited menu label',))
+        link_id = wp("""echo wp_update_nav_menu_item((int)getenv('ORCHARD_MENU'), 0, array(
+            'menu-item-type'=>'post_type', 'menu-item-object'=>'post', 'menu-item-object-id'=>(int)getenv('ORCHARD_POST'),
+            'menu-item-status'=>'publish'));""")
+        visit('first after adding linked item', 'MISS', '>Edited article title</a>')
+        visit('linked menu cold', 'MISS', 'Independent fixture page', '>Edited article title</a>', path=other_path)
+        visit('linked menu warm', hit, '>Edited article title</a>', path=other_path)
+        new_url = wp("""wp_update_post(array('ID'=>(int)getenv('ORCHARD_POST'),
+            'post_title'=>'Renamed menu destination', 'post_name'=>'destination-'.wp_generate_uuid4()));
+            echo get_permalink((int)getenv('ORCHARD_POST'));""")
+        visit('first after linked post edit', 'MISS', '>Renamed menu destination</a>', f'href="{new_url}"',
+              path=other_path, absent=('>Edited article title</a>',))
+        visit('linked menu warm again', hit, '>Renamed menu destination</a>', path=other_path)
+        env['ORCHARD_LINK'] = str(int(link_id))
+        wp("""wp_update_nav_menu_item((int)getenv('ORCHARD_MENU'), (int)getenv('ORCHARD_LINK'), array(
+            'menu-item-type'=>'post_type', 'menu-item-object'=>'post', 'menu-item-object-id'=>(int)getenv('ORCHARD_POST'),
+            'menu-item-title'=>'Fixed navigation label', 'menu-item-status'=>'publish'));""")
+        visit('fixed label cold', 'MISS', '>Fixed navigation label</a>', path=other_path)
+        visit('fixed label warm', hit, '>Fixed navigation label</a>', path=other_path)
+        wp("""wp_update_post(array('ID'=>(int)getenv('ORCHARD_POST'), 'post_title'=>'Article-only change'));""")
+        visit('first after fixed-label title edit', hit, '>Fixed navigation label</a>', f'href="{new_url}"',
+              path=other_path, absent=('Article-only change',))
+        moved_url = wp("""wp_update_post(array('ID'=>(int)getenv('ORCHARD_POST'), 'post_name'=>'moved-'.wp_generate_uuid4()));
+            echo get_permalink((int)getenv('ORCHARD_POST'));""")
+        visit('first after fixed-label permalink edit', 'MISS', '>Fixed navigation label</a>', f'href="{moved_url}"',
+              path=other_path, absent=(f'href="{new_url}"',))
+        visit('warm before category change', hit, f'href="{moved_url}"', path=other_path)
+        category, category_url = json.loads(wp("""$term = wp_insert_term(wp_generate_uuid4(), 'category');
+            wp_set_object_terms((int)getenv('ORCHARD_POST'), array((int)$term['term_id']), 'category');
+            echo wp_json_encode(array($term['term_id'], get_permalink((int)getenv('ORCHARD_POST'))));"""))
+        try:
+            assert category_url != moved_url
+            visit('first after category permalink change', 'MISS', f'href="{category_url}"',
+                  path=other_path, absent=(f'href="{moved_url}"',))
+            visit('warm before membership change', hit, '>Fixed navigation label</a>', path=other_path)
+            wp("""wp_remove_object_terms((int)getenv('ORCHARD_LINK'), (int)getenv('ORCHARD_MENU'), 'nav_menu');""")
+            visit('first after removing menu membership', 'MISS', 'Independent fixture page',
+                  path=other_path, absent=('>Fixed navigation label</a>',))
+            visit('warm without menu item', hit, 'Independent fixture page', path=other_path)
+            wp("""wp_add_object_terms((int)getenv('ORCHARD_LINK'), (int)getenv('ORCHARD_MENU'), 'nav_menu');""")
+            visit('first after restoring menu membership', 'MISS', '>Fixed navigation label</a>', path=other_path)
+        finally:
+            wp(f"wp_delete_term({int(category)}, 'category');")
+        first = int(wp("echo wp_insert_post(array('post_type'=>'fixture_bulletin', 'post_status'=>'publish', 'post_title'=>'First bulletin'));"))
+        archive = '/fixture-bulletins/'
+        try:
+            visit('archive cold', 'MISS', 'First bulletin', path=archive, absent=('Second bulletin',))
+            visit('archive warm', hit, 'First bulletin', path=archive, absent=('Second bulletin',))
+            # WordPress REST commits the post row before a registered field can return an error.
+            second = int(wp("""$admins = get_users(array('role'=>'administrator', 'fields'=>'ID', 'number'=>1));
+                wp_set_current_user($admins[0]); rest_get_server();
+                register_rest_field('fixture_bulletin', 'fixture_field', array('schema'=>array('type'=>'string'),
+                    'update_callback'=>static function () { return new WP_Error('fixture_write_failure', 'Fixture field failed'); }));
+                $request = new WP_REST_Request('POST', '/wp/v2/fixture_bulletin');
+                $request->set_body_params(array('title'=>'Second bulletin', 'status'=>'publish',
+                    'slug'=>'fixture-bulletin-'.wp_generate_uuid4(), 'fixture_field'=>'test'));
+                $response = rest_do_request($request);
+                if (!$response->is_error() || $response->as_error()->get_error_code() !== 'fixture_write_failure') {
+                    throw new RuntimeException('Fixture did not reach the optional field handler');
+                }
+                $post = get_page_by_path($request->get_param('slug'), OBJECT, 'fixture_bulletin');
+                if (!$post || $post->post_status !== 'publish') { throw new RuntimeException('Missing committed publication'); }
+                echo $post->ID;"""))
+            try:
+                visit('first after committed publication', 'MISS', 'First bulletin', 'Second bulletin', path=archive)
+                visit('warm after publication', hit, 'Second bulletin', path=archive)
+            finally:
+                wp(f"wp_delete_post({second}, true);")
+            visit('first after bulletin deletion', 'MISS', 'First bulletin', path=archive, absent=('Second bulletin',))
+        finally:
+            wp(f"wp_delete_post({first}, true);")
+    finally:
+        if mode == 'early':
+            wp("orchard_page_cache_sync_early(false);")
+        wp(f"require_once ABSPATH.'wp-admin/includes/user.php'; wp_delete_user({int(user)}); "
+           f"wp_delete_nav_menu({int(menu)}); wp_delete_post({int(post)}, true); wp_delete_post({int(other)}, true);")
+
+
+failures = []
+for mode in ('standard', 'early'):
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        (work / 'common.php').write_text(common)
+        (work / 'template.php').write_text(template)
+        (work / 'index.php').write_text("""<?php
+require __DIR__ . '/common.php';
+define('WP_USE_THEMES', true);
+add_filter('template_include', static function () { return __DIR__.'/template.php'; }, PHP_INT_MAX);
+require getenv('ORCHARD_WP') . '/wp-blog-header.php';
+""")
+        try:
+            run_mode(work, mode)
+        except AssertionError as error:
+            failures.append(str(error))
+if failures:
+    sys.exit('\n'.join(failures))
