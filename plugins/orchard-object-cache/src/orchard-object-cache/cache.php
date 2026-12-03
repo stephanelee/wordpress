@@ -74,14 +74,30 @@ final class Orchard_Object_Cache {
 		return $wire;
 	}
 
-	private function decode( string $wire ) {
+	private function decode( string $wire ): ?array {
 		if ( str_starts_with( $wire, "\x00OCZ1" ) ) {
 			$wire = function_exists( 'gzuncompress' ) ? @gzuncompress( substr( $wire, 5 ), 8388608 ) : false;
 			if ( false === $wire ) {
 				return null;
 			}
 		}
-		return @unserialize( $wire );
+		try {
+			$entry = @unserialize( $wire );
+		} catch ( \Throwable $error ) {
+			return null;
+		}
+		if ( ! is_array( $entry ) || ! array_key_exists( 0, $entry ) || ! isset( $entry[1] ) || ( $entry[1] && $entry[1] <= time() ) ) {
+			return null;
+		}
+		return $entry;
+	}
+
+	private function read_entry( $scope, $key, string $wire ): ?array {
+		$entry = $this->decode( $wire );
+		if ( null === $entry ) {
+			$this->store->run( 'discard', $scope, array( $key, $wire ) );
+		}
+		return $entry;
 	}
 
 	private function valid( $key ): bool {
@@ -115,8 +131,8 @@ final class Orchard_Object_Cache {
 			return null;
 		}
 		$planned = is_array( $raw );
-		$entry   = $this->decode( $planned ? $raw[0] : $raw );
-		if ( ! is_array( $entry ) || ! array_key_exists( 0, $entry ) || ! isset( $entry[1] ) || ( $entry[1] && $entry[1] <= time() ) ) {
+		$entry   = $this->read_entry( $scope, $key, $planned ? $raw[0] : $raw );
+		if ( null === $entry ) {
 			return null;
 		}
 		if ( $planned ) {
@@ -173,8 +189,8 @@ final class Orchard_Object_Cache {
 					++$local_hits;
 					continue;
 				}
-				$entry = \is_string( $reply[ $i ] ?? null ) ? $this->decode( $reply[ $i ] ) : null;
-				if ( ! \is_array( $entry ) || ! \array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
+				$entry = \is_string( $reply[ $i ] ?? null ) ? $this->read_entry( $scope, $key, $reply[ $i ] ) : null;
+				if ( null === $entry ) {
 					unset( $this->local[ $scope ][ $key ] );
 					continue;
 				}
@@ -239,12 +255,12 @@ final class Orchard_Object_Cache {
 				return $this->copy( $this->local[ $scope ][ $key ][0] );
 			}
 			$raw   = $reply[0] ?? null;
-			$entry = \is_string( $raw ) ? $this->decode( $raw ) : null;
+			$entry = \is_string( $raw ) ? $this->read_entry( $scope, $key, $raw ) : null;
 			if ( ! $force && null === $cold && \is_string( $raw ) ) {
 				$this->cold_reads[ $scope ] = (string) $key;
 			}
 		}
-		if ( ! \is_array( $entry ) || ! \array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
+		if ( null === $entry ) {
 			unset( $this->local[ $scope ][ $key ] );
 			++$this->cache_misses;
 			return false;
@@ -461,7 +477,7 @@ final class Orchard_Object_Cache {
 		$result = $pending = array();
 		foreach ( $keys as $key ) {
 			if ( $this->valid( $key ) ) {
-				$result[ $key ] = $this->present( $scope, $key );
+				$result[ $key ] = isset( $this->volatile[ $group ] ) && $this->present( $scope, $key );
 				unset( $this->local[ $scope ][ $key ] );
 				unset( $this->ahead[ $scope ][ $key ] );
 				$pending[ $key ] = $key;
@@ -494,21 +510,28 @@ final class Orchard_Object_Cache {
 		unset( $this->ahead[ $scope ][ $key ] );
 		for ( $attempt = 0; $attempt < 32; ++$attempt ) {
 			$raw = null;
-			if ( isset( $this->volatile[ $group ] ) || $this->store->error !== '' ) {
+			if ( isset( $this->volatile[ $group ] ) ) {
 				$entry = $this->present( $scope, $key ) ? $this->local[ $scope ][ $key ] : null;
 			} else {
 				$reply = $this->store->run( 'get', $scope, array( $key ) );
+				if ( null === $reply ) {
+					return false;
+				}
 				$raw   = $reply[0] ?? null;
-				$entry = \is_string( $raw ) ? $this->decode( $raw ) : null;
+				$entry = \is_string( $raw ) ? $this->read_entry( $scope, $key, $raw ) : null;
 			}
-			if ( ! \is_array( $entry ) || ! \array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
+			if ( null === $entry ) {
 				unset( $this->local[ $scope ][ $key ] );
 				return false;
 			}
 			$entry[0] = \max( 0, ( is_numeric( $entry[0] ) ? $entry[0] : 0 ) + $offset );
 			if ( $raw !== null ) {
-				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry ) ) );
+				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry ), $entry[1] ) );
 				if ( $reply === null ) {
+					return false;
+				}
+				if ( -1 === $reply[0] ) {
+					unset( $this->local[ $scope ][ $key ] );
 					return false;
 				}
 				if ( ! $reply[0] ) {

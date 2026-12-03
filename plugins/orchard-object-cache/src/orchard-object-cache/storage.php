@@ -16,7 +16,7 @@ final class Orchard_Object_Store {
 	private $singles = 0;
 	private $stage   = '';
 	// The release test checks this against cache.lua. Redis normally has the script.
-	private const SCRIPT_SHA = '9ae0eabbf0bce796d709d3528792aadef0bd00dd';
+	private const SCRIPT_SHA = 'cb447c4ba7578661e7865a7dd92c31a3de31b04d';
 	private $generations = array();
 	public $error        = '';
 	public $calls        = 0;
@@ -120,22 +120,27 @@ final class Orchard_Object_Store {
 
 	/** Invalidate first, then reclaim retired storage before reporting success. */
 	public function flush( string $scope = '' ): bool {
-		$retired = $scope === '' ? $this->run( 'flush' ) : $this->run( 'flush_group', $scope );
+		$full    = $scope === '';
+		$job     = $full ? bin2hex( random_bytes( 16 ) ) : '';
+		$retired = $full ? $this->run( 'flush', '', array( $job ) ) : $this->run( 'flush_group', $scope );
 		if ( $retired === null ) {
 			return false;
 		}
-		if ( $scope !== '' && ! $retired[0] ) {
+		if ( ! $full && ! $retired[0] ) {
 			return true;
 		}
-		$generation = $scope === '' ? '' : $retired[0];
-		$cursor = '0';
-		do {
-			$page = $this->run( 'sweep', $generation, array( $cursor ) );
-			if ( $page === null ) {
-				return false;
-			}
-			$cursor = (string) $page[0];
-		} while ( $cursor !== '0' );
+		$generation = $full ? '' : $retired[0];
+		$phases     = $full ? array( 'collect', 'protect', 'sweep' ) : array( 'sweep' );
+		foreach ( $phases as $phase ) {
+			$cursor = '0';
+			do {
+				$page = $this->run( $phase, $generation, array( $cursor, $job ) );
+				if ( $page === null ) {
+					return false;
+				}
+				$cursor = (string) $page[0];
+			} while ( $cursor !== '0' );
+		}
 		return true;
 	}
 
@@ -188,7 +193,7 @@ final class Orchard_Object_Store {
 					return \count( $args ) === 1 ? array( $batch[0] ) : $batch[0];
 				}
 				unset( $this->generations[ $scope ], $this->strings[ $scope ] );
-			} elseif ( $op === 'get' && \count( $args ) > 1 && $hint !== '' ) {
+			} elseif ( $op === 'get' && \count( $args ) > 1 && $hint !== '' && $hint[0] !== '+' ) {
 				$pipe = $this->redis->multi( \Redis::PIPELINE );
 				$pipe->rawCommand( 'HMGET', $root . ':' . $hint, ...$args );
 				$pipe->hGet( $root, $scope );
@@ -200,7 +205,7 @@ final class Orchard_Object_Store {
 				}
 				unset( $this->generations[ $scope ], $this->strings[ $scope ] );
 			}
-			$generation = ( $op === 'set' || $op === 'add' ) ? bin2hex( random_bytes( 16 ) ) : '';
+			$generation = ( $op === 'set' || $op === 'add' || $op === 'replace' ) ? bin2hex( random_bytes( 16 ) ) : '';
 			$params     = array_merge( array( $root, $op, $scope, $generation ), $args );
 			++$this->calls;
 			try {
@@ -224,7 +229,7 @@ final class Orchard_Object_Store {
 					if ( ( $this->generations[ $scope ] ?? '' ) !== $hint ) {
 						$this->generations[ $scope ] = $hint;
 						unset( $this->strings[ $scope ] );
-						if ( '~' !== $hint[0] && '!' !== $hint[0] ) {
+						if ( '~' !== $hint[0] && '!' !== $hint[0] && '+' !== $hint[0] ) {
 							$this->strings[ $scope ] = array(
 								'prefix' => $root . ':' . $hint . ':',
 								'check'  => Orchard_Object_Connection::command( array( 'HGET', $root, $scope ) ),

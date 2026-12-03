@@ -1,0 +1,327 @@
+<?php
+// wp eval-file /path/to/tests/wordpress.php on a disposable site with Orchard active.
+use Orchard\ObjectCache\Cache;
+use Orchard\ObjectCache\Store;
+use Orchard\ObjectCache\Plugin;
+
+if (!defined('WP_CLI') || !WP_CLI || getenv('ORCHARD_TEST_SITE') !== 'disposable') {
+    throw new RuntimeException('Run on a disposable WordPress installation with ORCHARD_TEST_SITE=disposable.');
+}
+$checks = 0;
+$check = static function ($want, $got) use (&$checks) {
+    ++$checks;
+    if ($want !== $got) {
+        throw new RuntimeException('Assertion ' . $checks . ' at line ' . debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0]['line'] . ': expected ' . var_export($want, true) . ' got ' . var_export($got, true));
+    }
+};
+$check(true, wp_using_ext_object_cache());
+$check('good', Plugin::site_health()['status']);
+$config = Orchard\ObjectCache\settings();
+$prefix = bin2hex(random_bytes(12));
+$client = static function ($namespace, $settings = null) use ($config) {
+    return new Cache(new Store($settings ?? $config, $namespace), true, 1);
+};
+$a = $client($prefix);
+$b = $client($prefix);
+$other = $client($prefix . '-other');
+$check('', $a->health());
+if (!empty($config['tls'])) {
+    if ($host = getenv('ORCHARD_TEST_MISMATCH_HOST')) {
+        $mismatch = $config;
+        $mismatch['host'] = $host;
+        $check(false, $client($prefix, $mismatch)->health() === '');
+    }
+    $untrusted = $config;
+    $untrusted['cafile'] = __FILE__; // A regular file containing no certificates.
+    $check(false, $client($prefix, $untrusted)->health() === '');
+}
+foreach ([null, false, 0, '', ['sku'=>17], (object)['sku'=>17]] as $i => $value) {
+    $check(true, $a->set($i, $value));
+    $read = $b->get($i, '', true, $found);
+    $check(true, $found); $check(serialize($value), serialize($read));
+}
+$check(true, $a->set('price', '5.5', 'products', 2));
+$check(false, $b->add('price', 20, 'products'));
+$check(false, $b->replace('absent', 20, 'products'));
+$check(7.5, $b->incr('price', 2, 'products'));
+$check(0, $a->decr('price', 20, 'products'));
+$check(true, $a->set('keep', 'here', 'other'));
+$other->set('keep', 'foreign', 'other');
+$a->add_global_groups('users');
+$a->set('shared',1,'users'); $a->switch_to_blog(2);
+$check(1,$a->get('shared','users',true)); $check(false,$a->get('keep','other',true));
+$a->set('site',2,'products'); $a->switch_to_blog(1);
+$check(true,$a->set_multiple(['sku'=>123,'stock'=>0],'catalog')['sku']);
+$check(2,$b->prefetch(['sku','stock','missing'],'catalog'));
+$check(0,$b->prefetch(['sku','stock'],'catalog'));
+$check(['stock'=>0,'sku'=>123],$b->get_multiple(['stock','sku'],'catalog'));
+$check(true,$b->flush_group('catalog'));
+$check(false,$a->get('sku','catalog',true));
+$check('here',$a->get('keep','other',true));
+$a->add_non_persistent_groups('volatile');
+$a->set('temporary','x','volatile'); $check(false,$b->get('temporary','volatile',true));
+$a->set('nonnumeric',[1]); $check(4,$b->incr('nonnumeric',4));
+$check(true,$a->set('n',0));
+if (function_exists('pcntl_fork')) {
+    // A PHP shutdown in a fork would send TLS close_notify on copies of the
+    // parent's live sockets. Replace the child process after its work so each
+    // independent worker leaves the parent's connections alone.
+    $finish_worker = static function ($code) {
+        pcntl_exec(PHP_BINARY, ['-n','-r','exit(' . (int) $code . ');']);
+        throw new RuntimeException('Could not finish forked worker');
+    };
+    $children = [];
+    for ($w = 0; $w < 4; ++$w) {
+        $pid = pcntl_fork();
+        if ($pid < 0) { throw new RuntimeException('fork failed'); }
+        if ($pid === 0) {
+            $worker = $client($prefix);
+            $won = $worker->add('lock', $w);
+            for ($n = 0; $n < 50; ++$n) {
+                if ($worker->incr('n') === false) { fwrite(STDERR, 'Counter failed at step ' . $n . '. Health: ' . $worker->health() . PHP_EOL); $finish_worker(2); }
+            }
+            $finish_worker($won ? 1 : 0);
+        }
+        $children[] = $pid;
+    }
+    $wins = 0;
+    foreach ($children as $pid) {
+        pcntl_waitpid($pid, $status);
+        $check(true, pcntl_wifexited($status));
+        $code = pcntl_wexitstatus($status);
+        $check(true,$code <= 1); $wins += $code;
+    }
+    $check(1,$wins); $check(200,$a->get('n','',true));
+}
+$a->set_multiple(['a'=>1,'b'=>2,'c'=>3], 'other-worker',60);
+$check(['a'=>1,'b'=>2],$b->get_multiple(['a','b'],'other-worker',true));
+$a->flush_group('other-worker');
+$a->set_multiple(['a'=>10,'c'=>30], 'other-worker',60);
+$check(['a'=>10,'b'=>false,'c'=>30],$b->get_multiple(['a','b','a','c'],'other-worker',true));
+$otherNamespace = $prefix . '-flush';
+$fullWriter = $client($otherNamespace); $fullReader = $client($otherNamespace);
+$fullWriter->set_multiple(['a'=>1,'c'=>3],'other-worker');
+$fullReader->get_multiple(['a','c'],'other-worker');
+$fullWriter->flush();
+$fullWriter->set_multiple(['a'=>8,'c'=>9], 'other-worker',60);
+$check(['a'=>8,'c'=>9],$fullReader->get_multiple(['a','c'],'other-worker',true));
+$fullWriter->flush();
+// Grow a small hash through individual writes and preserve independent expiries.
+$a->set_multiple(['short'=>1,'long'=>2],'growth',30);
+for ($i=0; $i<135; ++$i) { $a->set($i, $i, 'growth',60); }
+$check(1,$b->get('short','growth',true)); $check(134,$b->get(134,'growth',true));
+// Preserve a shared batch deadline across later writes with different TTLs.
+$a->set_multiple(['short'=>2,'sibling'=>3,'fresh'=>4], 'ttl-cohort', 2);
+$check(3,$b->incr('short',1,'ttl-cohort'));
+$check(3,$b->get('short','ttl-cohort',true));
+$a->set('long',7,'ttl-cohort',60);
+$check(4,$b->incr('sibling',1,'ttl-cohort'));
+$readAheadClient = $client($prefix);
+$readAheadClient->get('short','ttl-cohort');
+$readAheadClient->get('sibling','ttl-cohort');
+sleep(2);
+$a->set('fresh',55,'ttl-cohort',60);
+$check(55,$readAheadClient->get('fresh','ttl-cohort'));
+$check(false,$b->get('short','ttl-cohort',true));
+$check(false,$b->get('sibling','ttl-cohort',true));
+$check(7,$b->get('long','ttl-cohort',true));
+
+// Create a genuine 1.0 directory/serialized string pair in this disposable
+// namespace, then exercise the upgrade and first post-flush write.
+$fixture = new Store($config, $prefix);
+$fixture->run('get','fixture',['missing']);
+$prop = new ReflectionProperty(Store::class, 'redis');
+if (PHP_VERSION_ID < 80100) { $prop->setAccessible(true); }
+$redis = $prop->getValue($fixture);
+$root = 'orchard:v1:' . hash('sha256',$prefix);
+// Model a request whose Redis circuit is already open after warming its local cache.
+$failed_store = new Store($config, $prefix);
+$failed = new Cache($failed_store, true, 1);
+$failed->set_multiple(['counter'=>10, 'one'=>1, 'two'=>2], 'outage', 60);
+$failed_store->error = 'Redis unavailable in this request.';
+$check(false, $failed->incr('counter', 1, 'outage'));
+$check(false, $failed->decr('counter', 1, 'outage'));
+$check(10, $failed->get('counter', 'outage'));
+$check(false, $failed->delete('one', 'outage'));
+$check(['two'=>false], $failed->delete_multiple(['two'], 'outage'));
+$check(false, $failed->get('two', 'outage'));
+$check(['counter'=>10, 'one'=>1, 'two'=>2], $a->get_multiple(['counter','one','two'], 'outage', true));
+$failed->add_non_persistent_groups(['runtime-only']);
+$failed->set('counter', 10, 'runtime-only');
+$check(11, $failed->incr('counter', 1, 'runtime-only'));
+$check(true, $failed->delete('counter', 'runtime-only'));
+
+// The Redis key is live while its embedded deadline has already passed.
+$expired_scope = 'b1:expired-wire';
+$fixture->run('set', $expired_scope, [60, 'first', serialize([10, time()-1]), 'second', serialize([20, time()-1])]);
+$check(false, $a->get('first', 'expired-wire', true, $found)); $check(false, $found);
+$check(['first'=>false, 'second'=>false], $a->get_multiple(['first','second'], 'expired-wire', true));
+$check(false, $a->incr('first', 1, 'expired-wire'));
+$check(false, $b->decr('second', 1, 'expired-wire'));
+
+// A trusted object's old serialized representation can become unreadable after an upgrade.
+class OrchardLegacyCacheFixture {
+    public static $repair;
+    public function __wakeup(): void {
+        if (self::$repair) { (self::$repair)(); }
+        throw new UnexpectedValueException('Old object schema');
+    }
+}
+$a->set('legacy', new OrchardLegacyCacheFixture(), 'object-schema');
+$check(false, $b->get('legacy', 'object-schema', true, $found)); $check(false, $found);
+$a->set('bulk', new OrchardLegacyCacheFixture(), 'object-schema');
+$check(['bulk'=>false], $b->get_multiple(['bulk'], 'object-schema', true));
+$check(['legacy'=>true, 'bulk'=>true], $b->add_multiple(['legacy'=>'rebuilt','bulk'=>'rebuilt'], 'object-schema'));
+$check([0], $fixture->run('discard', 'b1:object-schema', ['legacy', serialize([new OrchardLegacyCacheFixture(),0])]));
+// A different writer repairs the entry between reading its bytes and discarding them.
+$a->set('raced', new OrchardLegacyCacheFixture(), 'object-schema');
+OrchardLegacyCacheFixture::$repair = static function () use ($a) {
+    $a->set('raced', 'repaired by another worker', 'object-schema');
+};
+$check(false, $b->get('raced', 'object-schema', true, $found)); $check(false, $found);
+OrchardLegacyCacheFixture::$repair = null;
+$check('repaired by another worker', $b->get('raced', 'object-schema', true));
+$redis_clock = (int)$redis->time()[0];
+$counter_wire = serialize([4,$redis_clock]);
+$fixture->run('set','b1:counter-deadline',[60,'n',$counter_wire]);
+$check([-1], $fixture->run('cas','b1:counter-deadline',['n',$counter_wire,serialize([5,$redis_clock]),$redis_clock]));
+$check([$counter_wire],$fixture->run('get','b1:counter-deadline',['n']));
+$check('rebuilt', $a->get('legacy', 'object-schema', true));
+
+// Upgrade a large Redis 6-style cohort without copying its existing payload.
+$legacy_id = bin2hex(random_bytes(16));
+$legacy_hash = $root . ':!' . $legacy_id;
+$old_deadline = time()+60;
+$redis->hSet($root, 'b1:big-cohort', '!'.$legacy_id);
+$redis->hMSet($legacy_hash, [
+    'big'=>serialize([str_repeat('x', 300000), $old_deadline]),
+    'counter'=>serialize([4, $old_deadline]), 'short'=>serialize(['old', $old_deadline]),
+]);
+$redis->expire($legacy_hash, 60);
+$redis->setEx($root.':'.$legacy_id.':big', 60, serialize(['stale',0]));
+$redis->setEx($root.':'.$legacy_id.':deleted', 60, serialize(['deleted',0]));
+$check(true, $b->set('fresh', 'new', 'big-cohort', 30));
+$mixed_token = $redis->hGet($root, 'b1:big-cohort');
+$check(1, preg_match('/^\+!'.$legacy_id.':([a-f0-9]{32})$/D', $mixed_token, $matches));
+$new_id = $matches[1];
+$check(false, $new_id === $legacy_id);
+$check(false, $b->get('deleted', 'big-cohort', true));
+$check(0, $redis->exists($root.':'.$new_id.':big'));
+$check(false, $b->add('counter', 9, 'big-cohort'));
+$check(5, $a->incr('counter', 1, 'big-cohort'));
+$check(['counter'=>5,'fresh'=>'new'], $b->get_multiple(['counter','fresh'], 'big-cohort', true));
+$check(['counter'=>5,'fresh'=>'new'], $b->get_multiple(['counter','fresh'], 'big-cohort', true));
+$check(true, $a->replace('short', 'replacement', 'big-cohort', 1));
+$check(false, $redis->hExists($legacy_hash, 'short'));
+$check(true, $a->delete('counter', 'big-cohort'));
+$check(300000, strlen($b->get('big', 'big-cohort', true)));
+$check(true, $b->flush_group('big-cohort'));
+$check(0, $redis->exists($legacy_hash, $root.':'.$new_id.':fresh'));
+$redis->hSet($root, 'b1:old-mixed', '+'.$legacy_id);
+$redis->hSet($legacy_hash, 'big', serialize(['authoritative',0]));
+$redis->expire($legacy_hash,60);
+$check('authoritative',$a->get('big','old-mixed',true));
+$check(false,$a->get('deleted','old-mixed',true));
+$check(true,$a->add('deleted','rebuilt','old-mixed'));
+$check('rebuilt',$b->get('deleted','old-mixed',true));
+
+
+$token = bin2hex(random_bytes(16));
+$redis->hSet($root,'b1:upgrade',$token);
+$redis->setex($root . ':' . $token . ':existing',60,serialize(['before',0]));
+$check('before',$b->get('existing','upgrade',true));
+$check(true,$b->replace('existing','after','upgrade',45));
+$check(['existing'=>'after','absent'=>false],$a->get_multiple(['existing','absent'],'upgrade',true));
+$check($token,$redis->hGet($root,'b1:upgrade'));
+$b->flush_group('upgrade'); $a->set('existing','new','upgrade');
+$check('new',$b->get('existing','upgrade',true));
+$check(0, $redis->exists($root . ':' . $token . ':existing'));
+$check(false,$token === $redis->hGet($root,'b1:upgrade'));
+$check(false,$b->get('price','products',true));
+$check(true,$a->flush());
+$check(false,$b->get('keep','other',true));
+$check('foreign',$other->get('keep','other',true)); $other->flush();
+$a->record(); $check(1,$b->hourly()['requests']);
+$keys = ['01', 1, "binary\0key", '0e1'];
+$values = array_combine($keys, [false, null, 'binary', 'exponent']);
+$a->set_multiple($values, 'field-names', 30);
+$check($values, $b->get_multiple($keys, 'field-names', true));
+$check($values, $b->get_multiple($keys, 'field-names', true));
+$a->set_multiple(array_fill(0, 130, 'large'), 'many-fields', 30);
+$bounded = $client($prefix);
+$bounded->get(0,'many-fields'); $bounded->get(1,'many-fields'); $bounded->get(2,'many-fields');
+$check(1,$bounded->metrics()['read_ahead_hits']);
+// Arrange a flush with a second worker writing after invalidation and between scan pages.
+$orphan = bin2hex(random_bytes(16));
+$oldKeys = [$root.':sample:'.$orphan, $root.':~'.$orphan, $root.':!'.$orphan];
+for ($i=0; $i<512; ++$i) { $oldKeys[] = $root.':'.$orphan.':old:'.$i; }
+foreach ($oldKeys as $oldKey) { $redis->setex($oldKey, 60, 'retired'); }
+$history = $root.':hour:2026010100';
+$unknown = $root.':future-format';
+$redis->hSet($history, 'requests', 1); $redis->setex($unknown, 60, 'keep');
+$job = bin2hex(random_bytes(16)); $passes = 0;
+$fixture->run('flush','',[$job]);
+foreach (['collect', 'protect', 'sweep'] as $phase) {
+    $cursor = '0';
+    do {
+        $b->set('page-'.$passes, 'current', 'concurrent', 60);
+        [$cursor] = $fixture->run($phase, '', [$cursor, $job]);
+        ++$passes;
+    } while ((string)$cursor !== '0');
+}
+$check(true, $passes > 1);
+$check(0, $redis->exists(...$oldKeys));
+for ($i=0; $i<$passes; ++$i) { $check('current', $a->get('page-'.$i, 'concurrent', true)); }
+$check('1',$redis->hGet($history,'requests')); $check('keep',$redis->get($unknown));
+// A full flush also collects old storage if a previous flush already removed the directory.
+$fixture->run('flush');
+$redis->setex($oldKeys[0], 60, 'retired');
+$check(true, $a->flush()); $check(0, $redis->exists($oldKeys[0]));
+$redis->unlink($history,$unknown);
+
+// Exercise two independent workers after the secondary socket is warm.
+$large = array_fill(0, 600, 'seed');
+$a->set_multiple($large, 'scattered',60);
+for ($i=0;$i<16;++$i) {
+    $check('seed', $b->get($i,'scattered',true));
+    $check(true, $b->set($i,"changed\0".$i,'scattered',60));
+    $check("changed\0".$i,$a->get($i,'scattered',true));
+}
+$a->flush_group('scattered');
+$check(false,$b->get(0,'scattered',true));
+$a->set_multiple($large, 'scattered',60); $b->get(0,'scattered',true);
+$staleGen = $redis->hGet($root, 'b1:scattered');
+$check(true, $a->flush_group('scattered'));
+$check(0,$redis->exists($root.':'.$staleGen.':0', $root.':sample:'.$staleGen));
+$check(true,$b->set(55,'after group flush','scattered',2));
+$check('after group flush',$a->get(55,'scattered',true));
+$check(0, $redis->exists($root.':'.$staleGen.':55'));
+$a->flush(); $a->set_multiple($large,'scattered',60);
+$check(true,$b->set(55,'after namespace flush','scattered',2));
+$check('after namespace flush',$a->get(55,'scattered',true));
+sleep(2); $check(false,$a->get(55,'scattered',true));
+$off = $client($prefix, ['read_ahead' => false] + $config);
+$off->get('01','field-names'); $off->get(1,'field-names'); $off->get('0e1','field-names');
+$check(0,$off->metrics()['read_ahead_hits']);
+$a->flush();
+// Core writes translation directory listings one at a time during bootstrap.
+$a->add_global_groups('translation_files');
+$a->set('plugins', ['plugin.mo'], 'translation_files', 60);
+$a->set('themes', ['theme.mo'], 'translation_files', 60);
+$a->set('core', [], 'translation_files', 60);
+$directories = $client($prefix);
+$directories->add_global_groups('translation_files');
+$check(['plugin.mo'], $directories->get('plugins', 'translation_files'));
+$check(['theme.mo'], $directories->get('themes', 'translation_files'));
+$check([], $directories->get('core', 'translation_files'));
+$check(1, $directories->metrics()['redis_calls']);
+$check(2, $directories->metrics()['read_ahead_hits']);
+$a->delete('themes', 'translation_files');
+$check(false, $directories->get('themes', 'translation_files', true));
+$off->add_global_groups('translation_files');
+$check(['plugin.mo'], $off->get('plugins', 'translation_files'));
+$check([], $off->get('core', 'translation_files'));
+$check(0, $off->metrics()['read_ahead_hits']);
+$a->flush();
+$version = $redis->info('server')['redis_version'];
+WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
