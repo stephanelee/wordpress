@@ -124,12 +124,9 @@ final class Orchard_Object_Cache {
 	}
 
 	// URL plans wrap raw values so useful URL hits can be counted separately.
-	private function take_ahead( $scope, $key, $force ) {
+	private function take_ahead( $scope, $key ) {
 		$raw = $this->ahead[ $scope ][ $key ];
 		unset( $this->ahead[ $scope ][ $key ] );
-		if ( $force ) {
-			return null;
-		}
 		$planned = is_array( $raw );
 		$entry   = $this->read_entry( $scope, $key, $planned ? $raw[0] : $raw );
 		if ( null === $entry ) {
@@ -141,6 +138,18 @@ final class Orchard_Object_Cache {
 			++$this->read_ahead_hits;
 		}
 		return $entry;
+	}
+
+	// Keep prefetched bytes until Redis confirms either a value or a miss.
+	private function read_reply( $scope, $key, ?array $reply, int $index ): ?array {
+		if ( isset( $this->ahead[ $scope ][ $key ] ) ) {
+			if ( null === $reply ) {
+				return $this->take_ahead( $scope, $key );
+			}
+			unset( $this->ahead[ $scope ][ $key ] );
+		}
+		$raw = $reply[ $index ] ?? null;
+		return \is_string( $raw ) ? $this->read_entry( $scope, $key, $raw ) : null;
 	}
 
 	public function get_multiple( $keys, $group = '', $force = false ) {
@@ -166,7 +175,7 @@ final class Orchard_Object_Cache {
 			if ( null !== $this->route && ! $force ) {
 				$this->learn_key( $group, $key );
 			}
-			if ( isset( $this->ahead[ $scope ][ $key ] ) && null !== ( $entry = $this->take_ahead( $scope, $key, $force ) ) ) {
+			if ( ! $force && isset( $this->ahead[ $scope ][ $key ] ) && null !== ( $entry = $this->take_ahead( $scope, $key ) ) ) {
 				$this->local[ $scope ][ $key ] = $entry;
 				$values[ $key ] = $this->copy( $entry[0] );
 				++$this->cache_hits;
@@ -189,7 +198,7 @@ final class Orchard_Object_Cache {
 					++$local_hits;
 					continue;
 				}
-				$entry = \is_string( $reply[ $i ] ?? null ) ? $this->read_entry( $scope, $key, $reply[ $i ] ) : null;
+				$entry = $this->read_reply( $scope, $key, $reply, $i );
 				if ( null === $entry ) {
 					unset( $this->local[ $scope ][ $key ] );
 					continue;
@@ -231,7 +240,7 @@ final class Orchard_Object_Cache {
 		if ( null !== $this->route && ! $force ) {
 			$this->learn_key( $group, $key );
 		}
-		$entry = isset( $this->ahead[ $scope ][ $key ] ) ? $this->take_ahead( $scope, $key, $force ) : null;
+		$entry = ! $force && isset( $this->ahead[ $scope ][ $key ] ) ? $this->take_ahead( $scope, $key ) : null;
 		if ( $entry === null && ! $volatile ) {
 			$cold = $this->cold_reads[ $scope ] ?? null;
 			// WordPress reads several shared translation directories during bootstrap.
@@ -255,7 +264,7 @@ final class Orchard_Object_Cache {
 				return $this->copy( $this->local[ $scope ][ $key ][0] );
 			}
 			$raw   = $reply[0] ?? null;
-			$entry = \is_string( $raw ) ? $this->read_entry( $scope, $key, $raw ) : null;
+			$entry = $this->read_reply( $scope, $key, $reply, 0 );
 			if ( ! $force && null === $cold && \is_string( $raw ) ) {
 				$this->cold_reads[ $scope ] = (string) $key;
 			}
@@ -377,7 +386,6 @@ final class Orchard_Object_Cache {
 				if ( ! \is_int( $key ) && ! $this->valid( $key ) ) {
 					continue;
 				}
-				unset( $this->ahead[ $scope ][ $key ] );
 				$entry = array( \is_object( $value ) ? clone $value : $value, $until );
 				if ( $persistent ) {
 					try {
@@ -400,6 +408,7 @@ final class Orchard_Object_Cache {
 					}
 				}
 				foreach ( $entries as $key => $entry ) {
+					unset( $this->ahead[ $scope ][ $key ] );
 					$result[ $key ] = true;
 				}
 				continue;
@@ -416,6 +425,7 @@ final class Orchard_Object_Cache {
 				} else {
 					$ok = (bool) $reply[ $i++ ];
 				}
+				unset( $this->ahead[ $scope ][ $key ] );
 				if ( $ok ) {
 					$this->local[ $scope ][ $key ] = $entry;
 				} elseif ( $reply !== null ) {
@@ -507,7 +517,6 @@ final class Orchard_Object_Cache {
 		if ( ! $this->valid( $key ) ) {
 			return false;
 		}
-		unset( $this->ahead[ $scope ][ $key ] );
 		for ( $attempt = 0; $attempt < 32; ++$attempt ) {
 			$raw = null;
 			if ( isset( $this->volatile[ $group ] ) ) {
@@ -521,7 +530,7 @@ final class Orchard_Object_Cache {
 				$entry = \is_string( $raw ) ? $this->read_entry( $scope, $key, $raw ) : null;
 			}
 			if ( null === $entry ) {
-				unset( $this->local[ $scope ][ $key ] );
+				unset( $this->local[ $scope ][ $key ], $this->ahead[ $scope ][ $key ] );
 				return false;
 			}
 			$entry[0] = \max( 0, ( is_numeric( $entry[0] ) ? $entry[0] : 0 ) + $offset );
@@ -531,7 +540,7 @@ final class Orchard_Object_Cache {
 					return false;
 				}
 				if ( -1 === $reply[0] ) {
-					unset( $this->local[ $scope ][ $key ] );
+					unset( $this->local[ $scope ][ $key ], $this->ahead[ $scope ][ $key ] );
 					return false;
 				}
 				if ( ! $reply[0] ) {
@@ -542,10 +551,11 @@ final class Orchard_Object_Cache {
 					continue;
 				}
 			}
+			unset( $this->ahead[ $scope ][ $key ] );
 			$this->local[ $scope ][ $key ] = $entry;
 			return $entry[0];
 		}
-		unset( $this->local[ $scope ][ $key ] );
+		unset( $this->local[ $scope ][ $key ], $this->ahead[ $scope ][ $key ] );
 		return false;
 	}
 

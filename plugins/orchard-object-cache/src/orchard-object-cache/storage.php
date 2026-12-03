@@ -174,7 +174,13 @@ final class Orchard_Object_Store {
 				$single = \count( $args ) === 1;
 				++$this->calls;
 				if ( $single && ( $this->socket || $this->use_socket() ) ) {
-					$batch = $this->socket->get( $this->strings[ $scope ]['check'], $prefix . $args[0] );
+					try {
+						$batch = $this->socket->get( $this->strings[ $scope ]['check'], $prefix . $args[0] );
+					} catch ( Orchard_Object_Store_Failure $e ) {
+						// Resolve the read against the current generation on the primary connection.
+						$this->socket = null;
+						$batch        = null;
+					}
 				} else {
 					$pipe = $this->redis->multi( \Redis::PIPELINE );
 					if ( $single ) {

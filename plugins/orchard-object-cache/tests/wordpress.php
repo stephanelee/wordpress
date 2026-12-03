@@ -323,5 +323,92 @@ $check(['plugin.mo'], $off->get('plugins', 'translation_files'));
 $check([], $off->get('core', 'translation_files'));
 $check(0, $off->metrics()['read_ahead_hits']);
 $a->flush();
+// Two ordinary reads prefetch the remaining entries into this request.
+$group = 'forced-read-ahead';
+$seed = ['first'=>1, 'second'=>2, 'flag'=>false, 'neighbor'=>'old', 'added'=>4, 'replaced'=>5, 'counter'=>6];
+$warm = static function () use ($client, $prefix, $config, $group) {
+    $reader = $client($prefix, ['timeout'=>0.1] + $config);
+    $reader->get('first', $group);
+    $reader->get('second', $group);
+    return $reader;
+};
+$a->set_multiple($seed, $group, 60);
+$single = $warm();
+$bulk = $warm();
+$a->delete('flag', $group);
+$a->set('neighbor', 'new', $group, 60);
+$check(false, $single->get('flag', $group, true, $found));
+$check(false, $found);
+$check(false, $single->get('flag', $group, false, $found));
+$check(false, $found);
+$check(['flag'=>false, 'neighbor'=>'new'], $bulk->get_multiple(['flag','neighbor'], $group, true));
+$check(false, $bulk->get('flag', $group, false, $found));
+$check(false, $found);
+
+// A confirmed Redis response supersedes any prefetched version.
+$a->set('added', 40, $group);
+$a->delete('replaced', $group);
+$check(false, $single->add('added', 41, $group));
+$check(40, $single->get('added', $group));
+$check(false, $single->replace('replaced', 51, $group));
+$check(false, $single->get('replaced', $group, false, $found));
+$check(false, $found);
+$check(7, $single->incr('counter', 1, $group));
+$check(7, $single->get('counter', $group));
+
+// CLIENT PAUSE affects the entire server. Opt in only on a dedicated test Redis.
+if (getenv('ORCHARD_TEST_PAUSE_REDIS') === '1') {
+    $a->flush_group($group);
+    $a->set_multiple($seed, $group, 60);
+    $single = $warm();
+    $bulk = $warm();
+    $expiry_group = 'prefetched-expiry';
+    $a->set_multiple(['first'=>1, 'second'=>2, 'expires'=>3], $expiry_group, 1);
+    $single->get('first', $expiry_group);
+    $single->get('second', $expiry_group);
+    $redis->rawCommand('CLIENT', 'PAUSE', 1500);
+    try {
+        $check(false, $single->get('flag', $group, true, $found));
+        $check(true, $found);
+        $check('old', $single->get('neighbor', $group, true));
+        $check(['flag'=>false, 'neighbor'=>'old', 'missing'=>false], $bulk->get_multiple(['flag','neighbor','missing'], $group, true));
+        $check(false, $bulk->get('flag', $group, false, $found));
+        $check(true, $found);
+        $check(false, $bulk->get('missing', $group, false, $found));
+        $check(false, $found);
+        $check(false, $bulk->add('lock', 1, $group));
+        $check(false, $single->add('added', 40, $group));
+        $check(false, $single->replace('replaced', 50, $group));
+        $check(false, $single->incr('counter', 1, $group));
+        $check(['added'=>4, 'replaced'=>5, 'counter'=>6], $single->get_multiple(['added','replaced','counter'], $group));
+    } finally {
+        usleep(1500000);
+    }
+    $check(false, $single->get('expires', $expiry_group, true, $found));
+    $check(false, $found);
+    $check(true, $single->flush_runtime());
+    $check(false, $single->get('flag', $group, true, $found));
+    $check(false, $found);
+}
+// Close only this reader's optional transport, leaving its PhpRedis connection healthy.
+$group = 'single-read-connection';
+$a->set_multiple(array_fill(0, 600, 'seed'), $group, 60);
+$store = new Store($config, $prefix);
+$reader = new Cache($store, true, 1);
+for ($i=0; $i<10; ++$i) {
+    $check('seed', $reader->get($i, $group, true));
+}
+$socket = (function () { return $this->socket; })->call($store);
+$stream = (function () { return $this->stream; })->call($socket);
+$check(true, stream_socket_shutdown($stream, STREAM_SHUT_RDWR));
+$a->flush_group($group);
+$a->set(0, 'new generation', $group, 60);
+$check('new generation', $reader->get(0, $group, true, $found));
+$check(true, $found);
+$check(false, $reader->get(1, $group, true, $found));
+$check(false, $found);
+$check(true, $reader->add('lock', 1, $group, 60));
+$check(false, $a->add('lock', 2, $group, 60));
+$check(1, $a->get('lock', $group, true));
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
