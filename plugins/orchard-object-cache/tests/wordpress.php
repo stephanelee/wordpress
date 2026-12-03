@@ -110,6 +110,47 @@ $fullWriter->flush();
 $a->set_multiple(['short'=>1,'long'=>2],'growth',30);
 for ($i=0; $i<135; ++$i) { $a->set($i, $i, 'growth',60); }
 $check(1,$b->get('short','growth',true)); $check(134,$b->get(134,'growth',true));
+// Cross a wall-clock second while the one-second WordPress TTL is still live.
+$ttl_group = 'fractional-expiry';
+$values = ['read'=>false, 'add'=>1, 'replace'=>1, 'counter'=>1, 'untouched'=>1];
+$next_second = floor(microtime(true)) + 1;
+usleep((int)(($next_second + 0.70 - microtime(true)) * 1000000));
+$started = microtime(true);
+$a->set_multiple($values, $ttl_group, 1);
+$a->set('single', false, $ttl_group, 1);
+usleep(450000);
+$check(false, $a->get('read', $ttl_group, false, $found));
+$check(true, $found);
+$check(false, $b->get('single', $ttl_group, true, $found));
+$check(true, $found);
+$check(false, $b->add('add', 2, $ttl_group));
+$check(true, $b->replace('replace', 2, $ttl_group, 60));
+$check(2, $b->incr('counter', 1, $ttl_group));
+usleep((int)max(0, ($started + 1.10 - microtime(true)) * 1000000));
+$check(false, $a->get('read', $ttl_group, false, $found));
+$check(false, $found);
+$check(false, $b->get('counter', $ttl_group, true, $found));
+$check(false, $found);
+$check(true, $b->add('add', 3, $ttl_group, 60));
+$check(false, $b->replace('untouched', 3, $ttl_group));
+$check(2, $a->get('replace', $ttl_group, true));
+
+// Time spent encoding counts towards the deadline, including for untouched batch siblings.
+class OrchardSlowExpiryFixture {
+    public function __serialize(): array { usleep(1100000); return []; }
+}
+foreach ([3, 130] as $count) {
+    $group = 'expired-during-write-' . $count;
+    $batch = array_fill(0, $count, 'old');
+    $batch['slow'] = new OrchardSlowExpiryFixture();
+    $a->set_multiple($batch, $group, 1);
+    $check(true, $b->add(0, 'new owner', $group, 60));
+    $check(false, $b->replace(1, 'too late', $group));
+    $check(false, $b->get(2, $group, true, $found));
+    $check(false, $found);
+    $check('new owner', $a->get(0, $group, true));
+}
+
 // Preserve a shared batch deadline across later writes with different TTLs.
 $a->set_multiple(['short'=>2,'sibling'=>3,'fresh'=>4], 'ttl-cohort', 2);
 $check(3,$b->incr('short',1,'ttl-cohort'));
@@ -150,6 +191,20 @@ $failed->add_non_persistent_groups(['runtime-only']);
 $failed->set('counter', 10, 'runtime-only');
 $check(11, $failed->incr('counter', 1, 'runtime-only'));
 $check(true, $failed->delete('counter', 'runtime-only'));
+
+// PHP's configurable float serialization must not round the embedded deadline.
+$old_precision = ini_set('serialize_precision', '6');
+try {
+    $before = microtime(true);
+    $a->set('flag', false, 'deadline-precision', 60);
+    [$raw] = $fixture->run('get', 'b1:deadline-precision', ['flag']);
+    $until = unserialize($raw)[1];
+    $check(true, $until >= $before + 59.999 && $until <= microtime(true) + 60.001);
+    $check(false, $b->get('flag', 'deadline-precision', true, $found));
+    $check(true, $found);
+} finally {
+    ini_set('serialize_precision', $old_precision);
+}
 
 // The Redis key is live while its embedded deadline has already passed.
 $expired_scope = 'b1:expired-wire';

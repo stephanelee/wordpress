@@ -16,7 +16,7 @@ final class Orchard_Object_Store {
 	private $singles = 0;
 	private $stage   = '';
 	// The release test checks this against cache.lua. Redis normally has the script.
-	private const SCRIPT_SHA = 'cb447c4ba7578661e7865a7dd92c31a3de31b04d';
+	private const SCRIPT_SHA = '89b03c566182d080023ed42e70dc0c8a6dd6b1de';
 	private $generations = array();
 	public $error        = '';
 	public $calls        = 0;

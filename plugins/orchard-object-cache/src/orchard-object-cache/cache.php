@@ -86,7 +86,7 @@ final class Orchard_Object_Cache {
 		} catch ( \Throwable $error ) {
 			return null;
 		}
-		if ( ! is_array( $entry ) || ! array_key_exists( 0, $entry ) || ! isset( $entry[1] ) || ( $entry[1] && $entry[1] <= time() ) ) {
+		if ( ! is_array( $entry ) || ! array_key_exists( 0, $entry ) || ! isset( $entry[1] ) || ( $entry[1] && $entry[1] <= microtime( true ) ) ) {
 			return null;
 		}
 		return $entry;
@@ -112,7 +112,7 @@ final class Orchard_Object_Cache {
 		if ( ! isset( $this->local[ $scope ][ $key ] ) ) {
 			return false;
 		}
-		if ( $this->local[ $scope ][ $key ][1] && $this->local[ $scope ][ $key ][1] <= \time() ) {
+		if ( $this->local[ $scope ][ $key ][1] && $this->local[ $scope ][ $key ][1] <= \microtime( true ) ) {
 			unset( $this->local[ $scope ][ $key ] );
 			return false;
 		}
@@ -224,7 +224,7 @@ final class Orchard_Object_Cache {
 		$usable = ! $force || isset( $this->volatile[ $group ] ) || $this->store->error !== '';
 		if ( $usable && ( \is_string( $key ) || \is_int( $key ) ) && isset( $this->local[ $scope ][ $key ] ) ) {
 			$entry = $this->local[ $scope ][ $key ];
-			if ( ! $entry[1] || $entry[1] > \time() ) {
+			if ( ! $entry[1] || $entry[1] > \microtime( true ) ) {
 				$found = true;
 				++$this->local_hits;
 				++$this->cache_hits;
@@ -368,18 +368,28 @@ final class Orchard_Object_Cache {
 		return $loaded;
 	}
 
+	private function deadline( $expire ) {
+		$seconds = (int) $expire;
+		// A decimal string keeps millisecond precision under any PHP serialize_precision setting.
+		return $seconds > 0 ? sprintf( '%.3F', \microtime( true ) + $seconds ) : 0;
+	}
+
+	// Keep zero-expiry objects on the seven-day Redis retention policy.
+	private function redis_expiry( $deadline ) {
+		return $deadline ? '@' . str_replace( '.', '', $deadline ) : 604800;
+	}
+
 	private function write( string $op, array $data, $group, $expire ): array {
 		$group  = $group ?: 'default';
 		$scope  = $this->scope( $group );
-		$ttl    = \max( 0, (int) $expire );
-		$until  = $ttl ? \time() + $ttl : 0;
+		$until  = $this->deadline( $expire );
 		$result = array_fill_keys( array_keys( $data ), false );
 		if ( $op === 'add' && wp_suspend_cache_addition() ) {
 			return $result;
 		}
 		$batches = \count( $data ) <= 256 ? array( $data ) : array_chunk( $data, 256, true );
 		foreach ( $batches as $batch ) {
-			$args       = array( $ttl ?: 604800 );
+			$args       = array( $this->redis_expiry( $until ) );
 			$entries    = array();
 			$persistent = ! isset( $this->volatile[ $group ] ) && $this->store->error === '';
 			foreach ( $batch as $key => $value ) {
@@ -450,15 +460,15 @@ final class Orchard_Object_Cache {
 		}
 		$group = $group ?: 'default';
 		$scope = $this->scope( $group );
-		$ttl   = \max( 0, (int) $expire );
-		$entry = array( \is_object( $data ) ? clone $data : $data, $ttl ? \time() + $ttl : 0 );
+		$until = $this->deadline( $expire );
+		$entry = array( \is_object( $data ) ? clone $data : $data, $until );
 		if ( ! isset( $this->volatile[ $group ] ) && $this->store->error === '' ) {
 			try {
 				$raw = $this->encode( $entry );
 			} catch ( \Throwable $error ) {
 				return false;
 			}
-			$this->store->run( 'set', $scope, array( $ttl ?: 604800, $key, $raw ) );
+			$this->store->run( 'set', $scope, array( $this->redis_expiry( $until ), $key, $raw ) );
 		}
 		unset( $this->ahead[ $scope ][ $key ] );
 		$this->local[ $scope ][ $key ] = $entry;

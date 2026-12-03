@@ -8,7 +8,8 @@ local function equal(want, got)
     assertions = assertions + 1
     assert(want == got, tostring(want) .. " != " .. tostring(got))
 end
-local sweepPage, measured_size
+local sweepPage, measured_size, deny_absolute_expiry
+local clock_us = "0"
 local deadlines, fieldDeadlines = {}, {}
 local function dispatch(cmd, key, ...)
     local a = {...}
@@ -19,7 +20,7 @@ local function dispatch(cmd, key, ...)
         if key == "0" then return {"42", {"namespace:hour:1"}} end
         return {"0", {"namespace:expired"}}
     end
-    if cmd == "TIME" then return {"100","0"} end
+    if cmd == "TIME" then return {"100",clock_us} end
     if cmd == "MEMORY" and a[2] == "SAMPLES" then return measured_size or 1024 end
     if cmd == "MEMORY" then return ({namespace=123, ["namespace:hour:1"]=44, ["namespace-extra"]=300})[a[1]] or false end
     if cmd == "HGET" then return (db[key] or {})[a[1]] or false end
@@ -70,6 +71,10 @@ local function dispatch(cmd, key, ...)
         db[key] = a[1]; return "OK"
     end
     if cmd == "UNLINK" then local exists = db[key] ~= nil; db[key] = nil; return exists and 1 or 0 end
+    if cmd == "PEXPIREAT" then
+        if deny_absolute_expiry then return {err="NOPERM"} end
+        deadlines[key] = a[1]; return 1
+    end
     if cmd == "EXPIRE" then if not db[key] then return 0 end; deadlines[key] = a[1]; return 1 end
     if cmd == "HINCRBY" then
         db[key] = db[key] or {}; db[key][a[1]] = (db[key][a[1]] or 0) + a[2]; return db[key][a[1]]
@@ -304,6 +309,32 @@ for _, key in ipairs(remove) do equal(nil,db[key]) end
 equal("Orchard flush inventory expired",script().err)
 ARGV[2] = old; equal("0",script()[1])
 sweepPage = {}; equal("0",script()[1])
+-- Exercise the absolute-deadline paths, including the documented older ACL.
+run("flush_group")
+redis.REDIS_VERSION_NUM = 0x070402
+local fields = run("set","@105250","a","old","b","old")[1]
+equal("105250",fieldDeadlines["namespace:"..fields].a)
+redis.REDIS_VERSION_NUM = 0x070000
+run("flush_group")
+local shared = run("set","@105250","a","old","b","old")[1]
+equal("105250",deadlines["namespace:"..shared])
+run("flush_group")
+deny_absolute_expiry = true
+local strings = run("set","@105250","a","old","b","old")[1]
+equal("PXAT",commands[#commands][4]); equal("105250",commands[#commands][5])
+equal(nil,strings:match("^!")); equal("old",run("get","b")[1])
+deny_absolute_expiry = false
+run("flush_group")
+redis.REDIS_VERSION_NUM = nil
+local legacy_string = run("set","@105250","a","old")[1]
+equal("PX",commands[#commands-1][4]); equal(5250,commands[#commands-1][5])
+equal("105250",deadlines["namespace:"..legacy_string..":a"])
+equal(1,run("cas","a","old","fresh",100.25)[1])
+clock_us = "500000"
+equal(-1,run("cas","a","fresh","late",100.25)[1])
+clock_us = "0"
+equal(1,run("replace","@99999","a","elapsed")[1])
+equal(false,run("get","a")[1])
 debug.sethook()
 -- Lua 5.1 can assign an unreachable loop-back instruction to a bare "end".
 local lines = {}

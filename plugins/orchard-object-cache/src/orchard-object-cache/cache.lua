@@ -8,10 +8,18 @@ local function mixed_ids(token)
     return '!' .. id, id
 end
 local root, op, scope = KEYS[1], ARGV[1], ARGV[2]
+local writing = op == 'set' or op == 'add' or op == 'replace'
+-- Explicit WordPress TTLs carry the envelope's Unix millisecond deadline.
+-- Positive seconds are relative retention (including the zero-expiry policy).
+local deadline = writing and string.sub(ARGV[4], 1, 1) == '@' and string.sub(ARGV[4], 2)
+local version = redis.REDIS_VERSION_NUM or 0
+local allow_pexpireat = true
+if version < 0x070000 and (deadline or op == 'cas' and tonumber(ARGV[7]) > 0) then
+    redis.replicate_commands()
+end
 if op == 'cas' and tonumber(ARGV[7]) > 0 then
-    -- Redis 6 can still be configured to replicate scripts verbatim.
-    if (redis.REDIS_VERSION_NUM or 0) < 0x070000 then redis.replicate_commands() end
-    if tonumber(redis.call('TIME')[1]) >= tonumber(ARGV[7]) then return {-1} end
+    local now = redis.call('TIME')
+    if tonumber(now[1]) + tonumber(now[2]) / 1000000 >= tonumber(ARGV[7]) then return {-1} end
 end
 
 if op == 'flush' then
@@ -279,8 +287,14 @@ if hash then
     local remaining = redis.call('PTTL', group)
     if legacy and remaining == -2 and op == 'set' and #ARGV >= 8 and #ARGV <= 260 and small_batch() then
         redis.call('HSET', group, unpack(ARGV, 5))
-        redis.call('EXPIRE', group, ttl)
-        return tagged({})
+        if not deadline then
+            redis.call('EXPIRE', group, ttl)
+            return tagged({})
+        end
+        if type(redis.pcall('PEXPIREAT', group, deadline)) == 'number' then return tagged({}) end
+        allow_pexpireat = false
+        -- This new hash was empty on entry. Restricted ACLs can use expiring strings.
+        redis.call('UNLINK', group)
     end
     -- Keep existing values and deadlines where they are. One HLEN decides
     -- when a modern hash is full; subsequent writes use the new string ID.
@@ -308,7 +322,9 @@ if hash then
                 end
             end
         end
-        if #fields > 0 then redis.call('HEXPIRE', group, ttl, 'FIELDS', #fields, unpack(fields)) end
+        if #fields > 0 then
+            redis.call(deadline and 'HPEXPIREAT' or 'HEXPIRE', group, deadline or ttl, 'FIELDS', #fields, unpack(fields))
+        end
         -- Every unconditional HSET succeeded; avoid sending one integer per field.
         return op == 'set' and tagged({}) or result
     end
@@ -372,16 +388,33 @@ if op == 'delete' then
     end
     return result
 end
-local ttl = ARGV[4]
+local function set_string(key, value, ...)
+    if not deadline or version >= 0x060200 then
+        return redis.call('SET', key, value, deadline and 'PXAT' or 'EX', deadline or ARGV[4], ...)
+    end
+    -- Earlier Redis Lua runtimes cannot advertise PXAT support. Start the
+    -- relative TTL at this key, then install its exact deadline when permitted.
+    local now = redis.call('TIME')
+    local remaining = tonumber(deadline) - tonumber(now[1]) * 1000 - math.floor(tonumber(now[2]) / 1000)
+    local written = redis.call('SET', key, value, 'PX', math.max(1, remaining), ...)
+    if written then
+        if remaining <= 0 then
+            redis.call('UNLINK', key)
+        elseif allow_pexpireat then
+            allow_pexpireat = type(redis.pcall('PEXPIREAT', key, deadline)) == 'number'
+        end
+    end
+    return written
+end
 for i = 5, #ARGV, 2 do
-    local args = {prefix .. ARGV[i], ARGV[i+1], 'EX', ttl}
+    local args = {prefix .. ARGV[i], ARGV[i+1]}
     local in_base = base and redis.call('HSTRLEN', base, ARGV[i]) > 0
     if op == 'add' and in_base then
         result[#result+1] = 0
     else
-        if op == 'add' then args[5] = 'NX' end
-        if op == 'replace' and not in_base then args[5] = 'XX' end
-        local written = redis.call('SET', unpack(args))
+        if op == 'add' then args[3] = 'NX' end
+        if op == 'replace' and not in_base then args[3] = 'XX' end
+        local written = set_string(unpack(args))
         if written and in_base then redis.call('HDEL', base, ARGV[i]) end
         result[#result+1] = written and 1 or 0
     end
@@ -393,7 +426,7 @@ if op == 'set' and #ARGV >= 8 then
     for i = 5, math.min(#ARGV, 515), 2 do
         if #ARGV[i] <= 128 then sample[#sample+1] = ARGV[i] end
     end
-    redis.call('SET', root .. ':sample:' .. id, cmsgpack.pack(sample), 'EX', ttl)
+    set_string(root .. ':sample:' .. id, cmsgpack.pack(sample))
 elseif op == 'add' or (op == 'set' and scope == 'g:translation_files') then
     -- WordPress often populates groups with add/add_multiple. Remember only
     -- names that were actually inserted. Failed adds need no metadata I/O.
@@ -416,7 +449,7 @@ elseif op == 'add' or (op == 'set' and scope == 'g:translation_files') then
         end
     end
     if sample then
-        redis.call('SET', sample_key, cmsgpack.pack(sample), 'EX', ttl)
+        set_string(sample_key, cmsgpack.pack(sample))
     end
 end
 return op == 'set' and tagged({}) or result
