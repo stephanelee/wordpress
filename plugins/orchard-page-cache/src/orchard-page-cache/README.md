@@ -2,11 +2,13 @@
 
 Orchard stores rendered public WordPress pages on disk. In normal mode WordPress resolves the request and runs its redirect hooks. A disk hit skips theme rendering. Reviewed uniform public URLs can use the optional early reader. Cloudflare HTML caching is optional and ships disabled.
 
+[Changelog](CHANGELOG.md)
+
 ## Installation
 
 Requires single-site WordPress 6.5+ and PHP 7.4+. Disable any existing full-page cache before activating Orchard.
 
-1. Download the [Orchard Page Cache ZIP](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.10.zip).
+1. Download the [Orchard Page Cache ZIP](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.11.zip).
 2. In WordPress, open **Plugins → Add Plugin → Upload Plugin**. Select the ZIP, then click **Install Now → Activate Plugin**.
 
 WordPress creates the plugin folder. Orchard creates its cache folder on activation. Open **Settings → Orchard Page Cache** to change the defaults.
@@ -56,6 +58,10 @@ On upgrade from 1.0.0, normal requests build fresh HTML entries. The previous `.
 Publishing, editing, moving, hiding, or removing a public post invalidates its old and new permalinks, the home and posts indexes, its public post-type archive, applicable author/date archives, and taxonomy archives including ancestor terms. Orchard indexes split article sections such as `/article/2/`, archive pages, and comment pages by their parent URL before caching them. Edits invalidate and queue purges for those exact child URLs. An approved comment or a change to its visibility refreshes the associated post and listing URLs. A private draft edit leaves unrelated pages and the Cloudflare zone intact. For custom listing blocks that depend on a post, append their URLs using the `orchard_page_cache_related_urls` filter.
 
 Each affected URL gets a new revision. Updates purge the previous public URLs when WordPress commits the post fields, including when a later REST field update fails. Changes to password-protected posts refresh public listings. Category additions and removals refresh former and current permalinks. Sites with attachment pages enabled also refresh affected attachment URLs when the parent changes. Unrelated pages keep their disk entries. Editing or deleting a public taxonomy term changes the site-wide revision because articles, menus and listings can display it. Published Site Editor templates, template parts, global styles, navigation and synced patterns trigger a site-wide refresh. Renaming, moving or deleting a hierarchical parent with children also refreshes the site because descendant permalinks can change. Menus, themes, widgets, common presentation settings and the manual clear also use a site-wide revision. Full clears also purge the **entire Cloudflare zone**, including other hostnames and static assets, if edge caching is enabled. A custom integration can call `orchard_page_cache_invalidate_urls( $affected_urls, $public_urls_to_warm )` with canonical absolute URLs after a write, or `orchard_page_cache_invalidate()` for a site-wide change.
+
+New publications refresh their public listings as soon as WordPress commits the post, including when a later REST field fails. Published classic menu items can appear anywhere on the site, so editing an item or changing its menu membership triggers a site-wide refresh. A linked post also triggers that refresh when its permalink or publication status changes, or when the item inherits a changed post title. A fixed menu label keeps its cached pages on title-only edits when the link stays the same.
+
+Orchard records URLs that query the WordPress page list during rendering. Publishing, hiding, deleting, renaming, moving or reordering a listed page refreshes those URLs in both delivery modes. A body-only edit keeps a separate page with the built-in Page List block warm.
 
 Normal WordPress delivery keeps up to 16 response-header and locale variants per URL revision. Orchard checks the full fingerprint before serving a variant. When all slots are occupied, additional variants render dynamically. Early delivery and shared CDN caching still require uniform routes.
 

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orchard Page Cache
  * Description: Disk caching for public HTML, native media loading controls and optional Cloudflare integration.
- * Version: 1.2.10
+ * Version: 1.2.11
  * Requires at least: 6.5
  * Requires PHP: 7.4
  */

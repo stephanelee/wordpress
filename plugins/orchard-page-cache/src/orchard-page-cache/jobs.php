@@ -85,6 +85,14 @@ function orchard_page_cache_child_prefix( $epoch, $parent ) {
 	return 'orchard_pc_v2_' . $epoch . '_p_' . hash( 'sha256', untrailingslashit( $parent ) ) . '_';
 }
 
+// An index parent distinct from every absolute pagination URL.
+const ORCHARD_PAGE_LIST_DEPENDENCY = 'core/page-list';
+
+function orchard_page_cache_register_dependency( $epoch, $parent, $url ) {
+	$name = orchard_page_cache_child_prefix( $epoch, $parent ) . hash( 'sha256', $url );
+	return get_option( $name ) === $url || add_option( $name, $url, '', false ) || get_option( $name ) === $url;
+}
+
 // Record a child before it can be published, so edits can purge the exact URL at the edge.
 function orchard_page_cache_register_child( $epoch, $url ) {
 	global $wp_rewrite;
@@ -98,11 +106,10 @@ function orchard_page_cache_register_child( $epoch, $url ) {
 	if ( ! $parent || untrailingslashit( $url ) === untrailingslashit( $parent ) ) {
 		return true;
 	}
-	$name = orchard_page_cache_child_prefix( $epoch, $parent ) . hash( 'sha256', $url );
-	return get_option( $name ) === $url || add_option( $name, $url, '', false ) || get_option( $name ) === $url;
+	return orchard_page_cache_register_dependency( $epoch, $parent, $url );
 }
 
-function orchard_page_cache_related_pages( $urls, $epoch = null ) {
+function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_changed = false ) {
 	global $wpdb;
 	$epoch = $epoch ?? get_option( 'orchard_page_cache_epoch' );
 	$all = array();
@@ -112,7 +119,13 @@ function orchard_page_cache_related_pages( $urls, $epoch = null ) {
 			continue;
 		}
 		$all[ $url ] = true;
-		$prefix = orchard_page_cache_child_prefix( $epoch, $url );
+	}
+	$parents = array_keys( $all );
+	if ( $page_list_changed ) {
+		$parents[] = ORCHARD_PAGE_LIST_DEPENDENCY;
+	}
+	foreach ( $parents as $parent ) {
+		$prefix = orchard_page_cache_child_prefix( $epoch, $parent );
 		$children = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name LIKE %s",
 			$wpdb->esc_like( $prefix ) . '%' ) );
 		foreach ( $children as $child ) {
@@ -124,10 +137,10 @@ function orchard_page_cache_related_pages( $urls, $epoch = null ) {
 	return array_keys( $all );
 }
 
-function orchard_page_cache_invalidate_urls( $urls, $warm = array() ) {
+function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_changed = false ) {
 	$settings = orchard_page_cache_settings();
 	$epoch = get_option( 'orchard_page_cache_epoch' );
-	foreach ( orchard_page_cache_related_pages( $urls, $epoch ) as $url ) {
+	foreach ( orchard_page_cache_related_pages( $urls, $epoch, $page_list_changed ) as $url ) {
 		update_option( orchard_page_cache_revision_name( $epoch, $url ), wp_generate_uuid4(), false );
 		if ( $settings['edge'] ) {
 			orchard_page_cache_queue( 'purge', $url );
