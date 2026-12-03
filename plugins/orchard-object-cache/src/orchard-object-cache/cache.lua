@@ -1,28 +1,88 @@
--- Each group keeps its format until it is flushed. An untagged generation
--- belongs to the original per-object layout; Redis 7.4+ can create hash groups.
+-- Untagged generations store strings. ! marks a shared-expiry hash and ~
+-- a field-expiring hash. Mixed groups retain their original hash and write
+-- strings under a fresh ID: +<tagged hash ID>:<string ID>.
+local function mixed_ids(token)
+    local split = token:find(':', 2, true)
+    if split then return token:sub(2, split-1), token:sub(split+1) end
+    local id = token:sub(2) -- 1.3.10 used one ID for both stores.
+    return '!' .. id, id
+end
 local root, op, scope = KEYS[1], ARGV[1], ARGV[2]
-if op == 'flush' then return {redis.call('UNLINK', root)} end
+local writing = op == 'set' or op == 'add' or op == 'replace'
+-- Explicit WordPress TTLs carry the envelope's Unix millisecond deadline.
+-- Positive seconds are relative retention (including the zero-expiry policy).
+local deadline = writing and string.sub(ARGV[4], 1, 1) == '@' and string.sub(ARGV[4], 2)
+local version = redis.REDIS_VERSION_NUM or 0
+local allow_pexpireat = true
+if version < 0x070000 and (deadline or op == 'cas' and tonumber(ARGV[7]) > 0) then
+    redis.replicate_commands()
+end
+if op == 'cas' and tonumber(ARGV[7]) > 0 then
+    local now = redis.call('TIME')
+    if tonumber(now[1]) + tonumber(now[2]) / 1000000 >= tonumber(ARGV[7]) then return {-1} end
+end
 
--- Scan one page per call. The directory check and removals are atomic with
--- respect to other workers creating groups or converting their storage layout.
-if op == 'sweep' then
+if op == 'flush' then
+    if ARGV[4] then
+        local scratch = root .. ':cleanup:' .. ARGV[4]
+        redis.call('HSET', scratch, 'pending', '1')
+        redis.call('EXPIRE', scratch, 86400)
+    end
+    return {redis.call('UNLINK', root)}
+end
+
+-- A full flush first collects physical generation IDs, then protects every ID
+-- still in the directory, then removes retired keys. IDs are never reused.
+-- This ordering also protects writes from workers running an older script.
+if op == 'collect' or op == 'protect' or op == 'sweep' then
+    local scratch = root .. ':cleanup:' .. (ARGV[5] or '')
+    if scope == '' and redis.call('EXPIRE', scratch, 86400) == 0 then
+        return redis.error_reply('Orchard flush inventory expired')
+    end
+    if op == 'protect' then
+        local page = redis.call('HSCAN', root, ARGV[4], 'COUNT', 128)
+        for i = 2, #page[2], 2 do
+            local gen = page[2][i]
+            local tag = gen:sub(1, 1)
+            redis.call('HDEL', scratch, gen)
+            if tag == '+' then
+                local base, id = mixed_ids(gen)
+                redis.call('HDEL', scratch, id, base)
+            elseif tag == '~' or tag == '!' then
+                -- Old string fragments can share a live hash's ID. That hash
+                -- can still convert before the sweep, so remember its owner.
+                local id = gen:sub(2)
+                if redis.call('HGET', scratch, id) then
+                    redis.call('HSET', scratch, id, page[2][i-1])
+                end
+            end
+        end
+        return {page[1]}
+    end
     local pattern = root .. ':' .. (scope == '' and '*' or scope .. ':*')
     local page = redis.call('SCAN', ARGV[4], 'MATCH', pattern, 'COUNT', 128)
-    if #page[2] > 0 then
-        local directory = redis.call('HGETALL', root)
-        local active = {}
-        for i = 2, #directory, 2 do active[directory[i]] = true end
-        for i = 1, #page[2] do
-            local key = page[2][i]
-            local suffix = string.sub(key, #root + 2)
-            local id = string.match(suffix, '^([0-9a-f]+):') or string.match(suffix, '^sample:([0-9a-f]+)$')
-            local hash = string.match(suffix, '^[!~]([0-9a-f]+)$')
-            if hash then id = hash end
-            if id and #id == 32 and (scope == '' or id == scope) and not active[hash and suffix or id] then
+    for _, key in ipairs(page[2]) do
+        local suffix = string.sub(key, #root + 2)
+        local id = suffix:match('^([0-9a-f]+):') or suffix:match('^sample:([0-9a-f]+)$')
+        local hash = suffix:match('^[!~]([0-9a-f]+)$')
+        id = id or hash
+        if id and #id == 32 then
+            local token = hash and suffix or id
+            if op == 'collect' then
+                redis.call('HSET', scratch, token, '1')
+            elseif scope == id then
                 redis.call('UNLINK', key)
+            elseif scope == '' then
+                local owner = redis.call('HGET', scratch, token)
+                if owner and owner ~= '1' then
+                    local current = redis.call('HGET', root, owner)
+                    if current == id or current == '+' .. id then owner = false end
+                end
+                if owner then redis.call('UNLINK', key) end
             end
         end
     end
+    if scope == '' and op == 'sweep' and page[1] == '0' then redis.call('UNLINK', scratch) end
     return {page[1]}
 end
 
@@ -63,6 +123,18 @@ local function bounded_string(key, budget)
     end
 end
 
+local max_hash_bytes = 262144
+local function small_batch()
+    local bytes = 0
+    for i = 5, #ARGV do bytes = bytes + #ARGV[i] end
+    return bytes <= max_hash_bytes
+end
+
+local function bounded_field(group, field, budget)
+    local size = redis.call('HSTRLEN', group, field)
+    if size > 0 and size <= budget then return redis.call('HGET', group, field) end
+end
+
 -- All groups in a public route share one round trip and one byte budget.
 if op == 'route_prime' then
     local reply, budget = {}, math.min(65536, tonumber(ARGV[4]))
@@ -80,8 +152,13 @@ if op == 'route_prime' then
                 local value
                 if available > 0 then
                     if tag == '~' or tag == '!' then
-                        local size = redis.call('HSTRLEN', group, key)
-                        if size > 0 and size <= available then value = redis.call('HGET', group, key) end
+                        value = bounded_field(group, key, available)
+                    elseif tag == '+' then
+                        local base, id = mixed_ids(gen)
+                        if gen:find(':', 2, true) then
+                            value = bounded_string(root .. ':' .. id .. ':' .. key, available)
+                        end
+                        value = value or bounded_field(root .. ':' .. base, key, available)
                     else
                         value = bounded_string(group .. ':' .. key, available)
                     end
@@ -100,16 +177,59 @@ end
 local generation = redis.call('HGET', root, scope)
 local layout = generation and string.sub(generation, 1, 1)
 local hash = layout == '~' or layout == '!'
+local base, base_token, string_id
+if layout == '+' then
+    base_token, string_id = mixed_ids(generation)
+    base = root .. ':' .. base_token
+end
 if op == 'flush_group' then
     redis.call('HDEL', root, scope)
     if hash then redis.call('UNLINK', root .. ':' .. generation) end
+    if base then
+        redis.call('UNLINK', base)
+        generation = string_id
+    end
     if generation and not hash then redis.call('UNLINK', root .. ':sample:' .. generation) end
     return {generation and not hash and generation or false}
 end
+-- The old same-ID overlay can contain both completed writes and abandoned
+-- migration fragments. Only its original hash has unambiguous ownership.
+if base and not generation:find(':', 2, true) then
+    generation, layout, hash = base_token, '!', true
+    base, string_id = nil, nil
+    redis.call('HSET', root, scope, generation)
+end
+
+-- Compare inside the script so a worker cannot remove a concurrent repair.
+if op == 'discard' then
+    if not generation then return {0} end
+    local field, expected = ARGV[4], ARGV[5]
+    local key = root .. ':' .. (string_id or generation) .. ':' .. field
+    if not hash then
+        local current = redis.call('GET', key)
+        if current then
+            if current == expected then return {redis.call('UNLINK', key)} end
+            return {0}
+        end
+    end
+    local group = base or (hash and root .. ':' .. generation)
+    if group and redis.call('HGET', group, field) == expected then
+        return {redis.call('HDEL', group, field)}
+    end
+    return {0}
+end
+
+local function update_hash_counter(group, tag, field, value)
+    local expiry = tag == '~' and redis.call('HPEXPIRETIME', group, 'FIELDS', 1, field)[1]
+    redis.call('HSET', group, field, value)
+    if expiry and expiry >= 0 then redis.call('HPEXPIREAT', group, expiry, 'FIELDS', 1, field) end
+    return {1}
+end
+
 if not generation then
     local modern = (redis.REDIS_VERSION_NUM or 0) >= 0x070400
     local batch = op == 'set' and #ARGV >= 8 and #ARGV <= 260
-    hash = batch or (modern and #ARGV <= 260)
+    hash = (batch or (modern and #ARGV <= 260)) and small_batch()
     layout = hash and (modern and '~' or '!') or ''
     generation = ''
     if op == 'set' or op == 'add' then
@@ -133,7 +253,10 @@ if hash then
         local field = ARGV[4]
         local value = redis.call('HGET', group, field)
         local reply = {value}
-        if value and redis.call('HLEN', group) <= 128 then
+        -- Bound the names returned by HKEYS even on pre-upgrade hashes.
+        -- A restricted ACL can disable this optional speculative read.
+        local footprint = value and redis.call('HLEN', group) <= 128 and redis.pcall('MEMORY', 'USAGE', group, 'SAMPLES', 0)
+        if type(footprint) == 'number' and footprint <= max_hash_bytes then
             local budget = math.min(32768, tonumber(ARGV[5]))
             local names = redis.call('HKEYS', group)
             for i = 1, #names do
@@ -152,14 +275,7 @@ if hash then
     if op == 'cas' then
         local field, expected, value = ARGV[4], ARGV[5], ARGV[6]
         if redis.call('HGET', group, field) ~= expected then return {0} end
-        if layout == '!' then
-            redis.call('HSET', group, field, value)
-            return {1}
-        end
-        local expiry = redis.call('HPEXPIRETIME', group, 'FIELDS', 1, field)[1]
-        redis.call('HSET', group, field, value)
-        if expiry >= 0 then redis.call('HPEXPIREAT', group, expiry, 'FIELDS', 1, field) end
-        return {1}
+        return update_hash_counter(group, layout, field, value)
     end
     local result = {}
     if op == 'delete' then
@@ -167,46 +283,29 @@ if hash then
         return result
     end
     local ttl = ARGV[4]
-    local count = op == 'set' and #ARGV == 6 and redis.call('HLEN', group) or 0
-    if layout == '!' or (count > 128 and count <= 384) then
-        local remaining = redis.call('PTTL', group)
-        if remaining == -2 and op == 'set' and #ARGV >= 8 and #ARGV <= 260 then
-            redis.call('HSET', group, unpack(ARGV, 5))
+    local legacy = layout == '!'
+    local remaining = redis.call('PTTL', group)
+    if legacy and remaining == -2 and op == 'set' and #ARGV >= 8 and #ARGV <= 260 and small_batch() then
+        redis.call('HSET', group, unpack(ARGV, 5))
+        if not deadline then
             redis.call('EXPIRE', group, ttl)
             return tagged({})
         end
-        -- Convert bounded hashes when a group grows or needs independent TTLs.
-        -- Preserve both key-level and field-level deadlines during the switch.
-        local names = redis.call('HKEYS', group)
-        local deadlines = layout == '~' and redis.call('HPTTL', group, 'FIELDS', #names, unpack(names))
-        generation = string.sub(generation, 2)
-        local prefix = root .. ':' .. generation .. ':'
-        local sample = {}
-        for i = 1, #names do
-            local name = names[i]
-            local lifetime = deadlines and deadlines[i] >= 0 and deadlines[i] or remaining
-            local value = redis.call('HGET', group, name)
-            if value then
-                redis.call('SET', prefix .. name, value, 'PX', math.max(1, lifetime))
-                if #sample < 256 and #name <= 128 then sample[#sample+1] = name end
-            end
-        end
-        redis.call('SET', root .. ':sample:' .. generation, cmsgpack.pack(sample), 'EX', 604800)
-        redis.call('HSET', root, scope, generation)
+        if type(redis.pcall('PEXPIREAT', group, deadline)) == 'number' then return tagged({}) end
+        allow_pexpireat = false
+        -- This new hash was empty on entry. Restricted ACLs can use expiring strings.
         redis.call('UNLINK', group)
+    end
+    -- Keep existing values and deadlines where they are. One HLEN decides
+    -- when a modern hash is full; subsequent writes use the new string ID.
+    local full = not legacy and op == 'set' and redis.call('HLEN', group) > 128
+    if legacy or remaining >= 0 or full then
+        base_token, string_id = generation, ARGV[3]
+        base = remaining ~= -2 and group
+        generation = base and '+' .. base_token .. ':' .. string_id or string_id
+        redis.call('HSET', root, scope, generation)
     else
         local fields = {}
-        local deadline = redis.call('PEXPIRETIME', group)
-        if deadline == -2 and op == 'set' and #ARGV >= 8 then
-            redis.call('HSET', group, unpack(ARGV, 5))
-            redis.call('EXPIRE', group, ttl)
-            return tagged({})
-        end
-        if deadline >= 0 then
-            local old = redis.call('HKEYS', group)
-            redis.call('HPEXPIREAT', group, deadline, 'FIELDS', #old, unpack(old))
-            redis.call('PERSIST', group)
-        end
         if op == 'set' then
             redis.call('HSET', group, unpack(ARGV, 5))
             for i = 5, #ARGV, 2 do fields[#fields+1] = ARGV[i] end
@@ -223,19 +322,28 @@ if hash then
                 end
             end
         end
-        if #fields > 0 then redis.call('HEXPIRE', group, ttl, 'FIELDS', #fields, unpack(fields)) end
+        if #fields > 0 then
+            redis.call(deadline and 'HPEXPIREAT' or 'HEXPIRE', group, deadline or ttl, 'FIELDS', #fields, unpack(fields))
+        end
         -- Every unconditional HSET succeeded; avoid sending one integer per field.
         return op == 'set' and tagged({}) or result
     end
 end
 
-local prefix = root .. ':' .. generation .. ':'
+local id = string_id or generation
+if base and redis.call('PTTL', base) == -2 then
+    base = false
+    generation = id
+    redis.call('HSET', root, scope, generation)
+end
+local prefix = root .. ':' .. id .. ':'
 local result = {}
 if op == 'get' or op == 'prime' then
     if op == 'prime' then
         local field, budget = ARGV[4], tonumber(ARGV[5])
         local reply = {redis.call('GET', prefix .. field)}
-        local packed = reply[1] and redis.call('GET', root .. ':sample:' .. generation)
+        if base and not reply[1] then reply[1] = redis.call('HGET', base, field) end
+        local packed = reply[1] and redis.call('GET', root .. ':sample:' .. id)
         if packed then
             local sample = cmsgpack.unpack(packed)
             for i = 1, #sample do
@@ -251,27 +359,65 @@ if op == 'get' or op == 'prime' then
         end
         return tagged(reply)
     end
-    if #ARGV == 4 then return tagged({redis.call('GET', prefix .. ARGV[4])}) end
+    if #ARGV == 4 and not base then return tagged({redis.call('GET', prefix .. ARGV[4])}) end
     local keys = {}
     for i = 4, #ARGV do keys[#keys+1] = prefix .. ARGV[i] end
-    return tagged(redis.call('MGET', unpack(keys)))
+    local values = redis.call('MGET', unpack(keys))
+    if base then
+        for i = 1, #keys do
+            if not values[i] then values[i] = redis.call('HGET', base, ARGV[i + 3]) end
+        end
+    end
+    return tagged(values)
 end
 if op == 'cas' then
     local key = prefix .. ARGV[4]
-    if redis.call('GET', key) ~= ARGV[5] then return {0} end
+    local current = redis.call('GET', key)
+    if not current and base and redis.call('HGET', base, ARGV[4]) == ARGV[5] then
+        return update_hash_counter(base, base_token:sub(1,1), ARGV[4], ARGV[6])
+    end
+    if current ~= ARGV[5] then return {0} end
     redis.call('SET', key, ARGV[6], 'KEEPTTL')
     return {1}
 end
 if op == 'delete' then
-    for i = 4, #ARGV do result[#result+1] = redis.call('UNLINK', prefix .. ARGV[i]) end
+    for i = 4, #ARGV do
+        local removed = redis.call('UNLINK', prefix .. ARGV[i])
+        if base then removed = math.max(removed, redis.call('HDEL', base, ARGV[i])) end
+        result[#result+1] = removed
+    end
     return result
 end
-local ttl = ARGV[4]
+local function set_string(key, value, ...)
+    if not deadline or version >= 0x060200 then
+        return redis.call('SET', key, value, deadline and 'PXAT' or 'EX', deadline or ARGV[4], ...)
+    end
+    -- Earlier Redis Lua runtimes cannot advertise PXAT support. Start the
+    -- relative TTL at this key, then install its exact deadline when permitted.
+    local now = redis.call('TIME')
+    local remaining = tonumber(deadline) - tonumber(now[1]) * 1000 - math.floor(tonumber(now[2]) / 1000)
+    local written = redis.call('SET', key, value, 'PX', math.max(1, remaining), ...)
+    if written then
+        if remaining <= 0 then
+            redis.call('UNLINK', key)
+        elseif allow_pexpireat then
+            allow_pexpireat = type(redis.pcall('PEXPIREAT', key, deadline)) == 'number'
+        end
+    end
+    return written
+end
 for i = 5, #ARGV, 2 do
-    local args = {prefix .. ARGV[i], ARGV[i+1], 'EX', ttl}
-    if op == 'add' then args[5] = 'NX' end
-    if op == 'replace' then args[5] = 'XX' end
-    result[#result+1] = redis.call('SET', unpack(args)) and 1 or 0
+    local args = {prefix .. ARGV[i], ARGV[i+1]}
+    local in_base = base and redis.call('HSTRLEN', base, ARGV[i]) > 0
+    if op == 'add' and in_base then
+        result[#result+1] = 0
+    else
+        if op == 'add' then args[3] = 'NX' end
+        if op == 'replace' and not in_base then args[3] = 'XX' end
+        local written = set_string(unpack(args))
+        if written and in_base then redis.call('HDEL', base, ARGV[i]) end
+        result[#result+1] = written and 1 or 0
+    end
 end
 -- A bounded directory of names helps a fresh worker batch its next cold reads.
 -- Values and deadlines always come from the authoritative per-object keys.
@@ -280,7 +426,7 @@ if op == 'set' and #ARGV >= 8 then
     for i = 5, math.min(#ARGV, 515), 2 do
         if #ARGV[i] <= 128 then sample[#sample+1] = ARGV[i] end
     end
-    redis.call('SET', root .. ':sample:' .. generation, cmsgpack.pack(sample), 'EX', ttl)
+    set_string(root .. ':sample:' .. id, cmsgpack.pack(sample))
 elseif op == 'add' or (op == 'set' and scope == 'g:translation_files') then
     -- WordPress often populates groups with add/add_multiple. Remember only
     -- names that were actually inserted. Failed adds need no metadata I/O.
@@ -289,7 +435,7 @@ elseif op == 'add' or (op == 'set' and scope == 'g:translation_files') then
         local name = ARGV[3 + i * 2]
         if result[i] == 1 and #name <= 128 and #ARGV[4 + i * 2] <= 8192 then
             if not sample then
-                sample_key = root .. ':sample:' .. generation
+                sample_key = root .. ':sample:' .. id
                 local packed = redis.call('GET', sample_key)
                 sample = packed and cmsgpack.unpack(packed) or {}
                 if #sample >= 32 then sample = nil; break end
@@ -303,7 +449,7 @@ elseif op == 'add' or (op == 'set' and scope == 'g:translation_files') then
         end
     end
     if sample then
-        redis.call('SET', sample_key, cmsgpack.pack(sample), 'EX', ttl)
+        set_string(sample_key, cmsgpack.pack(sample))
     end
 end
 return op == 'set' and tagged({}) or result

@@ -74,14 +74,30 @@ final class Orchard_Object_Cache {
 		return $wire;
 	}
 
-	private function decode( string $wire ) {
+	private function decode( string $wire ): ?array {
 		if ( str_starts_with( $wire, "\x00OCZ1" ) ) {
 			$wire = function_exists( 'gzuncompress' ) ? @gzuncompress( substr( $wire, 5 ), 8388608 ) : false;
 			if ( false === $wire ) {
 				return null;
 			}
 		}
-		return @unserialize( $wire );
+		try {
+			$entry = @unserialize( $wire );
+		} catch ( \Throwable $error ) {
+			return null;
+		}
+		if ( ! is_array( $entry ) || ! array_key_exists( 0, $entry ) || ! isset( $entry[1] ) || ( $entry[1] && $entry[1] <= microtime( true ) ) ) {
+			return null;
+		}
+		return $entry;
+	}
+
+	private function read_entry( $scope, $key, string $wire ): ?array {
+		$entry = $this->decode( $wire );
+		if ( null === $entry ) {
+			$this->store->run( 'discard', $scope, array( $key, $wire ) );
+		}
+		return $entry;
 	}
 
 	private function valid( $key ): bool {
@@ -96,7 +112,7 @@ final class Orchard_Object_Cache {
 		if ( ! isset( $this->local[ $scope ][ $key ] ) ) {
 			return false;
 		}
-		if ( $this->local[ $scope ][ $key ][1] && $this->local[ $scope ][ $key ][1] <= \time() ) {
+		if ( $this->local[ $scope ][ $key ][1] && $this->local[ $scope ][ $key ][1] <= \microtime( true ) ) {
 			unset( $this->local[ $scope ][ $key ] );
 			return false;
 		}
@@ -108,15 +124,12 @@ final class Orchard_Object_Cache {
 	}
 
 	// URL plans wrap raw values so useful URL hits can be counted separately.
-	private function take_ahead( $scope, $key, $force ) {
+	private function take_ahead( $scope, $key ) {
 		$raw = $this->ahead[ $scope ][ $key ];
 		unset( $this->ahead[ $scope ][ $key ] );
-		if ( $force ) {
-			return null;
-		}
 		$planned = is_array( $raw );
-		$entry   = $this->decode( $planned ? $raw[0] : $raw );
-		if ( ! is_array( $entry ) || ! array_key_exists( 0, $entry ) || ! isset( $entry[1] ) || ( $entry[1] && $entry[1] <= time() ) ) {
+		$entry   = $this->read_entry( $scope, $key, $planned ? $raw[0] : $raw );
+		if ( null === $entry ) {
 			return null;
 		}
 		if ( $planned ) {
@@ -125,6 +138,18 @@ final class Orchard_Object_Cache {
 			++$this->read_ahead_hits;
 		}
 		return $entry;
+	}
+
+	// Keep prefetched bytes until Redis confirms either a value or a miss.
+	private function read_reply( $scope, $key, ?array $reply, int $index ): ?array {
+		if ( isset( $this->ahead[ $scope ][ $key ] ) ) {
+			if ( null === $reply ) {
+				return $this->take_ahead( $scope, $key );
+			}
+			unset( $this->ahead[ $scope ][ $key ] );
+		}
+		$raw = $reply[ $index ] ?? null;
+		return \is_string( $raw ) ? $this->read_entry( $scope, $key, $raw ) : null;
 	}
 
 	public function get_multiple( $keys, $group = '', $force = false ) {
@@ -150,7 +175,7 @@ final class Orchard_Object_Cache {
 			if ( null !== $this->route && ! $force ) {
 				$this->learn_key( $group, $key );
 			}
-			if ( isset( $this->ahead[ $scope ][ $key ] ) && null !== ( $entry = $this->take_ahead( $scope, $key, $force ) ) ) {
+			if ( ! $force && isset( $this->ahead[ $scope ][ $key ] ) && null !== ( $entry = $this->take_ahead( $scope, $key ) ) ) {
 				$this->local[ $scope ][ $key ] = $entry;
 				$values[ $key ] = $this->copy( $entry[0] );
 				++$this->cache_hits;
@@ -173,8 +198,8 @@ final class Orchard_Object_Cache {
 					++$local_hits;
 					continue;
 				}
-				$entry = \is_string( $reply[ $i ] ?? null ) ? $this->decode( $reply[ $i ] ) : null;
-				if ( ! \is_array( $entry ) || ! \array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
+				$entry = $this->read_reply( $scope, $key, $reply, $i );
+				if ( null === $entry ) {
 					unset( $this->local[ $scope ][ $key ] );
 					continue;
 				}
@@ -199,7 +224,7 @@ final class Orchard_Object_Cache {
 		$usable = ! $force || isset( $this->volatile[ $group ] ) || $this->store->error !== '';
 		if ( $usable && ( \is_string( $key ) || \is_int( $key ) ) && isset( $this->local[ $scope ][ $key ] ) ) {
 			$entry = $this->local[ $scope ][ $key ];
-			if ( ! $entry[1] || $entry[1] > \time() ) {
+			if ( ! $entry[1] || $entry[1] > \microtime( true ) ) {
 				$found = true;
 				++$this->local_hits;
 				++$this->cache_hits;
@@ -215,7 +240,7 @@ final class Orchard_Object_Cache {
 		if ( null !== $this->route && ! $force ) {
 			$this->learn_key( $group, $key );
 		}
-		$entry = isset( $this->ahead[ $scope ][ $key ] ) ? $this->take_ahead( $scope, $key, $force ) : null;
+		$entry = ! $force && isset( $this->ahead[ $scope ][ $key ] ) ? $this->take_ahead( $scope, $key ) : null;
 		if ( $entry === null && ! $volatile ) {
 			$cold = $this->cold_reads[ $scope ] ?? null;
 			// WordPress reads several shared translation directories during bootstrap.
@@ -239,12 +264,12 @@ final class Orchard_Object_Cache {
 				return $this->copy( $this->local[ $scope ][ $key ][0] );
 			}
 			$raw   = $reply[0] ?? null;
-			$entry = \is_string( $raw ) ? $this->decode( $raw ) : null;
+			$entry = $this->read_reply( $scope, $key, $reply, 0 );
 			if ( ! $force && null === $cold && \is_string( $raw ) ) {
 				$this->cold_reads[ $scope ] = (string) $key;
 			}
 		}
-		if ( ! \is_array( $entry ) || ! \array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
+		if ( null === $entry ) {
 			unset( $this->local[ $scope ][ $key ] );
 			++$this->cache_misses;
 			return false;
@@ -343,25 +368,34 @@ final class Orchard_Object_Cache {
 		return $loaded;
 	}
 
+	private function deadline( $expire ) {
+		$seconds = (int) $expire;
+		// A decimal string keeps millisecond precision under any PHP serialize_precision setting.
+		return $seconds > 0 ? sprintf( '%.3F', \microtime( true ) + $seconds ) : 0;
+	}
+
+	// Keep zero-expiry objects on the seven-day Redis retention policy.
+	private function redis_expiry( $deadline ) {
+		return $deadline ? '@' . str_replace( '.', '', $deadline ) : 604800;
+	}
+
 	private function write( string $op, array $data, $group, $expire ): array {
 		$group  = $group ?: 'default';
 		$scope  = $this->scope( $group );
-		$ttl    = \max( 0, (int) $expire );
-		$until  = $ttl ? \time() + $ttl : 0;
+		$until  = $this->deadline( $expire );
 		$result = array_fill_keys( array_keys( $data ), false );
 		if ( $op === 'add' && wp_suspend_cache_addition() ) {
 			return $result;
 		}
 		$batches = \count( $data ) <= 256 ? array( $data ) : array_chunk( $data, 256, true );
 		foreach ( $batches as $batch ) {
-			$args       = array( $ttl ?: 604800 );
+			$args       = array( $this->redis_expiry( $until ) );
 			$entries    = array();
 			$persistent = ! isset( $this->volatile[ $group ] ) && $this->store->error === '';
 			foreach ( $batch as $key => $value ) {
 				if ( ! \is_int( $key ) && ! $this->valid( $key ) ) {
 					continue;
 				}
-				unset( $this->ahead[ $scope ][ $key ] );
 				$entry = array( \is_object( $value ) ? clone $value : $value, $until );
 				if ( $persistent ) {
 					try {
@@ -384,6 +418,7 @@ final class Orchard_Object_Cache {
 					}
 				}
 				foreach ( $entries as $key => $entry ) {
+					unset( $this->ahead[ $scope ][ $key ] );
 					$result[ $key ] = true;
 				}
 				continue;
@@ -400,6 +435,7 @@ final class Orchard_Object_Cache {
 				} else {
 					$ok = (bool) $reply[ $i++ ];
 				}
+				unset( $this->ahead[ $scope ][ $key ] );
 				if ( $ok ) {
 					$this->local[ $scope ][ $key ] = $entry;
 				} elseif ( $reply !== null ) {
@@ -424,15 +460,15 @@ final class Orchard_Object_Cache {
 		}
 		$group = $group ?: 'default';
 		$scope = $this->scope( $group );
-		$ttl   = \max( 0, (int) $expire );
-		$entry = array( \is_object( $data ) ? clone $data : $data, $ttl ? \time() + $ttl : 0 );
+		$until = $this->deadline( $expire );
+		$entry = array( \is_object( $data ) ? clone $data : $data, $until );
 		if ( ! isset( $this->volatile[ $group ] ) && $this->store->error === '' ) {
 			try {
 				$raw = $this->encode( $entry );
 			} catch ( \Throwable $error ) {
 				return false;
 			}
-			$this->store->run( 'set', $scope, array( $ttl ?: 604800, $key, $raw ) );
+			$this->store->run( 'set', $scope, array( $this->redis_expiry( $until ), $key, $raw ) );
 		}
 		unset( $this->ahead[ $scope ][ $key ] );
 		$this->local[ $scope ][ $key ] = $entry;
@@ -461,7 +497,7 @@ final class Orchard_Object_Cache {
 		$result = $pending = array();
 		foreach ( $keys as $key ) {
 			if ( $this->valid( $key ) ) {
-				$result[ $key ] = $this->present( $scope, $key );
+				$result[ $key ] = isset( $this->volatile[ $group ] ) && $this->present( $scope, $key );
 				unset( $this->local[ $scope ][ $key ] );
 				unset( $this->ahead[ $scope ][ $key ] );
 				$pending[ $key ] = $key;
@@ -491,24 +527,30 @@ final class Orchard_Object_Cache {
 		if ( ! $this->valid( $key ) ) {
 			return false;
 		}
-		unset( $this->ahead[ $scope ][ $key ] );
 		for ( $attempt = 0; $attempt < 32; ++$attempt ) {
 			$raw = null;
-			if ( isset( $this->volatile[ $group ] ) || $this->store->error !== '' ) {
+			if ( isset( $this->volatile[ $group ] ) ) {
 				$entry = $this->present( $scope, $key ) ? $this->local[ $scope ][ $key ] : null;
 			} else {
 				$reply = $this->store->run( 'get', $scope, array( $key ) );
+				if ( null === $reply ) {
+					return false;
+				}
 				$raw   = $reply[0] ?? null;
-				$entry = \is_string( $raw ) ? $this->decode( $raw ) : null;
+				$entry = \is_string( $raw ) ? $this->read_entry( $scope, $key, $raw ) : null;
 			}
-			if ( ! \is_array( $entry ) || ! \array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
-				unset( $this->local[ $scope ][ $key ] );
+			if ( null === $entry ) {
+				unset( $this->local[ $scope ][ $key ], $this->ahead[ $scope ][ $key ] );
 				return false;
 			}
 			$entry[0] = \max( 0, ( is_numeric( $entry[0] ) ? $entry[0] : 0 ) + $offset );
 			if ( $raw !== null ) {
-				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry ) ) );
+				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry ), $entry[1] ) );
 				if ( $reply === null ) {
+					return false;
+				}
+				if ( -1 === $reply[0] ) {
+					unset( $this->local[ $scope ][ $key ], $this->ahead[ $scope ][ $key ] );
 					return false;
 				}
 				if ( ! $reply[0] ) {
@@ -519,10 +561,11 @@ final class Orchard_Object_Cache {
 					continue;
 				}
 			}
+			unset( $this->ahead[ $scope ][ $key ] );
 			$this->local[ $scope ][ $key ] = $entry;
 			return $entry[0];
 		}
-		unset( $this->local[ $scope ][ $key ] );
+		unset( $this->local[ $scope ][ $key ], $this->ahead[ $scope ][ $key ] );
 		return false;
 	}
 

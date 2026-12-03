@@ -1,5 +1,7 @@
 /tests/
-/plugins/orchard-object-cache/tests/
+/plugins/orchard-object-cache/tests/*
+!/plugins/orchard-object-cache/tests/lua.lua
+!/plugins/orchard-object-cache/tests/wordpress.php
 /plugins/orchard-page-cache/tests/*
 !/plugins/orchard-page-cache/tests/review-regressions.php
 !/plugins/orchard-page-cache/tests/delivery-regressions.py
