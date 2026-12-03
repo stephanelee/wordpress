@@ -32,6 +32,7 @@ function orchard_page_cache_numbers() {
 
 function orchard_page_cache_text_fields() {
 	return array(
+		'excluded_campaign_tags' => 'Campaign tags to keep at the origin (one recognized name per line)',
 		'exclusions' => 'Excluded path prefixes', 'early_paths' => 'Reviewed uniform public paths for early delivery (exact)',
 		'edge_paths' => 'Public HTML paths when site-wide eligibility is off (exact)', 'cookie_names' => 'Verified non-personalizing cookie names (exact)',
 		'cookie_exclusions' => 'Additional private cookie names or prefixes ending in *', 'nonce_actions' => 'Public guest token actions (orchard_public_* names)',
@@ -116,6 +117,8 @@ function orchard_page_cache_save() {
 		foreach ( $lines as $line ) {
 			if ( in_array( $key, array( 'exclusions','early_paths','edge_paths' ), true ) ) {
 				$valid = preg_match( '~^/[a-z0-9/_\~-]*$~iD', $line );
+			} elseif ( $key === 'excluded_campaign_tags' ) {
+				$valid = in_array( $line, ORCHARD_CAMPAIGN_NAMES, true );
 			} elseif ( $key === 'cookie_names' ) {
 				$valid = orchard_page_cache_safe_cookie_name( $line );
 			} elseif ( $key === 'cookie_exclusions' ) {

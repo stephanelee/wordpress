@@ -65,7 +65,7 @@ final class Orchard_Page_Delivery {
 	}
 
 	private static function path() {
-		$uri = orchard_page_cache_request_path( self::$settings['campaigns'] );
+		$uri = orchard_page_cache_request_path( self::$settings['campaigns'], self::$settings['excluded_campaign_tags'] );
 		if ( false === $uri ) {
 			return false;
 		}

@@ -32,7 +32,7 @@ add_action('init', static function () {
         'has_archive'=>true, 'rewrite'=>array('slug'=>'fixture-bulletins', 'with_front'=>false)));
 });
 add_filter('pre_option_orchard_page_cache_settings', static function () {
-    return array('early' => 1, 'early_paths' => implode(PHP_EOL, array('/', '/fixture-bulletins/', getenv('ORCHARD_OTHER_PATH'), getenv('ORCHARD_LIST_PATH'))), 'edge' => 0, 'preload' => 0,
+    return array('excluded_campaign_tags' => getenv('ORCHARD_EXCLUDED_TAGS') ?: '', 'early' => 1, 'early_paths' => implode(PHP_EOL, array('/', '/fixture-bulletins/', getenv('ORCHARD_OTHER_PATH'), getenv('ORCHARD_LIST_PATH'))), 'edge' => 0, 'preload' => 0,
         'recent_warm' => 0, 'ttl' => 0, 'media' => 0);
 });
 """
@@ -107,6 +107,16 @@ def run_mode(work, mode):
         visit('preference', 'BYPASS', 'Guest view', 'Compact', cookie='display_mode=compact', absent=('Default</p>',))
         visit('signed in', 'BYPASS', 'Member view', cookie=cookie, absent=('Guest view',))
         visit('campaign', hit, 'Guest view', 'Default', path='/?utm_source=fixture')
+        for tag in ('mtm_campaign', 'pk_campaign', 'mc_cid'):
+            visit(tag, hit, 'Guest view', 'Default', path='/?' + tag + '=fixture')
+        matomo = [prefix + field for prefix in ('mtm_', 'pk_') for field in ('source', 'medium', 'campaign', 'keyword', 'cid', 'content')]
+        visit('combined campaign tags', hit, 'Guest view', 'Default', path='/?' + '&'.join(tag + '=fixture' for tag in matomo + ['mc_cid']))
+        visit('subscriber parameter', 'BYPASS', 'Guest view', path='/?mc_cid=fixture&mc_eid=reader')
+        visit('campaign with functional query', 'BYPASS', 'Compact', path='/?mtm_campaign=fixture&compact=1')
+        env['ORCHARD_EXCLUDED_TAGS'] = 'mc_cid'
+        visit('excluded campaign', 'BYPASS', 'Guest view', path='/?mc_cid=fixture&utm_source=fixture')
+        visit('enabled alongside exclusion', hit, 'Guest view', path='/?mtm_campaign=fixture')
+        del env['ORCHARD_EXCLUDED_TAGS']
         visit('functional query', 'BYPASS', 'Guest view', 'Compact', path='/?compact=1', absent=('Default</p>',))
         visit('guest again', hit, 'Guest view', 'Default', absent=('Member view', 'Compact</p>'))
         wp("wp_update_post(array('ID'=>(int)getenv('ORCHARD_POST'),'post_title'=>'Edited article title'));")

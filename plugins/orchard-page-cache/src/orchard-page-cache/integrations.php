@@ -137,12 +137,12 @@ function orchard_page_cache_rule_specs( $config ) {
 	$site = wp_parse_url( home_url( '/' ) );
 	$root = trailingslashit( $site['path'] ?? '/' );
 	$query = 'not (raw.http.request.uri contains "?")';
-	if ( ! empty( $config['campaigns'] ) ) {
-		$names = implode( ' ', array_map( 'wp_json_encode', ORCHARD_CAMPAIGN_NAMES ) );
+	$names = empty( $config['campaigns'] ) ? array() : array_map( 'wp_json_encode', orchard_page_cache_campaign_names( $config['excluded_campaign_tags'] ?? '' ) );
+	if ( $names ) {
 		$raw = 'raw.http.request.uri.query';
 		$campaign_query = '(' . $raw . ' ne "" and not (' . $raw . ' contains ";") and not (' . $raw . ' contains "&&")' .
 			' and not starts_with(' . $raw . ',"&") and not ends_with(' . $raw . ',"&")' .
-			' and len(raw.http.request.uri.args.names) gt 0 and all(raw.http.request.uri.args.names[*] in {' . $names . '}))';
+			' and len(raw.http.request.uri.args.names) gt 0 and all(raw.http.request.uri.args.names[*] in {' . implode( ' ', $names ) . '}))';
 		$query = '(' . $query . ' or ' . $campaign_query . ')';
 	}
 	$conditions = array(
@@ -190,8 +190,8 @@ function orchard_page_cache_rule_specs( $config ) {
 	$specs = array( 'public' => array( 'expression' => '(' . $public . ')',
 		'action_parameters' => array( 'cache' => true, 'edge_ttl' => array( 'mode' => 'bypass_by_default' ),
 			'browser_ttl' => array( 'mode' => 'respect_origin' ) ) ) );
-	if ( ! empty( $config['campaigns'] ) ) {
-		$args = implode( ', ', array_map( 'wp_json_encode', ORCHARD_CAMPAIGN_NAMES ) );
+	if ( $names ) {
+		$args = implode( ', ', $names );
 		$specs['campaign'] = array(
 			'expression' => '(' . $scope . ' and ' . $navigation . ' and http.request.uri.query eq raw.http.request.uri.query and ' . $campaign_query . ')',
 			'action_parameters' => array( 'uri' => array( 'query' => array(

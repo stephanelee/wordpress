@@ -62,6 +62,18 @@ $foreign = array( 'id' => 'other', 'ref' => 'other', 'enabled' => true );
 $sets[ $rewrite_phase ]['rules']['other'] = $foreign;
 $count = $writes;
 campaign_check( orchard_page_cache_sync_rules() === 'Synchronized.' && $writes === $count, 'Repeated synchronization wrote rules' );
+$config['excluded_campaign_tags'] = "mc_cid\npk_source";
+orchard_page_cache_sync_rules();
+$rewrite = $sets[ $rewrite_phase ]['rules'][ $id ];
+$public = $sets[ $cache_phase ]['rules'][ $prefix . '_public' ];
+foreach ( array( $rewrite['expression'], $rewrite['action_parameters']['uri']['query']['expression'], $public['expression'] ) as $expression ) {
+	campaign_check( strpos( $expression, '"mc_cid"' ) === false && strpos( $expression, '"pk_source"' ) === false &&
+		strpos( $expression, '"mtm_campaign"' ) !== false, 'Configured tag selection differs between rules' );
+}
+$config['excluded_campaign_tags'] = implode( "\n", ORCHARD_CAMPAIGN_NAMES );
+orchard_page_cache_sync_rules();
+campaign_check( ! isset( $sets[ $rewrite_phase ]['rules'][ $id ] ) && isset( $sets[ $cache_phase ]['rules'][ $prefix . '_public' ] ), 'Empty campaign list must keep clean HTML caching' );
+$config['excluded_campaign_tags'] = '';
 $config['edge_paths'] = "/\n/landing/";
 orchard_page_cache_sync_rules();
 campaign_check( strpos( $sets[ $rewrite_phase ]['rules'][ $id ]['expression'], '"/landing/"' ) !== false, 'Path edit did not reach rewrite' );

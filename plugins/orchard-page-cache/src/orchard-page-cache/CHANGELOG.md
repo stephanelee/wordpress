@@ -1,5 +1,10 @@
 # Orchard Page Cache changelog
 
+## 1.2.13
+
+- Recognize 12 Matomo campaign parameters and Mailchimp’s `mc_cid` in standard delivery, early delivery, and managed Cloudflare rules.
+- Sites can exclude individual campaign tags in settings to preserve origin-side attribution or content selection.
+
 ## 1.2.12
 
 - Orchard now creates and maintains a Cloudflare campaign URL Rewrite Rule when managed HTML caching and campaign sharing are enabled. Tagged visits can reuse the clean page’s edge entry.

@@ -8,7 +8,7 @@ Orchard stores rendered public WordPress pages on disk. In normal mode WordPress
 
 Requires single-site WordPress 6.5+ and PHP 7.4+. Disable any existing full-page cache before activating Orchard.
 
-1. Download the [Orchard Page Cache ZIP](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.12.zip).
+1. Download the [Orchard Page Cache ZIP](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.13.zip).
 2. In WordPress, open **Plugins → Add Plugin → Upload Plugin**. Select the ZIP, then click **Install Now → Activate Plugin**.
 
 WordPress creates the plugin folder. Orchard creates its cache folder on activation. Open **Settings → Orchard Page Cache** to change the defaults.
@@ -154,6 +154,10 @@ location ~* ^/wp-content/(?:themes|plugins|uploads)/.+\.(?:avif|gif|jpe?g|png|sv
 **Share the clean page cache for recognized campaign parameters** is enabled by default. Anonymous visitors keep the full URL for browser analytics. A URL containing only the following exact parameter names can read the clean page’s cached HTML.
 
 `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `utm_id`, `utm_source_platform`, `utm_creative_format`, `utm_marketing_tactic`, `fbclid`, `gclid`, `msclkid`, `gbraid`, `wbraid`, `gad_source`.
+
+Supported Matomo campaign tags include `mtm_source`, `mtm_medium`, `mtm_campaign`, `mtm_keyword`, `mtm_cid`, `mtm_content`, and their six `pk_` equivalents. Mailchimp campaign links can use `mc_cid`.
+
+Use **Campaign tags to keep at the origin** for tags your site uses to record attribution in PHP or change the rendered page. Any URL containing one of those tags bypasses Orchard’s shared HTML cache and managed campaign rewrite, including when it also contains an enabled tag.
 
 For example, `/article/?utm_source=newsletter` can hit the entry for `/article/`. Adding `&preview=true` bypasses the shared cache. If a tagged request reaches WordPress before the clean entry exists, Orchard serves that request privately and queues the clean URL when warming is enabled. Only a clean render can populate the shared entry. Exclude landing pages that use campaign parameters to change server-rendered content or record attribution in PHP.
 

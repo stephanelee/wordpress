@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orchard Page Cache
  * Description: Disk caching for public HTML, native media loading controls and optional Cloudflare integration.
- * Version: 1.2.12
+ * Version: 1.2.13
  * Requires at least: 6.5
  * Requires PHP: 7.4
  */
@@ -24,7 +24,7 @@ function orchard_page_cache_settings() {
 	$fresh = false === $saved;
 	return wp_parse_args( (array) ( $saved ?: array() ), array(
 		'ttl' => 0, 'edge_ttl' => 31536000, 'browser_ttl' => 60, 'media' => 1, 'edge' => 0, 'exclusions' => '',
-		'campaigns' => 1, 'preload' => 1, 'warm_batch' => 3, 'recent_warm' => 1, 'early' => 0, 'early_paths' => '',
+		'campaigns' => 1, 'excluded_campaign_tags' => '', 'preload' => 1, 'warm_batch' => 3, 'recent_warm' => 1, 'early' => 0, 'early_paths' => '',
 		'manage_rules' => (int) $fresh, 'all_public_routes' => (int) $fresh, 'edge_paths' => '', 'cookie_names' => '', 'cookie_exclusions' => '',
 		'nonce_actions' => '', 'eager_images' => 2, 'fixed_skip' => 1, 'image_mode' => 'native', 'lazy_images' => 1, 'lazy_videos' => 1,
 		'lazy_iframes' => 0, 'backgrounds' => 0, 'static_headers' => 0, 'static_ttl' => 2592000, 'media_ttl' => 31536000,

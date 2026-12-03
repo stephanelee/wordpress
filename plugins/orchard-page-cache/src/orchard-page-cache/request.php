@@ -1,16 +1,22 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-const ORCHARD_CACHE_RELEASE = '1.2.12';
+const ORCHARD_CACHE_RELEASE = '1.2.13';
 
 // Only these exact names may share a public page. Functional parameters keep their usual behavior.
 const ORCHARD_CAMPAIGN_NAMES = array(
 	'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
 	'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic',
 	'fbclid', 'gclid', 'msclkid', 'gbraid', 'wbraid', 'gad_source',
+	'mtm_source', 'mtm_medium', 'mtm_campaign', 'mtm_keyword', 'mtm_cid', 'mtm_content',
+	'pk_source', 'pk_medium', 'pk_campaign', 'pk_keyword', 'pk_cid', 'pk_content', 'mc_cid',
 );
 
-function orchard_page_cache_request_path( $campaigns ) {
+function orchard_page_cache_campaign_names( $excluded ) {
+	return $excluded === '' ? ORCHARD_CAMPAIGN_NAMES : array_diff( ORCHARD_CAMPAIGN_NAMES, orchard_page_cache_lines( $excluded ) );
+}
+
+function orchard_page_cache_request_path( $campaigns, $excluded = '' ) {
 	$uri = $_SERVER['REQUEST_URI'] ?? '';
 	$parts = explode( '?', $uri, 2 );
 	$query = $_SERVER['QUERY_STRING'] ?? '';
@@ -20,15 +26,16 @@ function orchard_page_cache_request_path( $campaigns ) {
 	if ( ! $campaigns || $query === '' || $query !== $parts[1] || strpos( $query, ';' ) !== false ) {
 		return false;
 	}
+	$names = orchard_page_cache_campaign_names( $excluded );
 	// Inspect the wire names before PHP normalizes dots, brackets and encoded names.
 	foreach ( explode( '&', $query ) as $pair ) {
 		$name = explode( '=', $pair, 2 )[0];
-		if ( ! in_array( $name, ORCHARD_CAMPAIGN_NAMES, true ) ) {
+		if ( ! in_array( $name, $names, true ) ) {
 			return false;
 		}
 	}
 	foreach ( $_GET as $name => $value ) {
-		if ( ! in_array( $name, ORCHARD_CAMPAIGN_NAMES, true ) || ! is_string( $value ) ) {
+		if ( ! in_array( $name, $names, true ) || ! is_string( $value ) ) {
 			return false;
 		}
 	}

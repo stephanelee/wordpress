@@ -20,7 +20,7 @@ if ( empty( $config['early'] ) || ! empty( $config['edge'] ) ) {
 }
 require_once __DIR__ . '/request.php';
 require_once __DIR__ . '/storage.php';
-$path = orchard_page_cache_request_path( $config['campaigns'] ?? true );
+$path = orchard_page_cache_request_path( $config['campaigns'] ?? true, $config['excluded_campaign_tags'] ?? '' );
 if ( ! in_array( $path, orchard_page_cache_lines( $config['early_paths'] ?? '' ), true ) ||
 	! orchard_page_cache_public_path( $path, $config['exclusions'] ?? '' ) ) {
 	return;
