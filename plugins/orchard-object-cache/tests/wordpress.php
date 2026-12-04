@@ -525,8 +525,16 @@ $check(1, $a->get('lock', $group, true));
 global $wpdb;
 $outage_prefix = $prefix . '-outage';
 $marker = 'orchard_object_cache_recovery_' . hash('sha256', $outage_prefix);
-$marker_value = static function () use ($wpdb, $marker) {
-    return $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $marker));
+$claim_marker = $marker . '_claim';
+$option_value = static function (string $name) use ($wpdb) {
+    return $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $name));
+};
+$marker_value = static function () use ($option_value, $claim_marker) {
+    return $option_value($claim_marker);
+};
+$delete_markers = static function (string $legacy_name) use ($wpdb) {
+    $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $legacy_name]);
+    $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $legacy_name . '_claim']);
 };
 $marker_writes = 0;
 $marker_reads = 0;
@@ -538,7 +546,7 @@ $count_marker = static function ($sql) use (&$marker_writes, &$marker_reads, $ma
     return $sql;
 };
 $offline_config = ['host' => '127.0.0.1', 'port' => 1, 'timeout' => 0.1, 'tls' => false] + $config;
-$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
+$delete_markers($marker);
 add_filter('query', $count_marker);
 try {
     $first = new Cache(new Store($offline_config, $outage_prefix), true, 1);
@@ -547,24 +555,29 @@ try {
         $first->set("key$i", $i, 'outage');
         $second->delete("gone$i", 'outage');
     }
-    $check(1, $marker_writes);
-    $check(100, $marker_reads);
-    $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
-    $second->set('after-recovery', 1, 'outage');
     $check(2, $marker_writes);
+    $check(100, $marker_reads);
+    $check(true, is_string($option_value($marker)));
+    $delete_markers($marker);
+    $second->set('after-recovery', 1, 'outage');
+    $check(4, $marker_writes);
     $check(true, is_string($marker_value()));
-    $wpdb->update($wpdb->base_prefix . 'options', ['option_value' => $marker_value() . ':recovering'], ['option_name' => $marker]);
+    $wpdb->update($wpdb->base_prefix . 'options', ['option_value' => $marker_value() . ':recovering'], ['option_name' => $claim_marker]);
     $first->delete('after-claim', 'outage');
-    $check(3, $marker_writes);
+    $check(6, $marker_writes);
     $check(false, strpos((string) $marker_value(), ':recovering'));
+    $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $claim_marker]);
+    $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+    $first->delete('after-legacy-marker', 'outage');
+    $check(8, $marker_writes);
 } finally {
     remove_filter('query', $count_marker);
-    $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
+    $delete_markers($marker);
 }
 
 $race_prefix = $prefix . '-race';
 $race_marker = 'orchard_object_cache_recovery_' . hash('sha256', $race_prefix);
-$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $race_marker]);
+$delete_markers($race_marker);
 $worker = $client($race_prefix);
 $worker->get('warm-up', 'race', true);
 $failing = new Cache(new Store($offline_config, $race_prefix), true, 1);
@@ -588,6 +601,35 @@ try {
 }
 $check(true, $paused);
 $check(false, $client($race_prefix)->get('price', 'race', true));
-$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $race_marker]);
+$delete_markers($race_marker);
+
+$legacy_prefix = $prefix . '-legacy';
+$legacy_marker = 'orchard_object_cache_recovery_' . hash('sha256', $legacy_prefix);
+$legacy_root = 'orchard:v1:' . hash('sha256', $legacy_prefix);
+$delete_markers($legacy_marker);
+$legacy_worker = $client($legacy_prefix);
+$legacy_worker->get('warm-up', 'legacy', true);
+$legacy_token = bin2hex(random_bytes(16));
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $legacy_marker, 'option_value' => $legacy_token, 'autoload' => 'no']);
+$redis->set($legacy_root . ':recovered:' . $legacy_token, '1', ['EX' => 60]);
+$legacy_worker->set('hours', 'repopulated after the 1.3.16 invalidation', 'legacy');
+$legacy_failing = new Cache(new Store($offline_config, $legacy_prefix), true, 1);
+$legacy_failing->delete('hours', 'legacy');
+$check(true, is_string($option_value($legacy_marker . '_claim')));
+$check(false, $client($legacy_prefix)->get('hours', 'legacy', true));
+$check(null, $option_value($legacy_marker));
+$check(null, $option_value($legacy_marker . '_claim'));
+
+$legacy_worker->set('hours', 'stale', 'legacy');
+$legacy_failing->delete('hours', 'legacy');
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $legacy_marker]);
+$check(false, $client($legacy_prefix)->get('hours', 'legacy', true));
+$check(null, $option_value($legacy_marker . '_claim'));
+
+$legacy_worker->set('hours', 'stale', 'legacy');
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $legacy_marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+$check(false, $client($legacy_prefix)->get('hours', 'legacy', true));
+$check(null, $option_value($legacy_marker));
+$redis->unlink($legacy_root . ':recovered:' . $legacy_token);
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");

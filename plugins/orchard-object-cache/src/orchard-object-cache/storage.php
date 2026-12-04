@@ -56,15 +56,19 @@ final class Orchard_Object_Store {
 		if ( null === $this->recovery_option ) {
 			return;
 		}
-		if ( ! self::is_unclaimed_marker( $this->read_marker() ) ) {
+		if ( ! self::is_unclaimed_marker( $this->read_marker( $this->claim_option() ) ) ) {
 			$this->record_unconfirmed();
 		}
 	}
 
-	private function read_marker() {
+	private function claim_option(): string {
+		return $this->recovery_option . '_claim';
+	}
+
+	private function read_marker( string $option ) {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Bypass the object cache for the shared recovery marker.
-		$marker = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
+		$marker = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $option ) );
 		return $wpdb->last_error ? false : $marker;
 	}
 
@@ -82,11 +86,8 @@ final class Orchard_Object_Store {
 	private function record_unconfirmed(): void {
 		global $wpdb;
 		// A fresh token for each failure prevents a concurrent recovery from acknowledging a later write.
-		$token = bin2hex( random_bytes( 16 ) );
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$recorded = $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option,
-			'option_value' => $token, 'autoload' => 'no' ) );
-		if ( false === $recorded ) {
+		$recorded = $this->write_fresh_marker( $this->claim_option() ) && $this->write_fresh_marker( $this->recovery_option );
+		if ( ! $recorded ) {
 			if ( ! $this->unrecorded ) {
 				register_shutdown_function( array( $this, 'finish_unconfirmed' ) );
 			}
@@ -97,29 +98,43 @@ final class Orchard_Object_Store {
 		$this->unrecorded = false;
 	}
 
+	private function write_fresh_marker( string $option ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return false !== $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $option,
+			'option_value' => bin2hex( random_bytes( 16 ) ), 'autoload' => 'no' ) );
+	}
+
 	private function recover( $client ): void {
 		global $wpdb;
-		$marker = $this->read_marker();
-		if ( false === $marker ) {
+		$legacy = $this->read_marker( $this->recovery_option );
+		$marker = $this->read_marker( $this->claim_option() );
+		if ( false === $legacy || false === $marker ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
-		if ( null === $marker ) {
-			return;
-		}
-		$token   = str_replace( self::CLAIMED, '', $marker );
-		$claimed = $this->claim_marker( $marker, $token . self::CLAIMED );
-		if ( null === $claimed ) {
+		$claimed = null === $marker ? null : $this->claim_marker( $marker, str_replace( self::CLAIMED, '', $marker ) . self::CLAIMED );
+		if ( null === $legacy && null === $claimed ) {
 			return;
 		}
 		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
 		$script = "if redis.call('EXISTS', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1]); redis.call('SET', KEYS[2], '1', 'EX', 86400) end return 1";
-		if ( 1 !== $client->eval( $script, array( $this->root, $this->root . ':recovered:' . $token ), 2 ) ) {
+		$acknowledgement = $this->root . ':recovered:v2:' . hash( 'sha256', $legacy . '|' . $claimed );
+		if ( 1 !== $client->eval( $script, array( $this->root, $acknowledgement ), 2 ) ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
+		$this->retire_marker( $this->claim_option(), $claimed );
+		$this->retire_marker( $this->recovery_option, $legacy );
+	}
+
+	private function retire_marker( string $option, ?string $value ): void {
+		global $wpdb;
+		if ( null === $value ) {
+			return;
 		}
 		// If a new failure raced with us, leave it pending and bypass Redis for this request.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$removed = $wpdb->delete( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option, 'option_value' => $claimed ) );
-		if ( 0 === $removed && null === $this->read_marker() ) {
+		$removed = $wpdb->delete( $wpdb->base_prefix . 'options', array( 'option_name' => $option, 'option_value' => $value ) );
+		if ( 0 === $removed && null === $this->read_marker( $option ) ) {
 			return;
 		}
 		if ( 1 !== $removed ) {
@@ -133,11 +148,11 @@ final class Orchard_Object_Store {
 			return $claimed;
 		}
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$updated = $wpdb->update( $wpdb->base_prefix . 'options', array( 'option_value' => $claimed ), array( 'option_name' => $this->recovery_option, 'option_value' => $marker ) );
+		$updated = $wpdb->update( $wpdb->base_prefix . 'options', array( 'option_value' => $claimed ), array( 'option_name' => $this->claim_option(), 'option_value' => $marker ) );
 		if ( 1 === $updated ) {
 			return $claimed;
 		}
-		$current = $this->read_marker();
+		$current = $this->read_marker( $this->claim_option() );
 		if ( null === $current ) {
 			return null;
 		}
