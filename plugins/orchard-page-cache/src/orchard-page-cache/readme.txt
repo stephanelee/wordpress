@@ -27,6 +27,23 @@ Cloudflare HTML caching is optional and disabled by default. To enable it, confi
 2. Activate Orchard Page Cache. On servers that ignore .htaccess, deny HTTP access to the cache directory or set ORCHARD_CACHE_DIR to a private path outside the web root. See the included docs/operations.md for configuration and verification.
 3. Open Settings > Orchard Page Cache to configure warming, exclusions and optional integrations.
 
+= How do I connect Cloudflare? =
+
+Disk caching works without a token. For Cloudflare HTML caching, the site's web hostname must be proxied through Cloudflare (orange cloud in DNS).
+
+1. In the Cloudflare dashboard, select the domain that serves this WordPress site. On its Overview page, find the API section and copy the Zone ID. Orchard uses this ID for every rule and purge, even if the token can access other domains. [Find your Zone ID](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)
+2. Open [My Profile > API Tokens](https://dash.cloudflare.com/profile/api-tokens), select Create Token, and choose the custom token option. Give the token a site-specific name. Under Zone Resources, select Include > Specific zone and choose the same domain.
+3. Grant Zone > Cache Purge > Purge. This is sufficient if you configure the HTML cache rule yourself and leave Orchard's rule management off.
+4. For Orchard-managed HTML rules, add Zone > Cache Rules > Edit. Cloudflare's Cache Rules guide also lists Account Rulesets > Edit and Account Filter Lists > Edit. Limit account permissions to the account that owns this site. For managed campaign URL rewrites, also add Zone > Transform Rules > Edit. [Cache Rules API permissions](https://developers.cloudflare.com/cache/how-to/cache-rules/create-api/)
+5. Select Continue to summary, review the scope, then select Create Token. Copy the token immediately. Cloudflare shows the secret once. [Cloudflare token guide](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
+
+Open the site's private `wp-config.php`. Paste these two lines inside its existing PHP block, above the “That's all, stop editing!” comment and before WordPress loads `wp-settings.php`. Replace each placeholder with the value you copied. Keep the token out of source control.
+
+    define( 'ORCHARD_CF_ZONE_ID', 'YOUR_ZONE_ID' );
+    define( 'ORCHARD_CF_API_TOKEN', 'YOUR_API_TOKEN' );
+
+In WordPress, open Settings > Orchard Page Cache. Enable **Enable Cloudflare HTML headers and purge on changes**. Select **Manage Orchard Cloudflare cache and campaign rules** only if the token has the rule permissions above. Save the settings. Under Cloudflare CDN, select **Check Cloudflare now**. A `CF-Cache-Status: HIT` confirms that Cloudflare served the public homepage from cache.
+
 == Changelog ==
 
 = 1.2.17 =
