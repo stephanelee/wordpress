@@ -19,9 +19,8 @@ final class Orchard_Object_Store {
 	// The release test checks this against cache.lua. Redis normally has the script.
 	private const SCRIPT_SHA = '62b30d39cf0df5cab0b1373c568f7a04549ae88e';
 	private $generations = array();
-	private $token;
+	private const CLAIMED = ':recovering';
 	private $unrecorded  = false;
-	private $finishing   = false;
 	public $error        = '';
 	public $calls        = 0;
 	public $micros       = 0;
@@ -52,28 +51,25 @@ final class Orchard_Object_Store {
 		$this->recovery_option = null;
 	}
 
-	// Each failed write must leave a token that a later recovery will see. While the
-	// token this request last recorded is still pending, no recovery has run since,
-	// so that token already covers the new failure: check it with a lock-free read
-	// instead of rewriting the shared row. Skipped failures get one more token at
-	// shutdown, which also covers a recovery that was between its Redis step and
-	// its token delete when the read ran.
+	// Each failed write must leave a marker that a recovery will act on after the failure.
+	// A recovery first claims the marker in SQL, then invalidates Redis, then deletes it.
+	// So an unclaimed marker read after this failure will be claimed, and Redis invalidated,
+	// only after this write's database change: it already covers the failure, whichever
+	// request recorded it. Only a missing or claimed marker needs a new durable record.
 	public function mark_unconfirmed(): void {
 		global $wpdb;
 		if ( null === $this->recovery_option ) {
 			return;
 		}
-		if ( null !== $this->token ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Bypass the object cache for the shared recovery marker.
-			$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
-			if ( ! $wpdb->last_error && $pending === $this->token ) {
-				$this->unrecorded = true;
-				return;
-			}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Bypass the object cache for the shared recovery marker.
+		$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
+		if ( ! $wpdb->last_error && is_string( $pending ) && '' !== $pending && false === strpos( $pending, self::CLAIMED ) ) {
+			return;
 		}
 		$this->record_unconfirmed();
 	}
 
+	// Retry a record that failed earlier in this request, in case the database recovered.
 	public function finish_unconfirmed(): void {
 		if ( $this->unrecorded && null !== $this->recovery_option ) {
 			$this->record_unconfirmed();
@@ -83,23 +79,19 @@ final class Orchard_Object_Store {
 	// Use SQL directly: the option API itself calls the object cache.
 	private function record_unconfirmed(): void {
 		global $wpdb;
-		if ( ! $this->finishing ) {
-			$this->finishing = true;
-			register_shutdown_function( array( $this, 'finish_unconfirmed' ) );
-		}
 		// A fresh token for each record prevents a concurrent recovery from acknowledging a later write.
 		$token = bin2hex( random_bytes( 16 ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$recorded = $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option,
 			'option_value' => $token, 'autoload' => 'no' ) );
 		if ( false === $recorded ) {
-			// Retry at the next failure or at shutdown, in case the database recovers.
-			$this->token      = null;
+			if ( ! $this->unrecorded ) {
+				register_shutdown_function( array( $this, 'finish_unconfirmed' ) );
+			}
 			$this->unrecorded = true;
 			$this->fail( new Orchard_Object_Store_Failure( 'Cache recovery could not be recorded. Flush the object cache after database access is restored.' ) );
 			return;
 		}
-		$this->token      = $token;
 		$this->unrecorded = false;
 	}
 
@@ -107,12 +99,31 @@ final class Orchard_Object_Store {
 		global $wpdb;
 		$table = $wpdb->base_prefix . 'options';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Read the shared marker before allowing any Redis reads.
-		$token = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
+		$marker = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
 		if ( $wpdb->last_error ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
-		if ( null === $token ) {
+		if ( null === $marker ) {
 			return;
+		}
+		// Claim the marker before touching Redis. A failure that reads the claimed marker records a new one,
+		// so this recovery cannot acknowledge a write that failed after its Redis step.
+		$token = str_replace( self::CLAIMED, '', $marker );
+		$claimed = $token . self::CLAIMED;
+		if ( $marker !== $claimed ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$updated = $wpdb->update( $table, array( 'option_value' => $claimed ), array( 'option_name' => $this->recovery_option, 'option_value' => $marker ) );
+			if ( 1 !== $updated ) {
+				// Another worker may have claimed or finished this marker first.
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
+				if ( null === $pending && ! $wpdb->last_error ) {
+					return;
+				}
+				if ( $pending !== $claimed ) {
+					throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+				}
+			}
 		}
 		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
 		$script = "if redis.call('EXISTS', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1]); redis.call('SET', KEYS[2], '1', 'EX', 86400) end return 1";
@@ -121,7 +132,7 @@ final class Orchard_Object_Store {
 		}
 		// If a new failure raced with us, leave it pending and bypass Redis for this request.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$removed = $wpdb->delete( $table, array( 'option_name' => $this->recovery_option, 'option_value' => $token ) );
+		$removed = $wpdb->delete( $table, array( 'option_name' => $this->recovery_option, 'option_value' => $claimed ) );
 		if ( 0 === $removed ) {
 			// Another worker may already have acknowledged this exact marker.
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery

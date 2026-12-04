@@ -522,46 +522,79 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
-// An outage rewrites the shared recovery marker only when no token from this request
-// is still pending, plus once at shutdown, instead of once per failed cache write.
+// During an outage the shared recovery marker is written once, not once per failed cache write,
+// even when several failing requests interleave. Each failure costs one lock-free marker read.
 global $wpdb;
 $outage_prefix = $prefix . '-outage';
 $marker = 'orchard_object_cache_recovery_' . hash('sha256', $outage_prefix);
+$marker_value = static function () use ($wpdb, $marker) {
+    return $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $marker));
+};
 $marker_writes = 0;
-$count_marker = static function ($sql) use (&$marker_writes, $marker) {
-    if (stripos(ltrim($sql), 'REPLACE') === 0 && strpos($sql, $marker) !== false) {
-        ++$marker_writes;
+$marker_reads = 0;
+$count_marker = static function ($sql) use (&$marker_writes, &$marker_reads, $marker) {
+    if (strpos($sql, $marker) !== false) {
+        if (stripos(ltrim($sql), 'REPLACE') === 0) { ++$marker_writes; }
+        if (stripos(ltrim($sql), 'SELECT') === 0) { ++$marker_reads; }
     }
     return $sql;
 };
+$offline_config = ['host' => '127.0.0.1', 'port' => 1, 'timeout' => 0.1, 'tls' => false] + $config;
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
 add_filter('query', $count_marker);
 try {
-    $offline_store = new Store(['host' => '127.0.0.1', 'port' => 1, 'timeout' => 0.1, 'tls' => false] + $config, $outage_prefix);
-    $offline = new Cache($offline_store, true, 1);
+    $first = new Cache(new Store($offline_config, $outage_prefix), true, 1);
+    $second = new Cache(new Store($offline_config, $outage_prefix), true, 1);
     for ($i = 0; $i < 50; ++$i) {
-        $offline->set("key$i", $i, 'outage');
-        $offline->delete("gone$i", 'outage');
+        $first->set("key$i", $i, 'outage');
+        $second->delete("gone$i", 'outage');
     }
-    $offline->set_multiple(['x' => 1, 'y' => 2], 'outage');
-    $offline->replace('x', 3, 'outage');
     $check(1, $marker_writes);
-    // A recovery in another worker consumes the token. The next failure records a new one.
+    $check(100, $marker_reads);
+    // A finished recovery removes the marker. The next failure records a new one.
     $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
-    $offline->set('after-recovery', 1, 'outage');
+    $second->set('after-recovery', 1, 'outage');
     $check(2, $marker_writes);
-    $check(true, null !== $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $marker)));
-    // Nothing was skipped since that record, so shutdown has nothing to add.
-    $offline_store->finish_unconfirmed();
-    $check(2, $marker_writes);
-    $offline->delete('skipped', 'outage');
-    $check(2, $marker_writes);
-    $offline_store->finish_unconfirmed();
+    $check(true, is_string($marker_value()));
+    // A claimed marker may already be past its Redis step, so a failure records a fresh one.
+    $wpdb->update($wpdb->base_prefix . 'options', ['option_value' => $marker_value() . ':recovering'], ['option_name' => $marker]);
+    $first->delete('after-claim', 'outage');
     $check(3, $marker_writes);
-    $offline_store->finish_unconfirmed();
-    $check(3, $marker_writes);
+    $check(false, strpos((string) $marker_value(), ':recovering'));
 } finally {
     remove_filter('query', $count_marker);
     $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
 }
+
+// Pause a recovery between its Redis invalidation and its marker delete. Meanwhile an
+// already-connected worker refills a key with old data, and a failing request changes that
+// data without reaching Redis. A fresh reader must still miss while that request is running.
+$race_prefix = $prefix . '-race';
+$race_marker = 'orchard_object_cache_recovery_' . hash('sha256', $race_prefix);
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $race_marker]);
+$worker = $client($race_prefix);
+$worker->get('warm-up', 'race', true);
+$failing = new Cache(new Store($offline_config, $race_prefix), true, 1);
+$failing->delete('setup', 'race');
+$check(true, is_string($wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $race_marker))));
+$paused = false;
+$pause = static function ($sql) use (&$paused, $race_marker, $worker, $failing) {
+    if (!$paused && stripos(ltrim($sql), 'DELETE') === 0 && strpos($sql, $race_marker) !== false) {
+        $paused = true;
+        $worker->set('price', 'old', 'race');
+        $failing->delete('price', 'race');
+    }
+    return $sql;
+};
+add_filter('query', $pause);
+try {
+    $recovering = $client($race_prefix);
+    $recovering->get('anything', 'race', true);
+} finally {
+    remove_filter('query', $pause);
+}
+$check(true, $paused);
+$check(false, $client($race_prefix)->get('price', 'race', true));
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $race_marker]);
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
