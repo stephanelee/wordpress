@@ -29,18 +29,41 @@ function orchard_page_cache_queue( $kind, $url ) {
 		return;
 	}
 	if ( $kind === 'purge' && ! orchard_page_cache_index_get( $name ) &&
-		orchard_page_cache_job_count( 'purge' ) >= max( 30, (int) apply_filters( 'orchard_page_cache_purge_limit', 500 ) ) ) {
-		orchard_page_cache_purge_everything();
+		orchard_page_cache_job_count( 'purge' ) >= max( 30, (int) apply_filters( 'orchard_page_cache_purge_limit', 500 ) ) &&
+		orchard_page_cache_purge_everything() ) {
 		return;
 	}
 	orchard_page_cache_index_set( $name, wp_json_encode( array( 'url' => $url, 'token' => wp_generate_uuid4() ) ) );
 }
 
 function orchard_page_cache_purge_everything() {
+	$covered_jobs = orchard_page_cache_last_purge_job_id();
+	if ( ! $covered_jobs || ! orchard_page_cache_request_full_purge() ) {
+		return false;
+	}
+	orchard_page_cache_drop_purge_jobs_through( $covered_jobs );
+	return true;
+}
+
+function orchard_page_cache_last_purge_job_id() {
 	global $wpdb;
-	update_option( 'orchard_page_cache_edge_wanted', wp_generate_uuid4(), false );
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove queued URL purges by escaped prefix.
-	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%' ) );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Snapshot the queued URL purges by escaped prefix.
+	$id = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(option_id) FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%' ) );
+	return $wpdb->last_error ? 0 : (int) $id;
+}
+
+function orchard_page_cache_request_full_purge() {
+	global $wpdb;
+	$wanted = wp_generate_uuid4();
+	update_option( 'orchard_page_cache_edge_wanted', $wanted, false );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Confirm the stored value, not a cached copy.
+	return $wanted === $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name = %s", 'orchard_page_cache_edge_wanted' ) );
+}
+
+function orchard_page_cache_drop_purge_jobs_through( $last_id ) {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove only the URL purges that existed before the full purge was requested.
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s AND option_id <= %d", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%', $last_id ) );
 }
 
 function orchard_page_cache_job_count( $kind ) {

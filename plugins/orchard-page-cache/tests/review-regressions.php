@@ -212,6 +212,50 @@ orchard_page_cache_queue( 'purge', home_url( '/after-full-purge/' ) );
 orchard_test_expect( get_option( 'orchard_page_cache_edge_wanted' ) === $wanted && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', home_url( '/after-full-purge/' ) ) ), 'A short queue escalated again' );
 update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted' ), false );
 
+$purge_job = static function ( $path ) {
+	return orchard_page_cache_job_name( 'purge', home_url( $path ) );
+};
+$queue_purges = static function ( $prefix, $count ) {
+	for ( $n = 0; $n < $count; ++$n ) {
+		orchard_page_cache_queue( 'purge', home_url( "/$prefix-$n/" ) );
+	}
+};
+$clear_purges = static function () use ( $wpdb ) {
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%' ) ); // phpcs:ignore
+};
+$small_limit = static function () { return 30; };
+add_filter( 'orchard_page_cache_purge_limit', $small_limit );
+try {
+	$clear_purges();
+	$queue_purges( 'interleave', 30 );
+	$requeued_before = orchard_page_cache_index_get( $purge_job( '/interleave-0/' ) );
+	$other_worker = static function () use ( $purge_job ) {
+		orchard_page_cache_index_set( $purge_job( '/queued-meanwhile/' ), wp_json_encode( array( 'url' => home_url( '/queued-meanwhile/' ), 'token' => wp_generate_uuid4() ) ) );
+		orchard_page_cache_index_set( $purge_job( '/interleave-0/' ), wp_json_encode( array( 'url' => home_url( '/interleave-0/' ), 'token' => wp_generate_uuid4() ) ) );
+	};
+	add_action( 'update_option_orchard_page_cache_edge_wanted', $other_worker );
+	orchard_page_cache_queue( 'purge', home_url( '/trigger/' ) );
+	remove_action( 'update_option_orchard_page_cache_edge_wanted', $other_worker );
+	orchard_test_expect( orchard_page_cache_full_pending() && null === orchard_page_cache_index_get( $purge_job( '/interleave-1/' ) ), 'The covered URL purges were not replaced by a full purge' );
+	orchard_test_expect( null !== orchard_page_cache_index_get( $purge_job( '/queued-meanwhile/' ) ), 'A purge queued after the full purge request was dropped' );
+	$requeued_after = orchard_page_cache_index_get( $purge_job( '/interleave-0/' ) );
+	orchard_test_expect( null !== $requeued_after && $requeued_after !== $requeued_before, 'A purge re-queued after the full purge request was dropped' );
+
+	update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted' ), false );
+	$clear_purges();
+	$queue_purges( 'unsaved', 30 );
+	$wanted = get_option( 'orchard_page_cache_edge_wanted' );
+	$keep_wanted = static function () use ( $wanted ) { return $wanted; };
+	add_filter( 'pre_update_option_orchard_page_cache_edge_wanted', $keep_wanted );
+	orchard_page_cache_queue( 'purge', home_url( '/unsaved-trigger/' ) );
+	remove_filter( 'pre_update_option_orchard_page_cache_edge_wanted', $keep_wanted );
+	orchard_test_expect( 31 === orchard_page_cache_job_count( 'purge' ) && ! orchard_page_cache_full_pending(), 'URL purges were dropped although the full purge request was not saved' );
+} finally {
+	remove_filter( 'orchard_page_cache_purge_limit', $small_limit );
+	$clear_purges();
+	update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted' ), false );
+}
+
 $tokens = new ReflectionMethod( 'Orchard_Page_Delivery', 'has_token' );
 if ( PHP_VERSION_ID < 80100 ) {
 	$tokens->setAccessible( true );
