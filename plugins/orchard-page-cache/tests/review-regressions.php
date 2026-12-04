@@ -397,6 +397,124 @@ try {
 } finally {
 	remove_filter( 'option_orchard_page_cache_settings', $enable_recent );
 }
+$writer = wp_insert_user( array( 'user_login' => wp_generate_uuid4(), 'user_pass' => wp_generate_password(), 'role' => 'author' ) );
+$written = array();
+for ( $i = 0; $i < 51; ++$i ) {
+	$written[] = wp_insert_post( array( 'post_title' => "Batch $i", 'post_status' => 'publish', 'post_author' => $writer ) );
+}
+$first_url = get_permalink( $written[0] );
+$last_url = get_permalink( $written[50] );
+$first_rev = orchard_page_cache_revision( $first_url );
+$last_rev = orchard_page_cache_revision( $last_url );
+$second_last_url = get_permalink( $written[49] );
+$second_last_rev = orchard_page_cache_revision( $second_last_url );
+orchard_page_cache_author_changed( $writer );
+$next = array( (int) $writer, '', $written[49] );
+orchard_test_expect( $first_rev !== orchard_page_cache_revision( $first_url ) && $second_last_rev !== orchard_page_cache_revision( $second_last_url ) &&
+	$last_rev === orchard_page_cache_revision( $last_url ), 'The first author batch did not stop at 50 posts' );
+orchard_test_expect( false !== wp_next_scheduled( 'orchard_page_cache_author_batch', $next ), 'The next author batch was not scheduled after the highest processed post' );
+wp_update_post( array( 'ID' => $written[3], 'post_status' => 'draft' ) );
+$last_rev = orchard_page_cache_revision( $last_url );
+do_action_ref_array( 'orchard_page_cache_author_batch', $next );
+orchard_test_expect( $last_rev !== orchard_page_cache_revision( $last_url ), 'A post skipped when an earlier post left the author batch' );
+orchard_test_expect( false === wp_next_scheduled( 'orchard_page_cache_author_batch', array( (int) $writer, '', $written[50] ) ), 'A short author batch scheduled another' );
+wp_unschedule_hook( 'orchard_page_cache_author_batch' );
+foreach ( $written as $post_id ) {
+	wp_delete_post( $post_id, true );
+}
+if ( ! orchard_page_cache_credentials() ) {
+	$stuck = home_url( '/stuck-purge/' );
+	update_option( 'orchard_page_cache_edge_wanted', wp_generate_uuid4(), false );
+	orchard_page_cache_index_set( orchard_page_cache_job_name( 'purge', $stuck ), wp_json_encode( array( 'url' => $stuck ) ) );
+	add_filter( 'option_orchard_page_cache_settings', $enable_edge );
+	orchard_page_cache_purge_edge();
+	remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
+	orchard_test_expect( orchard_page_cache_full_pending() && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $stuck ) ), 'An enabled integration dropped its pending purge' );
+	delete_option( 'orchard_page_cache_edge_retry' );
+	wp_clear_scheduled_hook( 'orchard_page_cache_purge_edge' );
+	orchard_page_cache_purge_edge();
+	orchard_test_expect( orchard_page_cache_full_pending() && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $stuck ) ), 'A purge without credentials was dropped instead of kept for later' );
+	orchard_test_expect( 'Purge paused until Cloudflare credentials are restored.' === get_option( 'orchard_page_cache_edge_error' ), 'The paused purge left no status' );
+	orchard_test_expect( false === wp_next_scheduled( 'orchard_page_cache_purge_edge' ), 'A paused purge kept scheduling retries' );
+
+	$warm_url = home_url( '/' );
+	orchard_page_cache_queue( 'warm', $warm_url );
+	orchard_page_cache_warm( true );
+	orchard_test_expect( false !== strpos( (string) get_option( 'orchard_page_cache_warm_status' ), $warm_url ), 'Warming waited for a paused purge while the integration is off' );
+	delete_option( 'orchard_pc_manual_warming' );
+	orchard_page_cache_ack( (object) array( 'option_name' => orchard_page_cache_job_name( 'purge', $stuck ), 'option_value' => orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $stuck ) ), 'indexed_row' => 1 ) );
+	update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted' ), false );
+	delete_option( 'orchard_page_cache_edge_error' );
+}
+
+$edge_copy = static function ( $response, $args, $url ) {
+	return array( 'headers' => array( 'cf-cache-status' => 'HIT', 'x-orchard-cache' => 'HIT', 'content-type' => 'text/html' ),
+		'body' => '<!DOCTYPE html><html><head><title>Edge</title></head><body>Cached at the edge</body></html>',
+		'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+};
+$edge_job = orchard_page_cache_job_name( 'warm', home_url( '/edge-served/' ) );
+$wanted_before = get_option( 'orchard_page_cache_edge_wanted' );
+update_option( 'orchard_page_cache_edge_wanted', wp_generate_uuid4(), false );
+update_option( 'orchard_page_cache_edge_failures', 7, false );
+add_filter( 'option_orchard_page_cache_settings', $enable_edge );
+add_filter( 'pre_http_request', $edge_copy, 20, 3 );
+try {
+	orchard_page_cache_queue( 'warm', home_url( '/edge-served/' ) );
+	orchard_page_cache_warm( true );
+	$edge_state = json_decode( (string) orchard_page_cache_index_get( $edge_job ), true );
+	orchard_test_expect( 1 === ( $edge_state['attempts'] ?? 0 ), 'A Cloudflare HIT was counted as an origin warm' );
+	orchard_test_expect( 0 === strpos( (string) get_option( 'orchard_page_cache_warm_status' ), 'Retry pending' ), 'An edge-served warm did not schedule a retry' );
+	for ( $attempt = 0; $attempt < 2; ++$attempt ) {
+		$edge_state['due'] = 0;
+		orchard_page_cache_index_set( $edge_job, wp_json_encode( $edge_state ) );
+		orchard_page_cache_warm( true );
+		$edge_state = json_decode( (string) orchard_page_cache_index_get( $edge_job ), true );
+	}
+	orchard_test_expect( ! orchard_page_cache_index_get( $edge_job ), 'Edge-served warm retries were not bounded' );
+	orchard_test_expect( 0 === strpos( (string) get_option( 'orchard_page_cache_warm_status' ), 'Served by Cloudflare' ), 'An edge-served warm was reported as warmed' );
+} finally {
+	remove_filter( 'pre_http_request', $edge_copy, 20 );
+	remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
+	update_option( 'orchard_page_cache_edge_wanted', $wanted_before, false );
+	delete_option( 'orchard_page_cache_edge_failures' );
+	delete_option( 'orchard_pc_manual_warming' );
+	$wpdb->delete( $wpdb->prefix . 'orchard_pc_index', array( 'option_name' => $edge_job ) );
+}
+$leaf = orchard_page_cache_prepare_directory();
+orchard_test_expect( is_string( $leaf ) && is_dir( $leaf ), 'The cache directory could not be prepared' );
+try {
+	file_put_contents( $leaf . '/' . str_repeat( 'a', 64 ) . '.html', 'cached' );
+	file_put_contents( $leaf . '/notes.txt', 'not ours' );
+	Orchard_Page_Store::remove_all();
+	orchard_test_expect( ! file_exists( $leaf . '/' . str_repeat( 'a', 64 ) . '.html' ) && is_file( $leaf . '/notes.txt' ), 'Uninstall removed an unknown file or kept a cached page' );
+	wp_delete_file( $leaf . '/notes.txt' );
+	Orchard_Page_Store::remove_all();
+	orchard_test_expect( ! file_exists( $leaf ) && ! file_exists( dirname( $leaf ) ), 'Uninstall left the cache folders behind' );
+} finally {
+	wp_delete_file( $leaf . '/notes.txt' );
+	orchard_page_cache_prepare_directory();
+}
+
+$leaf = orchard_page_cache_prepare_directory();
+$late_file = null;
+$late_writer = static function ( $file ) use ( &$late_file ) {
+	if ( null === $late_file && '.htaccess' === basename( $file ) ) {
+		$late_file = dirname( $file ) . '/' . str_repeat( 'b', 64 ) . '.html';
+		file_put_contents( $late_file, 'written during removal' );
+	}
+	return $file;
+};
+add_filter( 'wp_delete_file', $late_writer );
+try {
+	Orchard_Page_Store::remove_all();
+} finally {
+	remove_filter( 'wp_delete_file', $late_writer );
+}
+$late_name = basename( (string) $late_file );
+orchard_test_expect( null !== $late_file && is_file( $leaf . '/' . $late_name ), 'A file written during removal was lost or left outside the cache directory' );
+orchard_test_expect( Orchard_Page_Store::GUARD === file_get_contents( $leaf . '/.htaccess' ), 'A failed removal left the cache directory without its guard' );
+wp_delete_file( $leaf . '/' . $late_name );
+
 global $wpdb;
 $index = $wpdb->prefix . 'orchard_pc_index';
 $old_epoch = wp_generate_uuid4();
