@@ -205,7 +205,56 @@ for ( $n = 0; $n < 1100; ++$n ) {
 	orchard_page_cache_queue( 'purge', $bulk_url );
 	orchard_page_cache_index_set( orchard_page_cache_revision_name( $epoch, $bulk_url ), wp_generate_uuid4() );
 }
-orchard_test_expect( $option_count() === $initial_count && orchard_page_cache_job_count( 'purge' ) >= 1100, 'Bulk jobs or revisions spilled into wp_options' );
+orchard_test_expect( $option_count() === $initial_count, 'Bulk jobs or revisions spilled into wp_options' );
+orchard_test_expect( orchard_page_cache_job_count( 'purge' ) < 500 && orchard_page_cache_full_pending(), 'A long purge queue did not become a full purge' );
+$wanted = get_option( 'orchard_page_cache_edge_wanted' );
+orchard_page_cache_queue( 'purge', home_url( '/after-full-purge/' ) );
+orchard_test_expect( get_option( 'orchard_page_cache_edge_wanted' ) === $wanted && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', home_url( '/after-full-purge/' ) ) ), 'A short queue escalated again' );
+update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted' ), false );
+
+$purge_job = static function ( $path ) {
+	return orchard_page_cache_job_name( 'purge', home_url( $path ) );
+};
+$queue_purges = static function ( $prefix, $count ) {
+	for ( $n = 0; $n < $count; ++$n ) {
+		orchard_page_cache_queue( 'purge', home_url( "/$prefix-$n/" ) );
+	}
+};
+$clear_purges = static function () use ( $wpdb ) {
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%' ) ); // phpcs:ignore
+};
+$small_limit = static function () { return 30; };
+add_filter( 'orchard_page_cache_purge_limit', $small_limit );
+try {
+	$clear_purges();
+	$queue_purges( 'interleave', 30 );
+	$requeued_before = orchard_page_cache_index_get( $purge_job( '/interleave-0/' ) );
+	$other_worker = static function () use ( $purge_job ) {
+		orchard_page_cache_index_set( $purge_job( '/queued-meanwhile/' ), wp_json_encode( array( 'url' => home_url( '/queued-meanwhile/' ), 'token' => wp_generate_uuid4() ) ) );
+		orchard_page_cache_index_set( $purge_job( '/interleave-0/' ), wp_json_encode( array( 'url' => home_url( '/interleave-0/' ), 'token' => wp_generate_uuid4() ) ) );
+	};
+	add_action( 'update_option_orchard_page_cache_edge_wanted', $other_worker );
+	orchard_page_cache_queue( 'purge', home_url( '/trigger/' ) );
+	remove_action( 'update_option_orchard_page_cache_edge_wanted', $other_worker );
+	orchard_test_expect( orchard_page_cache_full_pending() && null === orchard_page_cache_index_get( $purge_job( '/interleave-1/' ) ), 'The covered URL purges were not replaced by a full purge' );
+	orchard_test_expect( null !== orchard_page_cache_index_get( $purge_job( '/queued-meanwhile/' ) ), 'A purge queued after the full purge request was dropped' );
+	$requeued_after = orchard_page_cache_index_get( $purge_job( '/interleave-0/' ) );
+	orchard_test_expect( null !== $requeued_after && $requeued_after !== $requeued_before, 'A purge re-queued after the full purge request was dropped' );
+
+	update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted' ), false );
+	$clear_purges();
+	$queue_purges( 'unsaved', 30 );
+	$wanted = get_option( 'orchard_page_cache_edge_wanted' );
+	$keep_wanted = static function () use ( $wanted ) { return $wanted; };
+	add_filter( 'pre_update_option_orchard_page_cache_edge_wanted', $keep_wanted );
+	orchard_page_cache_queue( 'purge', home_url( '/unsaved-trigger/' ) );
+	remove_filter( 'pre_update_option_orchard_page_cache_edge_wanted', $keep_wanted );
+	orchard_test_expect( 31 === orchard_page_cache_job_count( 'purge' ) && ! orchard_page_cache_full_pending(), 'URL purges were dropped although the full purge request was not saved' );
+} finally {
+	remove_filter( 'orchard_page_cache_purge_limit', $small_limit );
+	$clear_purges();
+	update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted' ), false );
+}
 
 $tokens = new ReflectionMethod( 'Orchard_Page_Delivery', 'has_token' );
 if ( PHP_VERSION_ID < 80100 ) {
@@ -216,6 +265,18 @@ $mtime = filemtime( WP_PLUGIN_DIR . '/' . $asset );
 $asset_url = plugins_url( $asset );
 orchard_test_expect( ! $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . $mtime . '"></script>' ), 'Verified plugin timestamp blocked caching' );
 orchard_test_expect( $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . ( $mtime + 1 ) . '"></script>' ), 'Unverified asset token was accepted' );
+$uploads = wp_get_upload_dir();
+$generated = 'orchard-test-' . wp_generate_uuid4() . '.css';
+file_put_contents( $uploads['basedir'] . '/' . $generated, 'body{}' );
+try {
+	$generated_mtime = filemtime( $uploads['basedir'] . '/' . $generated );
+	$generated_url = $uploads['baseurl'] . '/' . $generated;
+	orchard_test_expect( ! $tokens->invoke( null, '<link rel="stylesheet" href="' . $generated_url . '?ver=' . $generated_mtime . '">' ), 'Verified uploads timestamp blocked caching' );
+	orchard_test_expect( $tokens->invoke( null, '<link rel="stylesheet" href="' . $generated_url . '?ver=' . ( $generated_mtime + 1 ) . '">' ), 'Unverified uploads token was accepted' );
+} finally {
+	wp_delete_file( $uploads['basedir'] . '/' . $generated );
+}
+orchard_test_expect( $tokens->invoke( null, '<p>Ready</p><!-- guest 9f86d081e4 -->' ), 'A nonce-shaped value in a comment was shared' );
 orchard_test_expect( ! orchard_page_cache_public_path( '/shop/checkout/', '' ) && orchard_page_cache_public_path( '/contact/', '' ), 'Origin route protection changed' );
 $rules = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array( 'all_public_routes' => 1 ) ) );
 orchard_test_expect( strpos( $rules['public']['expression'], '/contact' ) !== false, 'Missing additional Cloudflare contact exclusion' );
@@ -269,5 +330,22 @@ wp_unschedule_hook( 'orchard_page_cache_author_batch' );
 foreach ( $written as $post_id ) {
 	wp_delete_post( $post_id, true );
 }
+global $wpdb;
+$index = $wpdb->prefix . 'orchard_pc_index';
+$old_epoch = wp_generate_uuid4();
+$values = array();
+for ( $i = 0; $i < 5000; ++$i ) {
+	$values[] = $wpdb->prepare( '(%s,%s)', 'orchard_pc_v2_' . $old_epoch . '_prune_' . $i, 'x' );
+}
+foreach ( array_chunk( $values, 1000 ) as $chunk ) {
+	$wpdb->query( "INSERT INTO $index (option_name,option_value) VALUES " . implode( ',', $chunk ) ); // phpcs:ignore
+}
+$current = 'orchard_pc_v2_' . orchard_test_epoch() . '_prune_current';
+orchard_page_cache_index_set( $current, 'keep' );
+orchard_page_cache_prune_metadata();
+$left = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_v2_' . $old_epoch ) . '%' ) ); // phpcs:ignore
+orchard_test_expect( 0 === $left, "Pruning left $left old-epoch rows" );
+orchard_test_expect( 'keep' === orchard_page_cache_index_get( $current ), 'Pruning removed a current-epoch row' );
+$wpdb->delete( $index, array( 'option_name' => $current ) );
 
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );
