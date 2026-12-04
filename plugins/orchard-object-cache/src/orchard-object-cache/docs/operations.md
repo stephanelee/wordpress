@@ -100,4 +100,5 @@ Settings shows a 24-hour UTC table with hit rates, Redis calls and milliseconds 
 - A group flush removes its directory entry and unlinks its hash or scans for that generation’s individual object keys. A runtime flush clears only request-local values. Other requests can retain already-loaded values until they end or force a Redis read.
 - Redis memory eviction on the hash layout can evict a whole group. For new writes, a positive TTL starts when WordPress begins the cache write. Request memory and Redis use the same deadline, including time spent serializing a batch. Entries requested with zero expiry use a seven-day Redis retention period.
 - Orchard Object Cache connects to a standalone writable Redis endpoint through PhpRedis.
+- Redis Cluster and proxies that require every key to be declared to a script, such as some managed Redis gateways, are not supported. The cache script derives key names from the installation root while it runs, so those endpoints reject it with cross-slot or undeclared-key errors. Site Health and `wp orchard-cache health` then report that the endpoint is a Redis Cluster or a key-checking proxy.
 
