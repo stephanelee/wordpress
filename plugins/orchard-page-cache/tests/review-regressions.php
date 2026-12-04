@@ -308,6 +308,58 @@ try {
 	orchard_page_cache_sync_early( $early_before );
 }
 
+$former_uploads = get_temp_dir() . 'orchard-former-uploads-' . wp_generate_uuid4();
+$former_rule = $former_uploads . '/.htaccess';
+$former_option = 'orchard_pc_static_' . hash( 'sha256', $former_uploads );
+wp_mkdir_p( $former_uploads );
+$status_before = get_option( 'orchard_pc_static_status', array() );
+try {
+	orchard_page_cache_managed_file( $former_rule, '# former rule', true, $former_option );
+	update_option( 'orchard_pc_static_status', array( $former_uploads => 'Installed.' ), false );
+	add_filter( 'file_mod_allowed', $deny, 10, 2 );
+	$kept = orchard_page_cache_keep_cleanup_record( orchard_page_cache_remove_integrations() );
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	orchard_test_expect( in_array( $former_option, $kept, true ) && in_array( 'orchard_pc_static_status', $kept, true ), 'Uninstall would discard the record of a stuck rule' );
+	orchard_test_expect( in_array( $former_uploads, orchard_page_cache_previous_static_directories(), true ), 'A reinstall cannot find the former uploads directory' );
+	orchard_test_expect( ! isset( orchard_page_cache_remove_integrations()[ $former_rule ] ) && ! file_exists( $former_rule ), 'A reinstall did not remove the former uploads rule' );
+} finally {
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	wp_delete_file( $former_rule );
+	rmdir( $former_uploads );
+	delete_option( $former_option );
+	update_option( 'orchard_pc_static_status', $status_before, false );
+}
+
+$early_before = (bool) get_option( 'orchard_pc_dropin_hash' );
+orchard_page_cache_sync_early( true );
+$as_ajax = static function () {
+	return true;
+};
+$stop_response = static function () {
+	return static function () {
+		throw new RuntimeException( 'stopped' );
+	};
+};
+define( 'WP_UNINSTALL_PLUGIN', 'orchard-page-cache/orchard-page-cache.php' );
+add_filter( 'file_mod_allowed', $deny, 10, 2 );
+add_filter( 'wp_doing_ajax', $as_ajax );
+add_filter( 'wp_die_ajax_handler', $stop_response );
+ob_start();
+try {
+	include WP_PLUGIN_DIR . '/orchard-page-cache/uninstall.php';
+	$stopped = false;
+} catch ( RuntimeException $e ) {
+	$stopped = 'stopped' === $e->getMessage();
+} finally {
+	$reply = json_decode( (string) ob_get_clean(), true );
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	remove_filter( 'wp_doing_ajax', $as_ajax );
+	remove_filter( 'wp_die_ajax_handler', $stop_response );
+}
+orchard_test_expect( $stopped && false === ( $reply['success'] ?? null ) && false !== strpos( $reply['data']['errorMessage'] ?? '', $dropin ), 'Plugins screen deletion did not report the stuck drop-in' );
+orchard_test_expect( (bool) get_option( 'orchard_pc_dropin_hash' ) && $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->prefix . 'orchard_pc_index' ) ), 'A stopped deletion discarded state needed to retry it' );
+orchard_page_cache_sync_early( $early_before );
+
 global $wpdb;
 $index = $wpdb->prefix . 'orchard_pc_index';
 $old_epoch = wp_generate_uuid4();

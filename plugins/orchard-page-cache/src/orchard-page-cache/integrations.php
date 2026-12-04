@@ -144,6 +144,25 @@ function orchard_page_cache_cleanup_warning( $failed ) {
 	);
 }
 
+function orchard_page_cache_keep_cleanup_record( $failed ) {
+	$directories = array();
+	foreach ( array_keys( $failed ) as $path ) {
+		if ( '.htaccess' === basename( $path ) ) {
+			$directories[ dirname( $path ) ] = 'The owned file could not be removed.';
+		}
+	}
+	update_option( 'orchard_pc_static_status', $directories, false );
+	return array_merge( array_values( $failed ), array( 'orchard_pc_static_status' ) );
+}
+
+function orchard_page_cache_refuse_deletion( $plugin, $message ) {
+	if ( wp_doing_ajax() ) {
+		wp_send_json_error( array( 'delete' => 'plugin', 'slug' => dirname( $plugin ), 'plugin' => $plugin,
+			'errorCode' => 'orchard_page_cache_cleanup', 'errorMessage' => $message ) );
+	}
+	wp_die( esc_html( $message ), esc_html__( 'Plugin deletion stopped', 'orchard-page-cache' ), array( 'back_link' => true, 'response' => 500 ) );
+}
+
 function orchard_page_cache_static_rules( $enabled = null ) {
 	$config = orchard_page_cache_settings();
 	$enabled = $enabled === null ? (bool) $config['static_headers'] : (bool) $enabled;

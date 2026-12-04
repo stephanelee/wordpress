@@ -4,8 +4,12 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 // Silent deactivation and older releases can leave owned files behind.
 require_once __DIR__ . '/integrations.php';
 $orchard_page_cache_kept = orchard_page_cache_remove_integrations();
-if ( $orchard_page_cache_kept && defined( 'WP_CLI' ) && WP_CLI ) {
+if ( $orchard_page_cache_kept ) {
+	if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
+		orchard_page_cache_refuse_deletion( WP_UNINSTALL_PLUGIN, orchard_page_cache_cleanup_warning( $orchard_page_cache_kept ) );
+	}
 	WP_CLI::warning( orchard_page_cache_cleanup_warning( $orchard_page_cache_kept ) );
+	$orchard_page_cache_kept = orchard_page_cache_keep_cleanup_record( $orchard_page_cache_kept );
 }
 
 global $wpdb;
@@ -26,4 +30,4 @@ $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}orchard_pc_index" );
 			}
 		}
 	} while ( count( $names ) === 250 );
-} )( array_values( $orchard_page_cache_kept ) );
+} )( $orchard_page_cache_kept );
