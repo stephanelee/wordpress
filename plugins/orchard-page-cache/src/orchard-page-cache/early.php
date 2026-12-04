@@ -29,7 +29,13 @@ defined( 'ABSPATH' ) || exit;
 	}
 	$allowed = array( 'HTTP_HOST', 'HTTP_ACCEPT', 'HTTP_ACCEPT_LANGUAGE', 'HTTP_ACCEPT_ENCODING', 'HTTP_USER_AGENT', 'HTTP_CONNECTION',
 		'HTTP_REFERER', 'HTTP_PRIORITY', 'HTTP_UPGRADE_INSECURE_REQUESTS', 'HTTP_SEC_FETCH_DEST', 'HTTP_SEC_FETCH_MODE',
-		'HTTP_SEC_FETCH_SITE', 'HTTP_SEC_FETCH_USER', 'HTTP_SEC_CH_UA', 'HTTP_SEC_CH_UA_MOBILE', 'HTTP_SEC_CH_UA_PLATFORM' );
+		'HTTP_SEC_FETCH_SITE', 'HTTP_SEC_FETCH_USER', 'HTTP_SEC_CH_UA', 'HTTP_SEC_CH_UA_MOBILE', 'HTTP_SEC_CH_UA_PLATFORM',
+		// Load balancers, reverse proxies and CDNs add these to every request. Early routes are uniform for every
+		// visitor, and the scheme is still checked against the home URL below. Host-changing headers stay out.
+		'HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_FORWARDED_PORT', 'HTTP_X_REAL_IP', 'HTTP_TRUE_CLIENT_IP',
+		'HTTP_VIA', 'HTTP_CDN_LOOP', 'HTTP_X_REQUEST_ID', 'HTTP_CF_CONNECTING_IP', 'HTTP_CF_RAY', 'HTTP_CF_VISITOR',
+		// Privacy and prefetch signals browsers send on ordinary navigations.
+		'HTTP_DNT', 'HTTP_SEC_GPC', 'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE' );
 	foreach ( $_SERVER as $name => $value ) {
 		if ( strpos( $name, 'HTTP_' ) === 0 && ! in_array( $name, $allowed, true ) ) {
 			return;

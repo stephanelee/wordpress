@@ -51,12 +51,12 @@ require getenv( 'ORCHARD_WP' ) . '/wp-blog-header.php';
 template = '<html><head><title>Fixture</title></head><body><img src="/apple.png"></html>'
 
 
-def response(script, case, uri="/"):
+def response(script, case, uri="/", extra=None):
     env = dict(os.environ, REDIRECT_STATUS="200", REQUEST_METHOD="GET", REQUEST_URI=uri, QUERY_STRING=uri.partition("?")[2],
                SCRIPT_NAME="/index.php", SCRIPT_FILENAME=str(script), DOCUMENT_ROOT=str(site),
                HTTP_HOST="orchard.invalid", SERVER_NAME="orchard.invalid", SERVER_PORT="443",
                HTTPS="on", HTTP_ACCEPT="text/html", HTTP_USER_AGENT=ua, SERVER_PROTOCOL="HTTP/1.1",
-               ORCHARD_WP=str(site), ORCHARD_CASE=case)
+               ORCHARD_WP=str(site), ORCHARD_CASE=case, **(extra or {}))
     result = subprocess.run(["php-cgi"], env=env, stdout=subprocess.PIPE, check=True)
     headers, body = result.stdout.split(b"\r\n\r\n", 1)
     return BytesParser().parsebytes(headers), body
@@ -94,6 +94,14 @@ with tempfile.TemporaryDirectory() as work:
         assert headers["Cache-Control"] == "private, max-age=60"
         assert b'data-orchard-src="/apple.png"' in body
         assert body.count(b"video.js") == 1 and body.index(b"video.js") < body.index(b"</html>")
+    # Proxy and privacy headers keep early delivery. An unknown header still falls back to normal delivery.
+    proxy = {"HTTP_X_FORWARDED_FOR": "203.0.113.7", "HTTP_X_FORWARDED_PROTO": "https", "HTTP_X_REAL_IP": "203.0.113.7",
+             "HTTP_CF_CONNECTING_IP": "203.0.113.7", "HTTP_CF_RAY": "8f0000000000abcd-YYZ", "HTTP_VIA": "1.1 proxy",
+             "HTTP_DNT": "1", "HTTP_SEC_GPC": "1"}
+    headers, _ = response(script, "early", extra=proxy)
+    assert headers["X-Orchard-Cache"] == "EARLY-HIT", headers
+    headers, _ = response(script, "early", extra={"HTTP_X_FIXTURE_UNKNOWN": "1"})
+    assert headers["X-Orchard-Cache"] == "HIT", headers
     headers, body = response(script, "status")
     assert headers["Status"].startswith("503") and body == b"Maintenance window", (headers, body[:180])
     Path(work, 'template.php').write_text('<html><head></head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
