@@ -19,7 +19,7 @@ final class Orchard_Object_Store {
 	private $signing_key;
 	private $dispatched = false;
 	// The release test checks this against cache.lua. Redis normally has the script.
-	private const SCRIPT_SHA = '62b30d39cf0df5cab0b1373c568f7a04549ae88e';
+	private const SCRIPT_SHA = 'a25217c60103307214227dac012346de954caac3';
 	private $generations = array();
 	private const CLAIMED = ':recovering';
 	private $unrecorded  = false;
@@ -131,11 +131,7 @@ final class Orchard_Object_Store {
 			return;
 		}
 		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
-		$script = "local fresh = false for i = 2, #KEYS do if redis.call('EXISTS', KEYS[i]) == 0 then fresh = true end end " .
-			"if fresh then redis.call('UNLINK', KEYS[1]) end " .
-			"for i = 2, #KEYS do redis.call('SET', KEYS[i], '1', 'EX', 86400) end return 1";
-		$keys   = array_merge( array( $this->root ), $this->acknowledgements( $legacy, $claimed ) );
-		if ( 1 !== $client->eval( $script, $keys, count( $keys ) ) ) {
+		if ( 1 !== $this->invalidate_and_queue_cleanup( $client, $this->acknowledgements( $legacy, $claimed ) ) ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
 		$this->retire_marker( $this->claim_option(), $claimed );
@@ -259,18 +255,29 @@ final class Orchard_Object_Store {
 	}
 
 	public function remove_namespace(): bool {
+		return $this->remove_root( $this->root );
+	}
+
+	public function remove_other_namespace( string $root ): bool {
+		if ( ! preg_match( '/^orchard:v1:[0-9a-f]{64}$/D', $root ) || $root === $this->root ) {
+			return false;
+		}
+		return $this->remove_root( $root );
+	}
+
+	private function remove_root( string $root ): bool {
 		if ( '' !== $this->error ) {
 			return false;
 		}
 		try {
 			$this->connect();
-			if ( false === $this->redis->unlink( $this->root ) ) {
+			if ( false === $this->redis->unlink( $root ) ) {
 				return false;
 			}
 			$cursor = '0';
 			do {
 				// rawCommand distinguishes an empty scan page from a Redis error.
-				$page = $this->redis->rawCommand( 'SCAN', $cursor, 'MATCH', $this->root . ':*', 'COUNT', 256 );
+				$page = $this->redis->rawCommand( 'SCAN', $cursor, 'MATCH', $root . ':*', 'COUNT', 256 );
 				if ( ! is_array( $page ) || count( $page ) !== 2 || ! is_array( $page[1] ) ) {
 					return false;
 				}
@@ -306,31 +313,75 @@ final class Orchard_Object_Store {
 		return $this->socket !== null;
 	}
 
-	/** Invalidate first, then reclaim retired storage before reporting success. */
 	public function flush( string $scope = '' ): bool {
-		$full    = $scope === '';
-		$job     = $full ? bin2hex( random_bytes( 16 ) ) : '';
-		$retired = $full ? $this->run( 'flush', '', array( $job ) ) : $this->run( 'flush_group', $scope );
+		$retired = '' === $scope ? $this->run( 'flush', '', array( bin2hex( random_bytes( 16 ) ) ) ) : $this->run( 'flush_group', $scope );
 		if ( $retired === null ) {
 			$this->mark_unconfirmed();
 			return false;
 		}
-		if ( ! $full && ! $retired[0] ) {
+		return true;
+	}
+
+	public function sweep_pending( float $seconds = 20.0 ): ?bool {
+		if ( $this->error !== '' ) {
+			return null;
+		}
+		$until = microtime( true ) + $seconds;
+		try {
+			if ( ! $this->redis ) {
+				$this->connect();
+			}
+			do {
+				$next = $this->redis->lIndex( $this->pending_sweeps(), 0 );
+				if ( ! is_string( $next ) ) {
+					return true;
+				}
+				if ( ! $this->sweep_batch( $next ) ) {
+					return null;
+				}
+			} while ( microtime( true ) < $until );
+			return ! is_string( $this->redis->lIndex( $this->pending_sweeps(), 0 ) );
+		} catch ( Throwable $e ) {
+			$this->fail( $e );
+			return null;
+		}
+	}
+
+	private function pending_sweeps(): string {
+		return $this->root . ':pending-sweeps';
+	}
+
+	private function sweep_progress(): string {
+		return $this->root . ':sweep-progress';
+	}
+
+	private function invalidate_and_queue_cleanup( $client, array $acknowledgements ): int {
+		$job    = bin2hex( random_bytes( 16 ) );
+		$script = "local fresh = false for i = 4, #KEYS do if redis.call('EXISTS', KEYS[i]) == 0 then fresh = true end end " .
+			"if fresh then redis.call('UNLINK', KEYS[1]) " .
+			"redis.call('HSET', KEYS[2], 'pending', '1') redis.call('EXPIRE', KEYS[2], 86400) " .
+			"redis.call('RPUSH', KEYS[3], ARGV[1]) redis.call('EXPIRE', KEYS[3], 86400) end " .
+			"for i = 4, #KEYS do redis.call('SET', KEYS[i], '1', 'EX', 86400) end return 1";
+		$keys   = array_merge( array( $this->root, $this->root . ':cleanup:' . $job, $this->pending_sweeps() ), $acknowledgements );
+		return (int) $client->eval( $script, array_merge( $keys, array( '|' . $job ) ), count( $keys ) );
+	}
+
+	private function sweep_batch( string $entry ): bool {
+		return $this->sweep_page( $entry, (string) $this->redis->hGet( $this->sweep_progress(), $entry ) );
+	}
+
+	private function sweep_page( string $entry, string $progress ): bool {
+		list( $generation, $job ) = array_pad( explode( '|', $entry, 2 ), 2, '' );
+		$phases = '' === $generation ? array( 'collect', 'protect', 'sweep' ) : array( 'sweep' );
+		list( $step, $cursor ) = array_pad( explode( '|', '' === $progress ? '0|0' : $progress, 2 ), 2, '0' );
+		$step = (int) $step;
+		if ( ! isset( $phases[ $step ] ) ) {
+			$this->redis->lRem( $this->pending_sweeps(), $entry, 1 );
+			$this->redis->hDel( $this->sweep_progress(), $entry );
 			return true;
 		}
-		$generation = $full ? '' : $retired[0];
-		$phases     = $full ? array( 'collect', 'protect', 'sweep' ) : array( 'sweep' );
-		foreach ( $phases as $phase ) {
-			$cursor = '0';
-			do {
-				$page = $this->run( $phase, $generation, array( $cursor, $job ) );
-				if ( $page === null ) {
-					return false;
-				}
-				$cursor = (string) $page[0];
-			} while ( $cursor !== '0' );
-		}
-		return true;
+		$next = isset( $phases[ $step + 1 ] ) ? (string) ( $step + 1 ) : 'done';
+		return null !== $this->run( $phases[ $step ], $generation, array( $cursor, $job, $entry, $progress, (string) $step, $next ) );
 	}
 
 	private const CLUSTER_ERRORS = array( 'CROSSSLOT', 'MOVED ', 'ASK ', 'CLUSTERDOWN', 'non local key', 'same slot', 'undeclared key' );
