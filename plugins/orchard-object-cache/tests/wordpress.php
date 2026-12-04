@@ -699,6 +699,24 @@ $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $legacy_marker,
 $check(false, $client($legacy_prefix)->get('hours', 'legacy', true));
 $check(null, $option_value($legacy_marker));
 $redis->unlink($legacy_root . ':recovered:' . $legacy_token);
+$saved_target = get_site_option('orchard_object_cache_uninstall_target');
+$neighbor = new Cache(Orchard\ObjectCache\make_store(), true, 1);
+try {
+    $neighbor->set('opening-hours', 'neighbor data', 'neighbor', 600);
+    update_site_option('orchard_object_cache_uninstall_target', 'target-of-the-namespace-this-installation-used');
+    $remember = new ReflectionMethod(Plugin::class, 'remember_namespace');
+    if (PHP_VERSION_ID < 80100) { $remember->setAccessible(true); }
+    $remember->invoke(null);
+    $check('target-of-the-namespace-this-installation-used', get_site_option('orchard_object_cache_uninstall_target'));
+    $check('unavailable', Plugin::remove_recorded_namespace(new Store($config, null)));
+    $check('target-of-the-namespace-this-installation-used', get_site_option('orchard_object_cache_uninstall_target'));
+    $check('changed', Plugin::remove_recorded_namespace());
+    $check('neighbor data', $neighbor->get('opening-hours', 'neighbor', true));
+    $check(false, get_site_option('orchard_object_cache_uninstall_target'));
+} finally {
+    $neighbor->delete('opening-hours', 'neighbor');
+    false === $saved_target ? delete_site_option('orchard_object_cache_uninstall_target') : update_site_option('orchard_object_cache_uninstall_target', $saved_target);
+}
 $active_cache = Plugin::active();
 $calls_before_status = $active_cache->metrics()['redis_calls'];
 $check('', Plugin::current_issue());
