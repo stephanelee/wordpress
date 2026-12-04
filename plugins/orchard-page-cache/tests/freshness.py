@@ -44,6 +44,7 @@ echo isset($_COOKIE['display_mode']) || isset($_GET['compact']) ? '<p>Compact</p
 wp_nav_menu(array('menu' => (int) getenv('ORCHARD_MENU'), 'fallback_cb' => false));
 while (have_posts()) { the_post(); echo '<article>' . esc_html(get_the_title()) . '</article>'; }
 if (is_page((int)getenv('ORCHARD_LIST_ID'))) {
+    echo esc_html(implode(', ', get_terms(array('taxonomy'=>'category', 'hide_empty'=>false, 'fields'=>'names'))));
     echo esc_html(get_term_meta((int)get_option('default_category'), 'fixture_color', true));
     echo esc_html(get_comment_meta((int)getenv('ORCHARD_COMMENT'), 'fixture_rating', true));
     echo esc_html(get_user_meta((int)getenv('ORCHARD_USER'), 'fixture_avatar', true));
@@ -239,11 +240,22 @@ def run_mode(work, mode):
         visit('first after listing deleted', 'MISS', '>Independent fixture page</a>', path=directory_path, absent=(moved, '>Renamed fixture</a>'))
         visit('directory warm after deletion', hit, '>Independent fixture page</a>', path=directory_path, absent=(moved, '>Renamed fixture</a>'))
         visit('control after listing deleted', hit, 'Independent fixture page', path=other_path)
-        wp(f"update_post_meta({other}, 'fixture_price', 'Price fixture 12');")
+        wp(f"update_post_meta({post}, 'fixture_price', 'Other price'); update_post_meta({other}, 'fixture_price', 'Price fixture 12');")
         visit('changed metadata dependency', 'MISS', 'Price fixture 12', path=directory_path)
         visit('warm metadata dependency', hit, 'Price fixture 12', path=directory_path)
         wp(f"update_post_meta({other}, 'fixture_admin_field', 'private note');")
         visit('unrelated metadata', hit, 'Price fixture 12', path=directory_path)
+        assert wp(f"delete_post_meta_by_key('fixture_price'); echo (int)metadata_exists('post', {post}, 'fixture_price'), "
+                  f"(int)metadata_exists('post', {other}, 'fixture_price');") == '00'
+        visit('bulk post metadata deletion', 'MISS', path=directory_path, absent=('Price fixture 12',))
+        term_name = f'Empty directory category {directory}'
+        visit('warm before term creation', hit, path=directory_path, absent=(term_name,))
+        term = int(wp(f"$term = wp_insert_term('{term_name}', 'category'); echo $term['term_id'];"))
+        try:
+            visit('new empty category', 'MISS', term_name, path=directory_path)
+            visit('warm with new category', hit, term_name, path=directory_path)
+        finally:
+            wp(f"wp_delete_term({term}, 'category');")
         for kind, target, key in (('term', "(int)get_option('default_category')", 'fixture_color'),
                                   ('comment', comment, 'fixture_rating'), ('user', user, 'fixture_avatar')):
             for operation, value in (('add', 'Initial'), ('update', 'Edited'), ('delete', '')):

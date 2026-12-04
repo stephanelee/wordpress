@@ -12,7 +12,7 @@ We recommend Cloudflare CDN with Orchard Page Cache to serve public assets and e
 
 Requires single-site WordPress 6.5+ and PHP 7.4+.
 
-1. [Download Orchard Page Cache 1.2.19 (ZIP)](plugins/orchard-page-cache/releases/orchard-page-cache-1.2.19.zip).
+1. [Download Orchard Page Cache 1.2.20 (ZIP)](plugins/orchard-page-cache/releases/orchard-page-cache-1.2.20.zip).
 2. In WordPress, open **Plugins → Add Plugin → Upload Plugin**, select the ZIP, click **Install Now**, then **Activate Plugin**.
 3. Open **Settings → Orchard Page Cache** to configure caching and check Cloudflare status.
 
