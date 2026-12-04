@@ -440,8 +440,10 @@ final class Orchard_Page_Delivery {
 	}
 
 	private static function without_asset_timestamp( $url ) {
+		$uploads = wp_get_upload_dir();
 		$roots = array( get_template_directory_uri() => get_template_directory(),
-			get_stylesheet_directory_uri() => get_stylesheet_directory(), plugins_url() => WP_PLUGIN_DIR );
+			get_stylesheet_directory_uri() => get_stylesheet_directory(), plugins_url() => WP_PLUGIN_DIR,
+			$uploads['baseurl'] => $uploads['basedir'] );
 		foreach ( $roots as $base => $dir ) {
 			$prefix = trailingslashit( $base );
 			if ( strpos( $url, $prefix ) !== 0 || ! preg_match( '~^([a-zA-Z0-9_/-]+(?:[.][a-zA-Z0-9_-]+)*[.](?:css|js))[?]ver=([0-9]{10})$~D', substr( $url, strlen( $prefix ) ), $asset ) ) {
