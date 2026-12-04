@@ -53,12 +53,9 @@ function make_store(): Orchard_Object_Store {
 	if ( uses_custom_prefix( $config ) ) {
 		return new Orchard_Object_Store( $config, $config['prefix'] );
 	}
-	list( $namespace, $marker ) = automatic_identity();
-	$store                      = new Orchard_Object_Store( $config, $namespace, true );
-	if ( false !== $marker ) {
-		$store->use_marker_read_at_bootstrap( $marker );
-	}
-	return $store;
+	return new Orchard_Object_Store( $config, static function () {
+		return automatic_identity();
+	}, true );
 }
 
 class_alias( Orchard_Object_Cache::class, __NAMESPACE__ . '\\Cache' );

@@ -540,5 +540,18 @@ if (!Orchard\ObjectCache\uses_custom_prefix(Orchard\ObjectCache\settings())) {
     $check(1, $bootstrap_queries);
     $check('', $booted->health());
 }
+global $wpdb;
+$auto_marker = 'orchard_object_cache_recovery_auto';
+$auto_marker_value = static function () use ($wpdb, $auto_marker) {
+    return $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $auto_marker));
+};
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $auto_marker]);
+$auto_writer = new Cache(Orchard\ObjectCache\make_store(), true, 1);
+$auto_writer->set('price', 'old', 'bootstrap-race', 600);
+$check('old', $auto_writer->get('price', 'bootstrap-race', true));
+$late_reader = new Cache(Orchard\ObjectCache\make_store(), true, 1);
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $auto_marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+$check(false, $late_reader->get('price', 'bootstrap-race', true));
+$check(null, $auto_marker_value());
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");

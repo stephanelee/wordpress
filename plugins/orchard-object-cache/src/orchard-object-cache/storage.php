@@ -20,11 +20,12 @@ final class Orchard_Object_Store {
 	private const SCRIPT_SHA = '62b30d39cf0df5cab0b1373c568f7a04549ae88e';
 	private $generations = array();
 	private $bootstrap_marker;
+	private $identity;
 	public $error        = '';
 	public $calls        = 0;
 	public $micros       = 0;
 
-	public function __construct( array $config, ?string $namespace, bool $automatic = false ) {
+	public function __construct( array $config, $namespace, bool $automatic = false ) {
 		$this->config = $config + array(
 			'host'       => '127.0.0.1',
 			'port'       => 6379,
@@ -37,6 +38,10 @@ final class Orchard_Object_Store {
 			'read_ahead' => true,
 		);
 		$this->recovery_option = $automatic ? 'orchard_object_cache_recovery_auto' : 'orchard_object_cache_recovery_' . hash( 'sha256', (string) $namespace );
+		if ( $namespace instanceof \Closure ) {
+			$this->identity = $namespace;
+			return;
+		}
 		if ( null === $namespace ) {
 			$this->error = 'The cache installation identity is unavailable.';
 			return;
@@ -65,8 +70,19 @@ final class Orchard_Object_Store {
 		}
 	}
 
-	public function use_marker_read_at_bootstrap( ?string $marker ): void {
-		$this->bootstrap_marker = array( $marker );
+	private function resolve_identity(): void {
+		if ( null === $this->identity ) {
+			return;
+		}
+		list( $namespace, $marker ) = ( $this->identity )();
+		$this->identity             = null;
+		if ( null === $namespace ) {
+			throw new Orchard_Object_Store_Failure( 'The cache installation identity is unavailable.' );
+		}
+		$this->root = 'orchard:v1:' . hash( 'sha256', $namespace );
+		if ( false !== $marker ) {
+			$this->bootstrap_marker = array( $marker );
+		}
 	}
 
 	private function pending_marker(): ?string {
@@ -113,6 +129,7 @@ final class Orchard_Object_Store {
 	}
 
 	private function connect() {
+		$this->resolve_identity();
 		$c = $this->config;
 		if ( ! class_exists( 'Redis' ) ) {
 			throw new Orchard_Object_Store_Failure( 'PhpRedis is unavailable.' );
@@ -159,6 +176,11 @@ final class Orchard_Object_Store {
 
 	// Bind uninstall permission to the endpoint, database and namespace used by the installer.
 	public function target_id(): string {
+		try {
+			$this->resolve_identity();
+		} catch ( Orchard_Object_Store_Failure $e ) {
+			return '';
+		}
 		if ( null === $this->root ) {
 			return '';
 		}
