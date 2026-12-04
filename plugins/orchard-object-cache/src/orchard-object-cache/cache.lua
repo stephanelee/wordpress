@@ -36,8 +36,29 @@ end
 -- This ordering also protects writes from workers running an older script.
 if op == 'collect' or op == 'protect' or op == 'sweep' then
     local scratch = root .. ':cleanup:' .. (ARGV[5] or '')
+    local progress = root .. ':sweep-progress'
+    local entry = ARGV[6]
+    if entry then
+        if (redis.call('HGET', progress, entry) or '') ~= ARGV[7] then return {'stale'} end
+        redis.call('EXPIRE', progress, 86400)
+    end
     if scope == '' and redis.call('EXPIRE', scratch, 86400) == 0 then
-        return redis.error_reply('Orchard Object Cache flush inventory expired')
+        if not entry then return redis.error_reply('Orchard Object Cache flush inventory expired') end
+        redis.call('HSET', scratch, 'pending', '1')
+        redis.call('EXPIRE', scratch, 86400)
+        redis.call('HSET', progress, entry, '0|0')
+        return {'restarted'}
+    end
+    local function advance(cursor)
+        if not entry then return end
+        if cursor ~= '0' then
+            redis.call('HSET', progress, entry, ARGV[8] .. '|' .. cursor)
+        elseif ARGV[9] == 'done' then
+            redis.call('LREM', root .. ':pending-sweeps', 1, entry)
+            redis.call('HDEL', progress, entry)
+        else
+            redis.call('HSET', progress, entry, ARGV[9] .. '|0')
+        end
     end
     if op == 'protect' then
         local page = redis.call('HSCAN', root, ARGV[4], 'COUNT', 128)
@@ -57,6 +78,7 @@ if op == 'collect' or op == 'protect' or op == 'sweep' then
                 end
             end
         end
+        advance(page[1])
         return {page[1]}
     end
     local pattern = root .. ':' .. (scope == '' and '*' or scope .. ':*')
@@ -83,6 +105,7 @@ if op == 'collect' or op == 'protect' or op == 'sweep' then
         end
     end
     if scope == '' and op == 'sweep' and page[1] == '0' then redis.call('UNLINK', scratch) end
+    advance(page[1])
     return {page[1]}
 end
 
