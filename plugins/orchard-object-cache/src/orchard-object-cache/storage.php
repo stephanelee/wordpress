@@ -269,7 +269,7 @@ final class Orchard_Object_Store {
 		if ( null === $this->signing_key ) {
 			return null;
 		}
-		$this->resolve_identity( true );
+		$this->resolve_identity( false );
 		$message = '';
 		foreach ( array( (string) $this->root, $scope, $key, $payload ) as $part ) {
 			$message .= pack( 'N', strlen( $part ) ) . $part;
@@ -292,21 +292,26 @@ final class Orchard_Object_Store {
 	}
 
 	public function remove_namespace(): bool {
-		return $this->remove_root( $this->root );
+		return $this->remove_root( null );
 	}
 
 	public function remove_other_namespace( string $root ): bool {
-		if ( ! preg_match( '/^orchard:v1:[0-9a-f]{64}$/D', $root ) || $root === $this->root ) {
+		if ( ! preg_match( '/^orchard:v1:[0-9a-f]{64}$/D', $root ) ) {
 			return false;
 		}
 		return $this->remove_root( $root );
 	}
 
-	private function remove_root( string $root ): bool {
+	private function remove_root( ?string $other_root ): bool {
 		if ( '' !== $this->error ) {
 			return false;
 		}
 		try {
+			$this->resolve_identity( false );
+			if ( null === $this->root || $other_root === $this->root ) {
+				return false;
+			}
+			$root = $other_root ?? $this->root;
 			$this->connect();
 			if ( false === $this->redis->unlink( $root ) ) {
 				return false;
