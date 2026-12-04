@@ -263,20 +263,35 @@ final class Orchard_Page_Changes {
 	}
 }
 
+function orchard_page_cache_can_be_listed( $post ) {
+	if ( 'inherit' === $post->post_status ) {
+		return true;
+	}
+	$status = get_post_status_object( $post->post_status );
+	return $status && $status->public;
+}
+
 function orchard_page_cache_post_meta( $meta, $id, $key ) {
 	// Sites displaying a live counter can opt it back in. Unknown metadata can affect public HTML.
 	$invalidate = ! in_array( $key, array( '_edit_lock', '_edit_last', 'post_views_count' ), true );
 	if ( apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id ) ) {
 		$post = get_post( $id );
-		if ( $post && 'nav_menu_item' === $post->post_type && 'publish' === $post->post_status && 0 === strpos( $key, '_menu_item_' ) ) {
+		if ( ! $post ) {
+			return;
+		}
+		if ( 'nav_menu_item' === $post->post_type && 'publish' === $post->post_status && 0 === strpos( $key, '_menu_item_' ) ) {
 			orchard_page_cache_content_changed();
 			return;
 		}
-		// A query can gain or lose a post even if its previous result was empty.
-		update_option( 'orchard_pc_meta_serial', wp_generate_uuid4(), true );
-		$urls = $post && is_post_publicly_viewable( $post ) && '' === $post->post_password ? array( get_permalink( $post ) ) : array();
-		$dependencies = array( 'meta/' . $id . '/' . strtolower( $key ), 'meta/' . $id . '/', 'meta-query/' . strtolower( $key ), 'meta-query/' );
-		orchard_page_cache_invalidate_urls( $urls, $urls, false, $dependencies );
+		update_option( 'orchard_pc_meta_serial', wp_generate_uuid4(), false );
+		$readers = array( 'meta/' . $id . '/' . strtolower( $key ), 'meta/' . $id . '/' );
+		if ( ! orchard_page_cache_can_be_listed( $post ) ) {
+			orchard_page_cache_invalidate_urls( array(), array(), false, $readers, false );
+			return;
+		}
+		$urls = '' === $post->post_password && is_post_publicly_viewable( $post ) ? array( get_permalink( $post ) ) : array();
+		$dependencies = array_merge( $readers, array( 'meta-query/' . strtolower( $key ), 'meta-query/' ) );
+		orchard_page_cache_invalidate_urls( $urls, $urls, false, $dependencies, false );
 	}
 }
 

@@ -135,16 +135,49 @@ function orchard_page_cache_remove_integrations() {
 	foreach ( $paths as $path => $option ) {
 		orchard_page_cache_managed_file( $path, '', false, $option );
 		if ( get_option( $option ) ) {
-			$failed[] = $path;
+			$failed[ $path ] = $option;
 		}
 	}
-	if ( $failed ) {
-		wp_die( esc_html( sprintf(
-			/* translators: %s: paths to integration files that still need cleanup. */
-			__( 'Orchard Page Cache could not finish cleanup. Restore file permissions or remove the owned files using your deployment process, then retry. Check these paths: %s', 'orchard-page-cache' ),
-			implode( ', ', $failed )
-		) ) );
+	return $failed;
+}
+
+function orchard_page_cache_cleanup_warning( $failed ) {
+	return sprintf(
+		/* translators: %s: paths to integration files that still need cleanup. */
+		__( 'Orchard Page Cache could not remove some of its files. Restore file permissions or remove them using your deployment process: %s', 'orchard-page-cache' ),
+		implode( ', ', array_keys( $failed ) )
+	);
+}
+
+function orchard_page_cache_keep_cleanup_record( $failed ) {
+	$directories = array();
+	foreach ( array_keys( $failed ) as $path ) {
+		if ( '.htaccess' === basename( $path ) ) {
+			$directories[ dirname( $path ) ] = 'The owned file could not be removed.';
+		}
 	}
+	update_option( 'orchard_pc_static_status', $directories, false );
+	return array_merge( array_values( $failed ), array( 'orchard_pc_static_status' ) );
+}
+
+function orchard_page_cache_settle_failed_cleanup( $plugin, $failed, $from_cli ) {
+	if ( ! $failed ) {
+		return array();
+	}
+	$warning = orchard_page_cache_cleanup_warning( $failed );
+	if ( ! $from_cli ) {
+		orchard_page_cache_refuse_deletion( $plugin, $warning );
+	}
+	WP_CLI::warning( $warning );
+	return orchard_page_cache_keep_cleanup_record( $failed );
+}
+
+function orchard_page_cache_refuse_deletion( $plugin, $message ) {
+	if ( wp_doing_ajax() ) {
+		wp_send_json_error( array( 'delete' => 'plugin', 'slug' => dirname( $plugin ), 'plugin' => $plugin,
+			'errorCode' => 'orchard_page_cache_cleanup', 'errorMessage' => $message ) );
+	}
+	wp_die( esc_html( $message ), esc_html__( 'Plugin deletion stopped', 'orchard-page-cache' ), array( 'back_link' => true, 'response' => 500 ) );
 }
 
 function orchard_page_cache_static_rules( $enabled = null ) {
@@ -387,4 +420,24 @@ function orchard_page_cache_claim_language_slot( $name, $revision, $language ) {
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Take over a slot left by an earlier revision of the same URL.
 	$wpdb->update( $wpdb->prefix . 'orchard_pc_index', array( 'option_value' => $claim ), array( 'option_name' => $name, 'option_value' => $held ) );
 	return orchard_page_cache_index_get( $name ) === $claim;
+}
+
+function orchard_page_cache_delete_options( array $prefixes, array $kept ) {
+	global $wpdb;
+	$like  = implode( ' OR ', array_fill( 0, count( $prefixes ), 'option_name LIKE %s' ) );
+	$args  = array_map( static function ( $prefix ) use ( $wpdb ) {
+		return $wpdb->esc_like( $prefix ) . '%';
+	}, $prefixes );
+	$after = '';
+	do {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Enumerate owned keys in bounded batches during uninstall.
+		$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM $wpdb->options WHERE ($like) AND option_name > %s ORDER BY option_name LIMIT 250", array_merge( $args, array( $after ) ) ) );
+		foreach ( array_diff( $names, $kept ) as $name ) {
+			if ( ! delete_option( $name ) ) {
+				return false;
+			}
+		}
+		$after = $names ? end( $names ) : $after;
+	} while ( count( $names ) === 250 );
+	return true;
 }
