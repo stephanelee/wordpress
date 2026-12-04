@@ -48,6 +48,10 @@ function orchard_page_cache_purge_edge() {
 	if ( ! orchard_page_cache_edge_pending() ) {
 		return;
 	}
+	if ( ! orchard_page_cache_settings()['edge'] && ! orchard_page_cache_credentials() ) {
+		update_option( 'orchard_page_cache_edge_error', 'Purge paused until Cloudflare credentials are restored.', false );
+		return;
+	}
 	$retry = (int) get_option( 'orchard_page_cache_edge_retry', 0 );
 	if ( $retry > time() ) {
 		orchard_page_cache_schedule_purge( max( 20, $retry - time() ) );
@@ -198,6 +202,7 @@ function orchard_page_cache_register_maintenance() {
 	add_action( 'deleted_option', 'orchard_page_cache_option_change', 10, 1 );
 	add_action( 'orchard_page_cache_purge_edge', 'orchard_page_cache_purge_edge' );
 	add_action( 'orchard_page_cache_maintenance', 'orchard_page_cache_maintenance' );
+	add_action( 'orchard_page_cache_author_batch', 'orchard_page_cache_author_changed', 10, 3 );
 }
 
 function orchard_page_cache_added_option( $name, $value ) {
