@@ -630,6 +630,32 @@ $check(null, $option_value($double_marker));
 $check(null, $option_value($double_marker . '_claim'));
 $delete_markers($double_marker);
 
+$mixed_prefix = $prefix . '-mixed';
+$mixed_marker = 'orchard_object_cache_recovery_' . hash('sha256', $mixed_prefix);
+$delete_markers($mixed_marker);
+$mixed_writer = $client($mixed_prefix);
+$mixed_writer->get('warm-up', 'mixed', true);
+(new Cache(new Store($offline_config, $mixed_prefix), true, 1))->delete('hours', 'mixed');
+$old_worker_failed = false;
+$fresh_legacy_write = static function ($sql) use (&$old_worker_failed, $mixed_marker, $mixed_writer, $client, $mixed_prefix, $wpdb) {
+    if (!$old_worker_failed && stripos(ltrim($sql), 'DELETE') === 0 && strpos($sql, "'" . $mixed_marker . "_claim'") !== false) {
+        $old_worker_failed = true;
+        $mixed_writer->set('hours', 'stale after a failed 1.3.16 delete', 'mixed', 600);
+        $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $mixed_marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+        $client($mixed_prefix)->get('anything', 'mixed', true);
+    }
+    return $sql;
+};
+add_filter('query', $fresh_legacy_write);
+try {
+    $client($mixed_prefix)->get('anything', 'mixed', true);
+} finally {
+    remove_filter('query', $fresh_legacy_write);
+}
+$check(true, $old_worker_failed);
+$check(false, $client($mixed_prefix)->get('hours', 'mixed', true));
+$delete_markers($mixed_marker);
+
 $legacy_prefix = $prefix . '-legacy';
 $legacy_marker = 'orchard_object_cache_recovery_' . hash('sha256', $legacy_prefix);
 $legacy_root = 'orchard:v1:' . hash('sha256', $legacy_prefix);

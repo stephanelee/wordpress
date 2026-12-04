@@ -117,8 +117,8 @@ final class Orchard_Object_Store {
 			return;
 		}
 		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
-		$script = "local seen = false for i = 2, #KEYS do if redis.call('EXISTS', KEYS[i]) == 1 then seen = true end end " .
-			"if not seen then redis.call('UNLINK', KEYS[1]) end " .
+		$script = "local fresh = false for i = 2, #KEYS do if redis.call('EXISTS', KEYS[i]) == 0 then fresh = true end end " .
+			"if fresh then redis.call('UNLINK', KEYS[1]) end " .
 			"for i = 2, #KEYS do redis.call('SET', KEYS[i], '1', 'EX', 86400) end return 1";
 		$keys   = array_merge( array( $this->root ), $this->acknowledgements( $legacy, $claimed ) );
 		if ( 1 !== $client->eval( $script, $keys, count( $keys ) ) ) {
