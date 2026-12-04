@@ -59,8 +59,20 @@ function orchard_page_cache_revision_name( $epoch, $url ) {
 	return 'orchard_pc_v2_' . $epoch . '_r_' . hash( 'sha256', $url );
 }
 
+function orchard_page_cache_site_locale() {
+	$locale = (string) get_option( 'WPLANG', '' );
+	if ( '' === $locale && defined( 'WPLANG' ) ) {
+		$locale = (string) WPLANG;
+	}
+	return '' === $locale ? 'en_US' : $locale;
+}
+
+function orchard_page_cache_early_language() {
+	return strtolower( (string) preg_replace( '/\s+/', '', orchard_page_cache_request_value( 'HTTP_ACCEPT_LANGUAGE' ) ) );
+}
+
 function orchard_page_cache_early_key( $ctx ) {
-	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, $ctx['epoch'], $ctx['url'], $ctx['rev'] ) ) );
+	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, $ctx['epoch'], $ctx['url'], $ctx['rev'], orchard_page_cache_early_language() ) ) );
 }
 
 function orchard_page_cache_lines( $list ) {

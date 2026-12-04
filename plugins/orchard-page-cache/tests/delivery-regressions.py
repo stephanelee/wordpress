@@ -28,6 +28,11 @@ if ( getenv( 'ORCHARD_CASE' ) === 'baseline' ) {
 }
 add_filter( 'pre_option_home', static function () { return 'https://orchard.invalid'; } );
 add_filter( 'pre_http_request', static function () { return new WP_Error( 'offline' ); } );
+add_action( 'plugins_loaded', static function () {
+    add_filter( 'locale', static function ( $locale ) {
+        return 0 === strpos( (string) ( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '' ), 'fr' ) ? 'fr_FR' : $locale;
+    } );
+} );
 add_filter( 'pre_option_orchard_page_cache_settings', static function () {
     if ( getenv( 'ORCHARD_CASE' ) === 'profile' ) { return false; }
     return array(
@@ -163,6 +168,36 @@ with tempfile.TemporaryDirectory() as work:
     Path(work, 'template.php').write_text('<html><head></head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
     headers, body = response(script, 'profile')
     assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
+    Path(work, 'template.php').write_text(template.replace('<img', '<p>locale:<?php echo esc_html( determine_locale() ); ?></p><img'))
+    wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
+    for index, language in enumerate(("de", "es", "it", "nl", "pt-BR", "sv")):
+        vary = ''.join(c.upper() if i in (index, index + 8) else c for i, c in enumerate('accept-encoding'))
+        Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: ' + vary))
+        response(script, "early", extra={"HTTP_ACCEPT_LANGUAGE": language})
+        headers, body = response(script, "early", extra={"HTTP_ACCEPT_LANGUAGE": language})
+        expected_early = index < 4
+        assert (headers["X-Orchard-Cache"] == "EARLY-HIT") == expected_early and b"<p>locale:en_US</p>" in body, (language, headers, body[:300])
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: accept-encoding'))
+    for edit in range(8):
+        wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
+        revised = {"HTTP_ACCEPT_LANGUAGE": f"x-edit-{edit}"}
+        response(script, "early", extra=revised)
+        headers, body = response(script, "early", extra=revised)
+        assert headers["X-Orchard-Cache"] == "EARLY-HIT", ('A new revision could not reuse a language slot', edit, headers)
+    language_rows = wp('global $wpdb; $slots = "orchard_pc_v2_" . get_option("orchard_page_cache_epoch") . "_lang_" . hash("sha256", "https://orchard.invalid/") . "_"; '
+                       'echo $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like($slots) . "%"));')
+    assert 1 <= int(language_rows) <= 4, ('Language slots grew with each revision', language_rows)
+    wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
+    english = {"HTTP_ACCEPT_LANGUAGE": "en-US,en;q=0.9"}
+    french = {"HTTP_ACCEPT_LANGUAGE": "fr-FR,fr;q=0.9"}
+    response(script, "early", extra=english)
+    headers, body = response(script, "early", extra=english)
+    assert headers["X-Orchard-Cache"] == "EARLY-HIT" and b"<p>locale:en_US</p>" in body, (headers, body[:300])
+    for _ in range(2):
+        headers, body = response(script, "early", extra=french)
+        assert headers["X-Orchard-Cache"] != "EARLY-HIT" and b"<p>locale:fr_FR</p>" in body, ('French visitor got another language', headers, body[:300])
+    headers, body = response(script, "early", extra=english)
+    assert b"<p>locale:en_US</p>" in body, (headers, body[:300])
     record = wp('echo wp_insert_post(array("post_type" => "orchard_internal", "post_title" => "Featured record", "post_status" => "publish"));')
     os.environ["ORCHARD_RECORD"] = record
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: Accept-ENCODING'))
