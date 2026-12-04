@@ -441,6 +441,7 @@ $handoff_cache->set('grouped', 'value', 'handoff', 60);
 $handoff_job = bin2hex(random_bytes(16));
 $check(false, null === $handoff_store->run('flush', '', [$handoff_job]));
 $check(['|' . $handoff_job], $redis->lRange($pending_key, 0, -1));
+$handoff_cache->set_multiple(array_fill(0, 130, 'large'), 'handoff', 60);
 $handoff_cache->set('grouped', 'value', 'handoff', 60);
 $handoff_scope = \Closure::bind(fn() => $this->scope('handoff'), $handoff_cache, $handoff_cache)();
 $retired_group = $handoff_store->run('flush_group', $handoff_scope)[0];
