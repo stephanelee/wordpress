@@ -34,6 +34,7 @@ final class Orchard_Object_Store {
 			'username'   => '',
 			'log'        => false,
 			'read_ahead' => true,
+			'read_connection' => false,
 		);
 		$this->recovery_option = $automatic ? 'orchard_object_cache_recovery_auto' : 'orchard_object_cache_recovery_' . hash( 'sha256', (string) $namespace );
 		if ( null === $namespace ) {
@@ -183,6 +184,9 @@ final class Orchard_Object_Store {
 	}
 
 	private function use_socket(): bool {
+		if ( ! $this->config['read_connection'] ) {
+			return false;
+		}
 		// Keep short requests on the existing PhpRedis connection.
 		if ( ++$this->singles === 8 ) {
 			try {
@@ -209,34 +213,37 @@ final class Orchard_Object_Store {
 		return true;
 	}
 
-	public function sweep_pending( float $seconds = 20.0 ): bool {
+	public function sweep_pending( float $seconds = 20.0 ): ?bool {
 		if ( $this->error !== '' ) {
-			return false;
+			return null;
 		}
 		$until = microtime( true ) + $seconds;
 		try {
 			if ( ! $this->redis ) {
 				$this->connect();
 			}
-			while ( microtime( true ) < $until ) {
-				$next = $this->redis->lPop( $this->pending_sweeps() );
+			do {
+				$next = $this->redis->lIndex( $this->pending_sweeps(), 0 );
 				if ( ! is_string( $next ) ) {
 					return true;
 				}
-				list( $generation, $job ) = array_pad( explode( '|', $next, 2 ), 2, '' );
-				if ( ! $this->sweep( $generation, $job ) ) {
-					return false;
+				if ( ! $this->sweep_batch( $next ) ) {
+					return null;
 				}
-			}
-			return true;
+			} while ( microtime( true ) < $until );
+			return ! is_string( $this->redis->lIndex( $this->pending_sweeps(), 0 ) );
 		} catch ( Throwable $e ) {
 			$this->fail( $e );
-			return false;
+			return null;
 		}
 	}
 
 	private function pending_sweeps(): string {
 		return $this->root . ':pending-sweeps';
+	}
+
+	private function sweep_progress(): string {
+		return $this->root . ':sweep-progress';
 	}
 
 	private function queue_sweep( string $generation, string $job ): void {
@@ -248,18 +255,26 @@ final class Orchard_Object_Store {
 		}
 	}
 
-	private function sweep( string $generation, string $job ): bool {
+	private function sweep_batch( string $entry ): bool {
+		list( $generation, $job ) = array_pad( explode( '|', $entry, 2 ), 2, '' );
 		$phases = '' === $generation ? array( 'collect', 'protect', 'sweep' ) : array( 'sweep' );
-		foreach ( $phases as $phase ) {
-			$cursor = '0';
-			do {
-				$page = $this->run( $phase, $generation, array( $cursor, $job ) );
-				if ( $page === null ) {
-					return false;
-				}
-				$cursor = (string) $page[0];
-			} while ( $cursor !== '0' );
+		list( $step, $cursor ) = array_pad( explode( '|', (string) $this->redis->hGet( $this->sweep_progress(), $entry ), 2 ), 2, '0' );
+		$step = (int) $step;
+		if ( isset( $phases[ $step ] ) ) {
+			$page = $this->run( $phases[ $step ], $generation, array( $cursor, $job ) );
+			if ( null === $page ) {
+				return false;
+			}
+			$cursor = (string) $page[0];
+			$step  += '0' === $cursor ? 1 : 0;
 		}
+		if ( isset( $phases[ $step ] ) ) {
+			$this->redis->hSet( $this->sweep_progress(), $entry, $step . '|' . $cursor );
+			$this->redis->expire( $this->sweep_progress(), 86400 );
+			return true;
+		}
+		$this->redis->lRem( $this->pending_sweeps(), $entry, 1 );
+		$this->redis->hDel( $this->sweep_progress(), $entry );
 		return true;
 	}
 

@@ -60,7 +60,7 @@ try {
 } finally {
     wp_delete_post($parent, true);
 }
-$config = Orchard\ObjectCache\settings();
+$config = ['read_connection' => true] + Orchard\ObjectCache\settings();
 $prefix = bin2hex(random_bytes(12));
 $client = static function ($namespace, $settings = null) use ($config) {
     return new Cache(new Store($settings ?? $config, $namespace), true, 1);
@@ -389,6 +389,26 @@ $fixture->run('flush');
 $redis->setex($oldKeys[0], 60, 'retired');
 $check(true, $a->flush()); $check(1, $redis->exists($oldKeys[0]));
 $check(true, $a->sweep_pending()); $check(0, $redis->exists($oldKeys[0]));
+foreach ($oldKeys as $oldKey) { $redis->setex($oldKey, 60, 'retired'); }
+$check(true, $a->flush());
+$pending_key = $root . ':pending-sweeps';
+$check(1, $redis->lLen($pending_key));
+$batches = 0;
+do {
+    $b->set('active-' . $batches, 'current', 'resumable', 60);
+    $finished = $client($prefix)->sweep_pending(0.0);
+    ++$batches;
+    if (1 === $batches) {
+        $check(false, $finished);
+        $check(1, $redis->lLen($pending_key));
+        $check(1, $redis->hLen($root . ':sweep-progress'));
+    }
+} while (false === $finished && $batches < 100000);
+$check(true, $finished);
+$check(0, $redis->exists(...$oldKeys));
+$check(0, $redis->lLen($pending_key));
+$check(0, $redis->exists($root . ':sweep-progress'));
+for ($i = 0; $i < $batches; ++$i) { $check('current', $a->get('active-' . $i, 'resumable', true)); }
 $redis->unlink($history,$unknown);
 
 // Exercise two independent workers after the secondary socket is warm.
@@ -525,5 +545,13 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
+$socket_property = new ReflectionProperty(Store::class, 'socket');
+if (PHP_VERSION_ID < 80100) { $socket_property->setAccessible(true); }
+$single_connection_store = new Store(Orchard\ObjectCache\settings(), $prefix);
+$single_connection = new Cache($single_connection_store, true, 1);
+$single_connection->set_multiple(array_fill(0, 20, 'value'), 'one-connection', 60);
+$single_connection->flush_runtime();
+for ($i = 0; $i < 20; ++$i) { $check('value', $single_connection->get($i, 'one-connection', true)); }
+$check(null, $socket_property->getValue($single_connection_store));
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
