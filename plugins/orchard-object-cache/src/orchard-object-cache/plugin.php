@@ -72,6 +72,27 @@ final class Orchard_Object_Plugin {
 		}
 	}
 
+	public static function remove_recorded_namespace( ?Orchard_Object_Store $store = null ): string {
+		$target = get_site_option( 'orchard_object_cache_uninstall_target' );
+		if ( ! $target ) {
+			return 'none';
+		}
+		$store   = $store ?? make_store();
+		$current = $store->target_id();
+		if ( '' === $current ) {
+			return 'unavailable';
+		}
+		if ( $current !== $target ) {
+			delete_site_option( 'orchard_object_cache_uninstall_target' );
+			return 'changed';
+		}
+		if ( ! $store->remove_namespace() ) {
+			return 'failed';
+		}
+		delete_site_option( 'orchard_object_cache_uninstall_target' );
+		return 'removed';
+	}
+
 	public static function disable() {
 		if ( ! self::owns() ) {
 			return;

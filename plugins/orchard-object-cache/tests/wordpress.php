@@ -761,6 +761,24 @@ $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $legacy_marker,
 $check(false, $client($legacy_prefix)->get('hours', 'legacy', true));
 $check(null, $option_value($legacy_marker));
 $redis->unlink($legacy_root . ':recovered:' . $legacy_token);
+$saved_target = get_site_option('orchard_object_cache_uninstall_target');
+$neighbor = new Cache(Orchard\ObjectCache\make_store(), true, 1);
+try {
+    $neighbor->set('opening-hours', 'neighbor data', 'neighbor', 600);
+    update_site_option('orchard_object_cache_uninstall_target', 'target-of-the-namespace-this-installation-used');
+    $remember = new ReflectionMethod(Plugin::class, 'remember_namespace');
+    if (PHP_VERSION_ID < 80100) { $remember->setAccessible(true); }
+    $remember->invoke(null);
+    $check('target-of-the-namespace-this-installation-used', get_site_option('orchard_object_cache_uninstall_target'));
+    $check('unavailable', Plugin::remove_recorded_namespace(new Store($config, null)));
+    $check('target-of-the-namespace-this-installation-used', get_site_option('orchard_object_cache_uninstall_target'));
+    $check('changed', Plugin::remove_recorded_namespace());
+    $check('neighbor data', $neighbor->get('opening-hours', 'neighbor', true));
+    $check(false, get_site_option('orchard_object_cache_uninstall_target'));
+} finally {
+    $neighbor->delete('opening-hours', 'neighbor');
+    false === $saved_target ? delete_site_option('orchard_object_cache_uninstall_target') : update_site_option('orchard_object_cache_uninstall_target', $saved_target);
+}
 $signed_prefix = $prefix . '-signed';
 $signed_writer = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
 $signed_reader = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
@@ -800,13 +818,14 @@ $vector_store = new Store(['signing_key' => 'fixture-signing-key'] + $config, 's
 $check('2dc21677afb46de0f13a7eaf629962baa6445e499c0f59be6f602d17ce0cf543', bin2hex($vector_store->signature('1:signing', 'page', 'payload')));
 global $wpdb;
 $misconfigured_recovery = 'orchard_object_cache_recovery_' . hash('sha256', $signed_prefix);
-$recorded_recovery = static fn() => $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $misconfigured_recovery));
-$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery]);
-$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery . '_claim']);
+$delete_markers($misconfigured_recovery);
+$check(true, $signed_writer->set('page', 'before misconfiguration', 'signing', 60));
 (new Cache(new Store(['signing_key' => ''] + $config, $signed_prefix), true, 1))->set('page', 'changed while misconfigured', 'signing', 60);
-$check(true, is_string($recorded_recovery()) && '' !== $recorded_recovery());
-$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery]);
-$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery . '_claim']);
+$check(true, is_string($option_value($misconfigured_recovery)));
+$restored = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
+$check(false, $restored->get('page', 'signing', true));
+$check(null, $option_value($misconfigured_recovery));
+$check(null, $option_value($misconfigured_recovery . '_claim'));
 $active_cache = Plugin::active();
 $calls_before_status = $active_cache->metrics()['redis_calls'];
 $check('', Plugin::current_issue());

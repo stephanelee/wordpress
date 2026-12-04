@@ -13,13 +13,15 @@ $orchard_cache = \Orchard\ObjectCache\Plugin::active();
 if ( $orchard_cache ) {
 	$orchard_cache->disconnect_for_uninstall();
 }
-$orchard_target = get_site_option( 'orchard_object_cache_uninstall_target' );
-if ( $orchard_target ) {
-	$orchard_store = \Orchard\ObjectCache\make_store();
-	if ( $orchard_store->target_id() !== $orchard_target || ! $orchard_store->remove_namespace() ) {
-		wp_die( esc_html__( 'Orchard Object Cache could not remove its Redis data. Restore the Redis configuration used at activation and its SCAN and UNLINK permissions, then retry deletion.', 'orchard-object-cache' ) );
-	}
-	delete_site_option( 'orchard_object_cache_uninstall_target' );
+$orchard_namespace = \Orchard\ObjectCache\Plugin::remove_recorded_namespace();
+if ( 'failed' === $orchard_namespace ) {
+	wp_die( esc_html__( 'Orchard Object Cache could not remove its Redis data. Restore the Redis configuration used at activation and its SCAN and UNLINK permissions, then retry deletion.', 'orchard-object-cache' ) );
+}
+if ( 'unavailable' === $orchard_namespace ) {
+	wp_die( esc_html__( 'Orchard Object Cache could not read its installation identity, so it cannot tell whether its Redis data is still where it was recorded. Check database access, then retry deletion.', 'orchard-object-cache' ) );
+}
+if ( 'changed' === $orchard_namespace && defined( 'WP_CLI' ) && WP_CLI ) {
+	\WP_CLI::warning( __( 'The Redis configuration changed since Orchard Object Cache last used it, so its data under the previous configuration was left in place. Cached values there expire within 7 days, but the namespace index has no expiry. Remove the old orchard:v1: keys on that Redis server if you no longer need them.', 'orchard-object-cache' ) );
 }
 
 global $wpdb;
