@@ -196,7 +196,12 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_changed = false, $dependencies = null, $recent = true ) {
 	$settings = orchard_page_cache_settings();
 	$epoch = get_option( 'orchard_page_cache_epoch' );
-	foreach ( orchard_page_cache_related_pages( $urls, $epoch, $page_list_changed, $dependencies ) as $url ) {
+	$affected = orchard_page_cache_related_pages( $urls, $epoch, $page_list_changed, $dependencies );
+	if ( ! $affected && ! $recent && $urls === $warm ) {
+		// An unobserved metadata write has no page to purge or warm.
+		return;
+	}
+	foreach ( $affected as $url ) {
 		orchard_page_cache_index_set( orchard_page_cache_revision_name( $epoch, $url ), wp_generate_uuid4() );
 		if ( $settings['edge'] ) {
 			orchard_page_cache_queue( 'purge', $url );
@@ -206,7 +211,8 @@ function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_
 		orchard_page_cache_request_purge();
 	}
 	if ( $settings['preload'] ) {
-		foreach ( orchard_page_cache_related_pages( $warm, $epoch, false, $dependencies ) as $url ) {
+		$warm_urls = $urls === $warm && ! $page_list_changed ? $affected : orchard_page_cache_related_pages( $warm, $epoch, false, $dependencies );
+		foreach ( $warm_urls as $url ) {
 			orchard_page_cache_queue( 'warm', $url );
 		}
 		if ( $recent ) {

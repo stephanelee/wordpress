@@ -271,6 +271,37 @@ function orchard_page_cache_can_be_listed( $post ) {
 	return $status && $status->public;
 }
 
+function orchard_page_cache_meta_prefix( $type ) {
+	// Existing post dependency names also belong to pages cached before this release.
+	return 'post' === $type ? '' : $type . '/';
+}
+
+function orchard_page_cache_related_meta( $type, $id, $key ) {
+	$prefix = orchard_page_cache_meta_prefix( $type );
+	$key = strtolower( $key );
+	$readers = array( $prefix . 'meta/' . $id . '/' . $key, $prefix . 'meta/' . $id . '/',
+		$prefix . 'meta-query/' . $key, $prefix . 'meta-query/' );
+	$urls = array();
+	if ( 'term' === $type ) {
+		$term = get_term( $id );
+		if ( $term && ! is_wp_error( $term ) ) {
+			$readers[] = 'term-list/' . $term->taxonomy;
+			$readers[] = 'term-list/';
+			if ( is_taxonomy_viewable( $term->taxonomy ) ) {
+				$urls = orchard_page_cache_term_urls( $term );
+				$readers[] = ORCHARD_POST_LIST_DEPENDENCY;
+			}
+		}
+	} elseif ( 'comment' === $type ) {
+		$comment = get_comment( $id );
+		if ( $comment && '1' === (string) $comment->comment_approved && is_post_publicly_viewable( $comment->comment_post_ID ) ) {
+			$urls[] = get_permalink( $comment->comment_post_ID );
+		}
+	}
+	update_option( 'orchard_pc_meta_serial', wp_generate_uuid4(), false );
+	orchard_page_cache_invalidate_urls( $urls, $urls, false, $readers, false );
+}
+
 function orchard_page_cache_post_meta( $meta, $id, $key ) {
 	// Sites displaying a live counter can opt it back in. Unknown metadata can affect public HTML.
 	$invalidate = ! in_array( $key, array( '_edit_lock', '_edit_last', 'post_views_count' ), true );
@@ -410,8 +441,18 @@ function orchard_page_cache_register_changes() {
 		}
 	}, 10, 3 );
 	add_action( 'profile_update', 'orchard_page_cache_profile_updated', 10, 2 );
-	foreach ( array( 'added_user_meta', 'updated_user_meta', 'deleted_user_meta' ) as $hook ) {
-		add_action( $hook, 'orchard_page_cache_author_meta', 10, 3 );
+	foreach ( array( 'added', 'updated', 'deleted' ) as $action ) {
+		add_action( "{$action}_user_meta", 'orchard_page_cache_author_meta', 10, 3 );
+		foreach ( array( 'term', 'comment', 'user' ) as $type ) {
+			add_action( "{$action}_{$type}_meta", static function ( $meta, $id, $key ) use ( $type ) {
+				if ( ! $id ) {
+					// Core can delete a metadata key across every object in one operation.
+					orchard_page_cache_content_changed();
+					return;
+				}
+				orchard_page_cache_related_meta( $type, $id, $key );
+			}, 10, 3 );
+		}
 	}
 	add_action( 'delete_user', array( 'Orchard_Page_Changes', 'deleting_user' ) );
 	add_action( 'deleted_user', array( 'Orchard_Page_Changes', 'deleted_user' ) );

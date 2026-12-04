@@ -482,48 +482,62 @@ msgstr ""
 msgid "Orchard Object Cache could not remove its Redis data. Restore the Redis configuration used at activation and its SCAN and UNLINK permissions, then retry deletion."
 msgstr ""
 
-#: cache-size.js:6
+#: cache-size.js:14
 msgid "Measuring…"
 msgstr ""
 
-#: cache-size.js:25
+#: cache-size.js:51
 msgid "B"
 msgstr ""
 
-#: cache-size.js:26
+#: cache-size.js:52
 msgid "KiB"
 msgstr ""
 
-#: cache-size.js:27
+#: cache-size.js:53
 msgid "MiB"
 msgstr ""
 
-#: cache-size.js:28
+#: cache-size.js:54
 msgid "GiB"
 msgstr ""
 
-#: cache-size.js:29
+#: cache-size.js:55
 msgid "TiB"
 msgstr ""
 
-#: cache-size.js:30
+#: cache-size.js:56
 msgid "PiB"
 msgstr ""
 
 #. translators: 1: Localized size, 2: Binary size unit.
-#: cache-size.js:40
+#: cache-size.js:66
 #, js-format
 msgid "%1$s %2$s"
 msgstr ""
 
 #. translators: %s: Number of bytes.
-#: cache-size.js:42
+#: cache-size.js:34
 #, js-format
 msgid "%s byte"
 msgid_plural "%s bytes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: cache-size.js:44
+#: cache-size.js:43
 msgid "Unavailable. Check the Redis connection and permissions for SCAN and MEMORY USAGE."
+msgstr ""
+
+#: settings.php:191
+msgid "Measure size"
+msgstr ""
+
+#: cache-size.js:40
+msgid "Continue measuring"
+msgstr ""
+
+#. translators: %s: Estimated size of the Redis keys scanned so far.
+#: cache-size.js:39
+#, js-format
+msgid "Partial estimate: %s"
 msgstr ""

@@ -3,7 +3,7 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/metadata.php';
 
-const ORCHARD_CACHE_RELEASE = '1.2.19';
+const ORCHARD_CACHE_RELEASE = '1.2.20';
 
 // Only these exact names may share a public page. Functional parameters keep their usual behavior.
 const ORCHARD_CAMPAIGN_NAMES = array(

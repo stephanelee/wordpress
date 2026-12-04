@@ -43,7 +43,11 @@ echo is_user_logged_in() ? '<p>Member view</p>' : '<p>Guest view</p>';
 echo isset($_COOKIE['display_mode']) || isset($_GET['compact']) ? '<p>Compact</p>' : '<p>Default</p>';
 wp_nav_menu(array('menu' => (int) getenv('ORCHARD_MENU'), 'fallback_cb' => false));
 while (have_posts()) { the_post(); echo '<article>' . esc_html(get_the_title()) . '</article>'; }
-if (is_page((int)getenv('ORCHARD_LIST_ID'))) { echo esc_html(get_post_meta((int)getenv('ORCHARD_OTHER_ID'), 'fixture_price', true)); echo do_blocks(get_post_field('post_content', get_queried_object_id())); }
+if (is_page((int)getenv('ORCHARD_LIST_ID'))) {
+    echo esc_html(get_term_meta((int)get_option('default_category'), 'fixture_color', true));
+    echo esc_html(get_comment_meta((int)getenv('ORCHARD_COMMENT'), 'fixture_rating', true));
+    echo esc_html(get_user_meta((int)getenv('ORCHARD_USER'), 'fixture_avatar', true));
+    echo esc_html(get_post_meta((int)getenv('ORCHARD_OTHER_ID'), 'fixture_price', true)); echo do_blocks(get_post_field('post_content', get_queried_object_id())); }
 ?>
 </body></html>"""
 
@@ -95,7 +99,8 @@ def run_mode(work, mode):
             $other, wp_parse_url(get_permalink($other), PHP_URL_PATH), $list, wp_parse_url(get_permalink($list), PHP_URL_PATH)));
     """)
     menu, item, post, user, cookie, other, other_path, directory, directory_path = json.loads(setup)
-    env.update(ORCHARD_MENU=str(menu), ORCHARD_ITEM=str(item), ORCHARD_POST=str(post), ORCHARD_OTHER_PATH=other_path,
+    comment = int(wp(f"echo wp_insert_comment(array('comment_post_ID'=>{post}, 'comment_approved'=>1));"))
+    env.update(ORCHARD_USER=str(user), ORCHARD_COMMENT=str(comment), ORCHARD_MENU=str(menu), ORCHARD_ITEM=str(item), ORCHARD_POST=str(post), ORCHARD_OTHER_PATH=other_path,
                ORCHARD_OTHER_ID=str(other), ORCHARD_LIST_ID=str(directory), ORCHARD_LIST_PATH=directory_path)
     hit = 'EARLY-HIT' if mode == 'early' else 'HIT'
     try:
@@ -239,6 +244,15 @@ def run_mode(work, mode):
         visit('warm metadata dependency', hit, 'Price fixture 12', path=directory_path)
         wp(f"update_post_meta({other}, 'fixture_admin_field', 'private note');")
         visit('unrelated metadata', hit, 'Price fixture 12', path=directory_path)
+        for kind, target, key in (('term', "(int)get_option('default_category')", 'fixture_color'),
+                                  ('comment', comment, 'fixture_rating'), ('user', user, 'fixture_avatar')):
+            for operation, value in (('add', 'Initial'), ('update', 'Edited'), ('delete', '')):
+                marker = value + key
+                args = f"{target}, '{key}'" + (f", '{marker}'" if value else "")
+                wp(f"{operation}_{kind}_meta({args});")
+                visit(f'{operation} {kind} metadata', 'MISS', *([marker] if value else []),
+                      path=directory_path, absent=() if value else ('Edited' + key,))
+                visit(f'warm after {operation} {kind} metadata', hit, path=directory_path)
         blocks = {
             'Query Loop': '<!-- wp:query {"query":{"postType":"post","perPage":10,"inherit":false}} --><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --><!-- /wp:query -->',
             'Latest Posts': '<!-- wp:latest-posts {"postsToShow":10} /-->',

@@ -2,7 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Orchard_Page_Delivery {
-	const FIELDS_BEFORE_WHOLE_POST = 8;
+	const FIELDS_BEFORE_WHOLE_OBJECT = 8;
 	const DEPENDENCY_LIMIT          = 512;
 	const STAGING = 'private, no-store, orchard-pending';
 	private static $key = '';
@@ -15,14 +15,17 @@ final class Orchard_Page_Delivery {
 
 	private static $observed = array();
 	private static $uniform_locale = true;
-	private static $post_keys = array();
+	private static $object_keys = array();
 	private static $dependency_limit = false;
 	private static $tracking_render = false;
 	private static $meta_serial;
 
 	public static function observe_dependencies() {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
-			add_filter( 'get_post_metadata', array( __CLASS__, 'observe_meta' ), 0, 3 );
+			foreach ( array( 'post', 'term', 'comment', 'user' ) as $type ) {
+				add_filter( "get_{$type}_metadata", array( __CLASS__, 'observe_meta' ), 0, 5 );
+			}
+			add_action( 'pre_get_terms', array( __CLASS__, 'observe_term_listing' ), PHP_INT_MAX );
 			add_filter( 'get_meta_sql', array( __CLASS__, 'observe_meta_query' ), 0, 3 );
 		}
 	}
@@ -44,19 +47,19 @@ final class Orchard_Page_Delivery {
 		}
 	}
 
-	public static function observe_meta( $value, $id, $key ) {
+	public static function observe_meta( $value, $id, $key, $single, $type ) {
 		if ( ! self::$dependencies_registered ) {
 			return $value;
 		}
-		$post = 'meta/' . $id . '/';
-		if ( isset( self::$observed[ $post ] ) ) {
+		$object = orchard_page_cache_meta_prefix( $type ) . 'meta/' . $id . '/';
+		if ( isset( self::$observed[ $object ] ) ) {
 			return $value;
 		}
-		$name = $post . strtolower( (string) $key );
+		$name = $object . strtolower( (string) $key );
 		if ( ! isset( self::$observed[ $name ] ) ) {
-			self::$post_keys[ $id ] = ( self::$post_keys[ $id ] ?? 0 ) + 1;
-			if ( self::$post_keys[ $id ] > self::FIELDS_BEFORE_WHOLE_POST ) {
-				self::dependency( $post );
+			self::$object_keys[ $object ] = ( self::$object_keys[ $object ] ?? 0 ) + 1;
+			if ( self::$object_keys[ $object ] > self::FIELDS_BEFORE_WHOLE_OBJECT ) {
+				self::dependency( $object );
 				return $value;
 			}
 		}
@@ -65,13 +68,13 @@ final class Orchard_Page_Delivery {
 	}
 
 	public static function observe_meta_query( $sql, $queries, $type ) {
-		if ( 'post' === $type ) {
-			self::query_dependencies( $queries );
+		if ( in_array( $type, array( 'post', 'term', 'comment', 'user' ), true ) ) {
+			self::query_dependencies( $queries, orchard_page_cache_meta_prefix( $type ) . 'meta-query/' );
 		}
 		return $sql;
 	}
 
-	private static function query_dependencies( $queries ) {
+	private static function query_dependencies( $queries, $prefix ) {
 		foreach ( $queries as $clause ) {
 			if ( ! is_array( $clause ) ) {
 				continue;
@@ -79,10 +82,18 @@ final class Orchard_Page_Delivery {
 			if ( isset( $clause['key'] ) || isset( $clause['value'] ) ) {
 				$key = $clause['key'] ?? '';
 				$exact = is_string( $key ) && '=' === ( $clause['compare_key'] ?? '=' );
-				self::dependency( 'meta-query/' . ( $exact ? strtolower( $key ) : '' ) );
+				self::dependency( $prefix . ( $exact ? strtolower( $key ) : '' ) );
 			} else {
-				self::query_dependencies( $clause );
+				self::query_dependencies( $clause, $prefix );
 			}
+		}
+	}
+
+	// Term ordering can depend on metadata added to the query by a plugin.
+	public static function observe_term_listing( $query ) {
+		$taxonomies = (array) ( $query->query_vars['taxonomy'] ?? array() );
+		foreach ( $taxonomies ? $taxonomies : array( '' ) as $taxonomy ) {
+			self::dependency( 'term-list/' . $taxonomy );
 		}
 	}
 

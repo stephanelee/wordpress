@@ -24,6 +24,8 @@ jobs:
           coverage: none
       - run: composer install --no-interaction --prefer-dist
       - run: composer lint
+      - name: Test on-demand Redis size measurement
+        run: node --test plugins/orchard-object-cache/tests/cache-size.test.js
       - name: Test the Redis Lua script
         working-directory: plugins/orchard-object-cache
         run: |

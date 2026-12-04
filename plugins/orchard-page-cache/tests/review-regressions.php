@@ -152,6 +152,32 @@ $revision = orchard_page_cache_revision( $listing );
 wp_delete_post( $protected, true );
 orchard_test_expect( orchard_page_cache_revision( $listing ) !== $revision, 'Protected post deletion missed its listing' );
 
+// Old entries have no dependencies for term, comment or user metadata.
+$epoch = orchard_test_epoch();
+update_option( 'orchard_pc_release', '1.2.19' );
+orchard_page_cache_upgrade();
+orchard_test_expect( orchard_test_epoch() !== $epoch && ORCHARD_CACHE_RELEASE === get_option( 'orchard_pc_release' ),
+	'Upgrading left entries built with the old dependency model active' );
+
+// An option panel can opt into a refresh on creation, update and removal.
+add_filter( 'orchard_page_cache_invalidating_options', static function ( $names ) {
+	$names[] = 'orchard_fixture_theme_panel';
+	return $names;
+} );
+$epoch = orchard_test_epoch();
+add_option( 'orchard_fixture_unrelated', 1 );
+orchard_test_expect( $epoch === orchard_test_epoch(), 'Unrelated option changed the epoch' );
+foreach ( array( 'add_option', 'update_option', 'delete_option' ) as $operation ) {
+	if ( 'delete_option' === $operation ) {
+		delete_option( 'orchard_fixture_theme_panel' );
+	} else {
+		$operation( 'orchard_fixture_theme_panel', $operation );
+	}
+	orchard_test_expect( $epoch !== orchard_test_epoch(), "Theme panel $operation missed a refresh" );
+	$epoch = orchard_test_epoch();
+}
+delete_option( 'orchard_fixture_unrelated' );
+
 // Business-only updates keep public pages warm. Public author changes and product metadata refresh them.
 $article = orchard_test_post( 'post' );
 $customer = wp_insert_user( array( 'user_login' => wp_generate_uuid4(), 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
@@ -190,6 +216,17 @@ $wanted = get_option( 'orchard_page_cache_edge_wanted' );
 add_filter( 'option_orchard_page_cache_settings', $enable_edge );
 update_post_meta( $article, '_price', '3.50' );
 orchard_test_expect( $before === orchard_page_cache_index_get( $row ) && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $url ) ), 'Post meta caused an unrelated front-page purge or missed its post' );
+$term_reader = home_url( '/ordered-categories/' );
+orchard_page_cache_register_dependency( $epoch, 'term-list/category', $term_reader );
+update_term_meta( $cat['term_id'], 'order', 42 );
+foreach ( array( $archive, $term_reader ) as $affected ) {
+	orchard_test_expect( orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $affected ) ), 'Term ordering missed an edge URL' );
+}
+$comment_url = get_permalink( $target );
+$comment_job = orchard_page_cache_job_name( 'purge', $comment_url );
+$previous = orchard_page_cache_index_get( $comment_job );
+update_comment_meta( $comment, 'rating', '5' );
+orchard_test_expect( $previous !== orchard_page_cache_index_get( $comment_job ), 'Approved rating update missed its post at the edge' );
 wp_update_user( array( 'ID' => $customer, 'display_name' => 'New public byline' ) );
 orchard_test_expect( orchard_test_epoch() === $epoch && get_option( 'orchard_page_cache_edge_wanted' ) === $wanted &&
 	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $unrelated ) ), 'Profile edit queued a full or unrelated purge' );
