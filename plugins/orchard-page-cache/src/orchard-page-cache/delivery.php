@@ -199,7 +199,7 @@ final class Orchard_Page_Delivery {
 			header( 'Content-Type: ' . $entry[1] );
 			orchard_page_cache_recent( $url );
 			self::public_response( 'HIT', $ttl ? max( 1, $entry[2] + $ttl - time() ) : 0 );
-			echo $entry[0]; // The stored response is whole, verified public HTML.
+			echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
 			exit;
 		}
 		// Only a clean render can fill the shared entry. Themes can echo campaign values.
@@ -336,11 +336,11 @@ final class Orchard_Page_Delivery {
 		}
 		if ( $background_rules && false !== ( $head = stripos( $result, '</head>' ) ) ) {
 			$style = '<style>' . implode( '', $background_rules ) . '.orchard-observe-bg .orchard-deferred-bg:not([data-orchard-ready]){background-image:none!important}</style>';
-			$script = '<script src="' . esc_url( plugins_url( 'backgrounds.js', __FILE__ ) ) . '"></script>';
+			$script = '<script src="' . esc_url( plugins_url( 'backgrounds.js', __FILE__ ) ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- Media is discovered in completed HTML after footer scripts have printed; keep the local URL escaped.
 			$result = substr_replace( $result, $style . $script, $head, 0 );
 		}
 		if ( $observe_video || strpos( $result, 'data-orchard-image' ) !== false ) {
-			$script = '<script defer src="' . esc_url( plugins_url( 'video.js', __FILE__ ) ) . '"></script>';
+			$script = '<script defer src="' . esc_url( plugins_url( 'video.js', __FILE__ ) ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- Media is discovered in completed HTML after footer scripts have printed; keep the local URL escaped.
 			// The closing body tag is optional. Anchor at the document end so script
 			// text containing a literal closing tag cannot become the insertion point.
 			if ( ! preg_match( '~(?:</body>\s*(?:<!--[^<>]*-->\s*)*)?</html>\s*(?:<!--[^<>]*-->\s*)*$~iD', $result, $end, PREG_OFFSET_CAPTURE ) ) {

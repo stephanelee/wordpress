@@ -41,7 +41,7 @@ final class Orchard_Page_Store {
 		$path = rtrim( $parent, '/\\' ) . DIRECTORY_SEPARATOR . $name;
 		clearstatcache( true, $path );
 		if ( $create && ! file_exists( $path ) && ! is_link( $path ) ) {
-			@mkdir( $path, 0700 );
+			@mkdir( $path, 0700 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private before publishing any cache files.
 			clearstatcache( true, $path );
 		}
 		$stat = @lstat( $path );
@@ -91,10 +91,10 @@ final class Orchard_Page_Store {
 		$ok = dirname( $tmp ) === $dir && @file_put_contents( $tmp, $data ) === strlen( $data );
 		if ( $ok ) {
 			// The guard must appear complete and must never replace an existing configuration.
-			$ok = $exclusive ? ( function_exists( 'link' ) && @link( $tmp, $target ) ) : @rename( $tmp, $target );
+			$ok = $exclusive ? ( function_exists( 'link' ) && @link( $tmp, $target ) ) : @rename( $tmp, $target ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Same-directory POSIX rename atomically replaces the manifest.
 		}
 		if ( $exclusive || ! $ok ) {
-			@unlink( $tmp );
+			wp_delete_file( $tmp );
 		}
 		return $ok;
 	}
@@ -224,7 +224,7 @@ final class Orchard_Page_Store {
 				$path = $dir . '/' . $name;
 				$stat = @lstat( $path );
 				if ( $stat && ( $stat['mode'] & 0170000 ) === 0100000 && ( $all || $stat['mtime'] < $cutoff ) ) {
-					@unlink( $path );
+					wp_delete_file( $path );
 				}
 			}
 		}
@@ -252,13 +252,13 @@ final class Orchard_Page_Store {
 					&& ( ! $ttl || $meta['at'] + $ttl > time() ) ) {
 					$live[ $meta['hash'] ] = true;
 				} else {
-					@unlink( $file->getPathname() );
+					wp_delete_file( $file->getPathname() );
 				}
 			}
 			foreach ( new DirectoryIterator( $dir ) as $file ) {
 				if ( preg_match( '/^([a-f0-9]{64})\.html$/D', $file->getFilename(), $match ) && ! isset( $live[ $match[1] ] ) &&
 					! $file->isLink() && $file->getMTime() < time() - 3600 ) {
-					@unlink( $file->getPathname() );
+					wp_delete_file( $file->getPathname() );
 				}
 			}
 			self::clean_files( $dir, '/^\.write-[a-zA-Z0-9]+$/D', false, $cutoff );

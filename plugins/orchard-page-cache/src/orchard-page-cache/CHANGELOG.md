@@ -1,5 +1,9 @@
 # Orchard Page Cache changelog
 
+## 1.2.14
+
+- Add directory metadata, the distribution license and Cloudflare service disclosures.
+
 ## 1.2.13
 
 - Recognize 12 Matomo campaign parameters and Mailchimp’s `mc_cid` in standard delivery, early delivery, and managed Cloudflare rules.

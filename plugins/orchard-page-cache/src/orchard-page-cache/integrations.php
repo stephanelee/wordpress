@@ -13,7 +13,7 @@ function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) 
 			return 'An existing file belongs to another configuration. It was preserved.';
 		}
 		if ( ! $enabled ) {
-			if ( ! @unlink( $path ) ) {
+			if ( ! @unlink( $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Require successful removal of the exact ownership-checked file on all supported WordPress versions.
 				return 'The owned file could not be removed.';
 			}
 			delete_option( $option );
@@ -34,13 +34,13 @@ function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) 
 	if ( ! $tmp ) {
 		return 'The target directory is unavailable.';
 	}
-	$ok = dirname( $tmp ) === $dir && @file_put_contents( $tmp, $contents ) === strlen( $contents ) && @chmod( $tmp, 0644 );
+	$ok = dirname( $tmp ) === $dir && @file_put_contents( $tmp, $contents ) === strlen( $contents ) && @chmod( $tmp, 0644 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set permissions on the private temporary inode before publication.
 	if ( $ok ) {
-		$ok = isset( $hash ) ? ( @hash_file( 'sha256', $path ) === $hash && @rename( $tmp, $path ) )
+		$ok = isset( $hash ) ? ( @hash_file( 'sha256', $path ) === $hash && @rename( $tmp, $path ) ) // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomically replace an ownership-checked file in the same directory.
 			: ( function_exists( 'link' ) && @link( $tmp, $path ) );
 	}
 	if ( is_file( $tmp ) ) {
-		@unlink( $tmp );
+		wp_delete_file( $tmp );
 	}
 	if ( $ok ) {
 		update_option( $option, hash( 'sha256', $contents ), false );

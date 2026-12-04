@@ -2,9 +2,12 @@
 /**
  * Plugin Name: Orchard Page Cache
  * Description: Disk caching for public HTML, native media loading controls and optional Cloudflare integration.
- * Version: 1.2.13
+ * Version: 1.2.14
  * Requires at least: 6.5
  * Requires PHP: 7.4
+ * License: GPL-3.0-or-later
+ * License URI: https://www.gnu.org/licenses/gpl-3.0.html
+ * Text Domain: orchard-page-cache
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -102,7 +105,7 @@ if ( ! is_multisite() ) {
 	add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), static function ( $links ) {
 		if ( current_user_can( 'manage_options' ) ) {
 			$url = admin_url( 'options-general.php?page=orchard-page-cache' );
-			$links = array( 'settings' => '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Settings' ) . '</a>' ) + $links;
+			$links = array( 'settings' => '<a href="' . esc_url( $url ) . '">' . esc_html__( 'Settings', 'orchard-page-cache' ) . '</a>' ) + $links;
 		}
 		return $links;
 	} );

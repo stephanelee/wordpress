@@ -90,5 +90,5 @@ header( 'Content-Type: ' . $entry[1] );
 orchard_page_cache_browser_headers( (int) ( $config['browser_ttl'] ?? 60 ), $ttl ? max( 1, $entry[2] + $ttl - time() ) : 0 );
 header( 'Cloudflare-CDN-Cache-Control: no-store' );
 header( 'X-Orchard-Cache: EARLY-HIT' );
-echo $entry[0];
+echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
 exit;

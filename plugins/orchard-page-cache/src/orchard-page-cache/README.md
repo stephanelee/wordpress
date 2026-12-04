@@ -8,8 +8,8 @@ Orchard stores rendered public WordPress pages on disk. In normal mode WordPress
 
 Requires single-site WordPress 6.5+ and PHP 7.4+. Disable any existing full-page cache before activating Orchard.
 
-1. Download the [Orchard Page Cache ZIP](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.13.zip).
-2. In WordPress, open **Plugins → Add Plugin → Upload Plugin**. Select the ZIP, then click **Install Now → Activate Plugin**.
+1. In WordPress, open **Plugins → Add Plugin → Upload Plugin** and select the Orchard Page Cache ZIP.
+2. Click **Install Now → Activate Plugin**.
 
 WordPress creates the plugin folder. Orchard creates its cache folder on activation. Open **Settings → Orchard Page Cache** to change the defaults.
 
