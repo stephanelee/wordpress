@@ -216,7 +216,6 @@ $mtime = filemtime( WP_PLUGIN_DIR . '/' . $asset );
 $asset_url = plugins_url( $asset );
 orchard_test_expect( ! $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . $mtime . '"></script>' ), 'Verified plugin timestamp blocked caching' );
 orchard_test_expect( $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . ( $mtime + 1 ) . '"></script>' ), 'Unverified asset token was accepted' );
-// Generated uploads assets carry their file time as the version. Comments can't carry a usable token.
 $uploads = wp_get_upload_dir();
 $generated = 'orchard-test-' . wp_generate_uuid4() . '.css';
 file_put_contents( $uploads['basedir'] . '/' . $generated, 'body{}' );

@@ -388,7 +388,6 @@ final class Orchard_Page_Delivery {
 		}
 		$tags = new WP_HTML_Tag_Processor( $html );
 		while ( $tags->next_token() ) {
-			// A token inside a comment can't reach a form or script.
 			if ( '#comment' === $tags->get_token_type() ) {
 				continue;
 			}
@@ -423,7 +422,6 @@ final class Orchard_Page_Delivery {
 
 	private static function without_asset_timestamp( $url ) {
 		$uploads = wp_get_upload_dir();
-		// Page builders write generated CSS and JS to uploads with a timestamp version.
 		$roots = array( get_template_directory_uri() => get_template_directory(),
 			get_stylesheet_directory_uri() => get_stylesheet_directory(), plugins_url() => WP_PLUGIN_DIR,
 			$uploads['baseurl'] => $uploads['basedir'] );
