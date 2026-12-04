@@ -37,6 +37,10 @@ Orchard Object Cache assigns each installation its own automatic namespace. If y
 
 The current request can still read unexpired values it already holds. Persistent conditional writes and counter operations report failure when Redis cannot confirm them. When a persistent write, deletion or flush is unconfirmed, Orchard Object Cache records the failure in WordPress and invalidates the namespace before a fresh connection serves cached data.
 
+= Does it work with Redis Cluster? =
+
+No. Orchard Object Cache needs a standalone Redis server. Redis Cluster and proxies that require scripts to declare every key reject its cache script, and the Redis connection check reports that.
+
 = Is this a full-page cache? =
 
 Orchard Object Cache stores values requested through the WordPress object-cache API. It can be used alongside a separate full-page cache.

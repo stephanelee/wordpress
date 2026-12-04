@@ -222,6 +222,17 @@ final class Orchard_Object_Store {
 		return true;
 	}
 
+	private const CLUSTER_ERRORS = array( 'CROSSSLOT', 'MOVED ', 'ASK ', 'CLUSTERDOWN', 'non local key', 'same slot', 'undeclared key' );
+
+	private static function script_failure_message( string $redis_error ): string {
+		foreach ( self::CLUSTER_ERRORS as $signature ) {
+			if ( stripos( $redis_error, $signature ) !== false ) {
+				return 'Redis rejected the cache script because the endpoint is a Redis Cluster or a proxy that requires declared keys. Use a standalone Redis server.';
+			}
+		}
+		return 'Redis command failed. Check endpoint, ACLs and memory.';
+	}
+
 	private function fail( Throwable $e ): void {
 		$this->error = $e instanceof Orchard_Object_Store_Failure ? $e->getMessage() : ( $this->stage ?: 'Redis configuration error.' );
 		if ( $this->config['log'] ) {
@@ -304,9 +315,10 @@ final class Orchard_Object_Store {
 				$this->redis->clearLastError();
 				++$this->calls;
 				$reply = $this->redis->eval( file_get_contents( __DIR__ . '/cache.lua' ), $params, 1 );
+				$error = $reply === false ? $this->redis->getLastError() : null;
 			}
 			if ( ! \is_array( $reply ) ) {
-				throw new Orchard_Object_Store_Failure( 'Redis command failed. Check endpoint, ACLs and memory.' );
+				throw new Orchard_Object_Store_Failure( self::script_failure_message( (string) $error ) );
 			}
 			if ( $op === 'get' || $op === 'set' || $op === 'prime' ) {
 				$hint = array_pop( $reply );

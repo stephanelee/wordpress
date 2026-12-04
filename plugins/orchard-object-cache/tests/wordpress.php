@@ -522,5 +522,13 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
+$script_failure = static function (string $redis_error): string {
+    return (static function () use ($redis_error) { return self::script_failure_message($redis_error); })->bindTo(null, Store::class)();
+};
+$cluster_message = 'Redis rejected the cache script because the endpoint is a Redis Cluster or a proxy that requires declared keys. Use a standalone Redis server.';
+$check($cluster_message, $script_failure("CROSSSLOT Keys in request don't hash to the same slot"));
+$check($cluster_message, $script_failure('ERR Error running script: Lua script attempted to access a non local key in a cluster node'));
+$check($cluster_message, $script_failure('MOVED 3999 127.0.0.1:6381'));
+$check('Redis command failed. Check endpoint, ACLs and memory.', $script_failure('OOM command not allowed when used memory > maxmemory'));
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
