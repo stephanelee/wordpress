@@ -522,8 +522,6 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
-// During an outage the shared recovery marker is written once, not once per failed cache write,
-// even when several failing requests interleave. Each failure costs one lock-free marker read.
 global $wpdb;
 $outage_prefix = $prefix . '-outage';
 $marker = 'orchard_object_cache_recovery_' . hash('sha256', $outage_prefix);
@@ -551,12 +549,10 @@ try {
     }
     $check(1, $marker_writes);
     $check(100, $marker_reads);
-    // A finished recovery removes the marker. The next failure records a new one.
     $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
     $second->set('after-recovery', 1, 'outage');
     $check(2, $marker_writes);
     $check(true, is_string($marker_value()));
-    // A claimed marker may already be past its Redis step, so a failure records a fresh one.
     $wpdb->update($wpdb->base_prefix . 'options', ['option_value' => $marker_value() . ':recovering'], ['option_name' => $marker]);
     $first->delete('after-claim', 'outage');
     $check(3, $marker_writes);
@@ -566,9 +562,6 @@ try {
     $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
 }
 
-// Pause a recovery between its Redis invalidation and its marker delete. Meanwhile an
-// already-connected worker refills a key with old data, and a failing request changes that
-// data without reaching Redis. A fresh reader must still miss while that request is running.
 $race_prefix = $prefix . '-race';
 $race_marker = 'orchard_object_cache_recovery_' . hash('sha256', $race_prefix);
 $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $race_marker]);

@@ -51,25 +51,27 @@ final class Orchard_Object_Store {
 		$this->recovery_option = null;
 	}
 
-	// Each failed write must leave a marker that a recovery will act on after the failure.
-	// A recovery first claims the marker in SQL, then invalidates Redis, then deletes it.
-	// So an unclaimed marker read after this failure will be claimed, and Redis invalidated,
-	// only after this write's database change: it already covers the failure, whichever
-	// request recorded it. Only a missing or claimed marker needs a new durable record.
 	public function mark_unconfirmed(): void {
 		global $wpdb;
 		if ( null === $this->recovery_option ) {
 			return;
 		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Bypass the object cache for the shared recovery marker.
-		$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
-		if ( ! $wpdb->last_error && is_string( $pending ) && '' !== $pending && false === strpos( $pending, self::CLAIMED ) ) {
-			return;
+		if ( ! self::is_unclaimed_marker( $this->read_marker() ) ) {
+			$this->record_unconfirmed();
 		}
-		$this->record_unconfirmed();
 	}
 
-	// Retry a record that failed earlier in this request, in case the database recovered.
+	private function read_marker() {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Bypass the object cache for the shared recovery marker.
+		$marker = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
+		return $wpdb->last_error ? false : $marker;
+	}
+
+	private static function is_unclaimed_marker( $marker ): bool {
+		return is_string( $marker ) && '' !== $marker && false === strpos( $marker, self::CLAIMED );
+	}
+
 	public function finish_unconfirmed(): void {
 		if ( $this->unrecorded && null !== $this->recovery_option ) {
 			$this->record_unconfirmed();
@@ -79,7 +81,7 @@ final class Orchard_Object_Store {
 	// Use SQL directly: the option API itself calls the object cache.
 	private function record_unconfirmed(): void {
 		global $wpdb;
-		// A fresh token for each record prevents a concurrent recovery from acknowledging a later write.
+		// A fresh token for each failure prevents a concurrent recovery from acknowledging a later write.
 		$token = bin2hex( random_bytes( 16 ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$recorded = $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option,
@@ -97,33 +99,17 @@ final class Orchard_Object_Store {
 
 	private function recover( $client ): void {
 		global $wpdb;
-		$table = $wpdb->base_prefix . 'options';
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Read the shared marker before allowing any Redis reads.
-		$marker = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
-		if ( $wpdb->last_error ) {
+		$marker = $this->read_marker();
+		if ( false === $marker ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
 		if ( null === $marker ) {
 			return;
 		}
-		// Claim the marker before touching Redis. A failure that reads the claimed marker records a new one,
-		// so this recovery cannot acknowledge a write that failed after its Redis step.
-		$token = str_replace( self::CLAIMED, '', $marker );
-		$claimed = $token . self::CLAIMED;
-		if ( $marker !== $claimed ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$updated = $wpdb->update( $table, array( 'option_value' => $claimed ), array( 'option_name' => $this->recovery_option, 'option_value' => $marker ) );
-			if ( 1 !== $updated ) {
-				// Another worker may have claimed or finished this marker first.
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-				$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
-				if ( null === $pending && ! $wpdb->last_error ) {
-					return;
-				}
-				if ( $pending !== $claimed ) {
-					throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
-				}
-			}
+		$token   = str_replace( self::CLAIMED, '', $marker );
+		$claimed = $this->claim_marker( $marker, $token . self::CLAIMED );
+		if ( null === $claimed ) {
+			return;
 		}
 		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
 		$script = "if redis.call('EXISTS', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1]); redis.call('SET', KEYS[2], '1', 'EX', 86400) end return 1";
@@ -132,18 +118,33 @@ final class Orchard_Object_Store {
 		}
 		// If a new failure raced with us, leave it pending and bypass Redis for this request.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$removed = $wpdb->delete( $table, array( 'option_name' => $this->recovery_option, 'option_value' => $claimed ) );
-		if ( 0 === $removed ) {
-			// Another worker may already have acknowledged this exact marker.
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
-			if ( null === $pending && ! $wpdb->last_error ) {
-				return;
-			}
+		$removed = $wpdb->delete( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option, 'option_value' => $claimed ) );
+		if ( 0 === $removed && null === $this->read_marker() ) {
+			return;
 		}
 		if ( 1 !== $removed ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
+	}
+
+	private function claim_marker( string $marker, string $claimed ): ?string {
+		global $wpdb;
+		if ( $marker === $claimed ) {
+			return $claimed;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$updated = $wpdb->update( $wpdb->base_prefix . 'options', array( 'option_value' => $claimed ), array( 'option_name' => $this->recovery_option, 'option_value' => $marker ) );
+		if ( 1 === $updated ) {
+			return $claimed;
+		}
+		$current = $this->read_marker();
+		if ( null === $current ) {
+			return null;
+		}
+		if ( $current !== $claimed ) {
+			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
+		return $claimed;
 	}
 
 	private function connect() {
