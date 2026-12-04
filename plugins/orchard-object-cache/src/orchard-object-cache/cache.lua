@@ -22,11 +22,17 @@ if op == 'cas' and tonumber(ARGV[7]) > 0 then
     if tonumber(now[1]) + tonumber(now[2]) / 1000000 >= tonumber(ARGV[7]) then return {-1} end
 end
 
+local function queue_sweep(entry)
+    redis.call('RPUSH', root .. ':pending-sweeps', entry)
+    redis.call('EXPIRE', root .. ':pending-sweeps', 86400)
+end
+
 if op == 'flush' then
     if ARGV[4] then
         local scratch = root .. ':cleanup:' .. ARGV[4]
         redis.call('HSET', scratch, 'pending', '1')
         redis.call('EXPIRE', scratch, 86400)
+        queue_sweep('|' .. ARGV[4])
     end
     return {redis.call('UNLINK', root)}
 end
@@ -212,7 +218,10 @@ if op == 'flush_group' then
         redis.call('UNLINK', base)
         generation = string_id
     end
-    if generation and not hash then redis.call('UNLINK', root .. ':sample:' .. generation) end
+    if generation and not hash then
+        redis.call('UNLINK', root .. ':sample:' .. generation)
+        queue_sweep(generation .. '|')
+    end
     return {generation and not hash and generation or false}
 end
 -- The old same-ID overlay can contain both completed writes and abandoned
