@@ -361,15 +361,30 @@ function orchard_page_cache_rule_status( $message ) {
 }
 
 function orchard_page_cache_claim_early_language( $ctx ) {
-	global $wpdb;
+	$revision = hash( 'sha256', $ctx['rev'] );
 	$language = hash( 'sha256', orchard_page_cache_early_language() );
-	$prefix   = 'orchard_pc_v2_' . $ctx['epoch'] . '_lang_' . hash( 'sha256', $ctx['url'] . '|' . $ctx['rev'] ) . '_';
+	$prefix   = 'orchard_pc_v2_' . $ctx['epoch'] . '_lang_' . hash( 'sha256', $ctx['url'] ) . '_';
 	for ( $slot = 0; $slot < ORCHARD_EARLY_LANGUAGES; ++$slot ) {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Claim one of a fixed number of plugin-owned language slots.
-		$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->prefix}orchard_pc_index (option_name, option_value) VALUES (%s, %s)", $prefix . $slot, $language ) );
-		if ( orchard_page_cache_index_get( $prefix . $slot ) === $language ) {
+		if ( orchard_page_cache_claim_language_slot( $prefix . $slot, $revision, $language ) ) {
 			return true;
 		}
 	}
 	return false;
+}
+
+function orchard_page_cache_claim_language_slot( $name, $revision, $language ) {
+	global $wpdb;
+	$claim = $revision . ':' . $language;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Claim one of a fixed number of plugin-owned language slots.
+	$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->prefix}orchard_pc_index (option_name, option_value) VALUES (%s, %s)", $name, $claim ) );
+	$held = orchard_page_cache_index_get( $name );
+	if ( $held === $claim ) {
+		return true;
+	}
+	if ( ! is_string( $held ) || 0 === strpos( $held, $revision . ':' ) ) {
+		return false;
+	}
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Take over a slot left by an earlier revision of the same URL.
+	$wpdb->update( $wpdb->prefix . 'orchard_pc_index', array( 'option_value' => $claim ), array( 'option_name' => $name, 'option_value' => $held ) );
+	return orchard_page_cache_index_get( $name ) === $claim;
 }

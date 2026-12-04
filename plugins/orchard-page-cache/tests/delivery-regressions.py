@@ -143,6 +143,14 @@ with tempfile.TemporaryDirectory() as work:
         headers, body = response(script, "early", extra={"HTTP_ACCEPT_LANGUAGE": language})
         expected_early = index < 4
         assert (headers["X-Orchard-Cache"] == "EARLY-HIT") == expected_early and b"<p>locale:en_US</p>" in body, (language, headers, body[:300])
+    for edit in range(8):
+        wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
+        revised = {"HTTP_ACCEPT_LANGUAGE": f"x-edit-{edit}"}
+        response(script, "early", extra=revised)
+        headers, body = response(script, "early", extra=revised)
+        assert headers["X-Orchard-Cache"] == "EARLY-HIT", ('A new revision could not reuse a language slot', edit, headers)
+    language_rows = wp('global $wpdb; echo $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}orchard_pc_index WHERE INSTR(option_name, \'_lang_\') > 0");')
+    assert int(language_rows) <= 4, ('Language slots grew with each revision', language_rows)
     wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
     english = {"HTTP_ACCEPT_LANGUAGE": "en-US,en;q=0.9"}
     french = {"HTTP_ACCEPT_LANGUAGE": "fr-FR,fr;q=0.9"}
