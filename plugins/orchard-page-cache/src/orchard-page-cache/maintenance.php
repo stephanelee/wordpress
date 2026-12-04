@@ -109,20 +109,30 @@ function orchard_page_cache_purge_edge() {
 
 // UUID epochs are never reused. Select obsolete rows against the database's current epoch
 // in the same statement, so a concurrent full invalidation cannot retire new metadata.
+// A row from an old epoch is never read again, so it is deleted by id without comparing its value.
+// Each full invalidation can orphan hundreds of thousands of rows, so delete in large batches
+// until the backlog is gone or the run's time budget is spent.
 function orchard_page_cache_prune_metadata() {
 	global $wpdb;
 	$prefix = 'orchard_pc_v2_';
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Select obsolete metadata against the current epoch in one consistent database read.
-	$rows = $wpdb->get_results( $wpdb->prepare(
-		"SELECT meta.option_name, meta.option_value, 1 AS indexed_row FROM {$wpdb->prefix}orchard_pc_index AS meta
-		JOIN $wpdb->options AS active_epoch ON active_epoch.option_name = %s
-		WHERE meta.option_name LIKE %s AND SUBSTR(meta.option_name, %d, 36) <> active_epoch.option_value
-		ORDER BY meta.option_id LIMIT 250",
-		'orchard_page_cache_epoch', $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1
-	) );
-	foreach ( $rows as $row ) {
-		orchard_page_cache_ack( $row );
-	}
+	$batch = max( 100, (int) apply_filters( 'orchard_page_cache_prune_batch', 2000 ) );
+	$until = microtime( true ) + max( 1, (int) apply_filters( 'orchard_page_cache_prune_seconds', 10 ) );
+	do {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Select obsolete metadata against the current epoch in one consistent database read.
+		$ids = $wpdb->get_col( $wpdb->prepare(
+			"SELECT meta.option_id FROM {$wpdb->prefix}orchard_pc_index AS meta
+			JOIN $wpdb->options AS active_epoch ON active_epoch.option_name = %s
+			WHERE meta.option_name LIKE %s AND SUBSTR(meta.option_name, %d, 36) <> active_epoch.option_value
+			ORDER BY meta.option_id LIMIT %d",
+			'orchard_page_cache_epoch', $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1, $batch
+		) );
+		if ( ! $ids ) {
+			break;
+		}
+		$ids = implode( ',', array_map( 'intval', $ids ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The list holds integer ids only.
+		$deleted = $wpdb->query( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_id IN ($ids)" );
+	} while ( $deleted && microtime( true ) < $until );
 	// Old option-backed rows are redundant after migration. Delete bounded batches with cache invalidation.
 	if ( get_option( 'orchard_pc_index_version' ) === '1' && ! get_option( 'orchard_pc_legacy_pruned' ) ) {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery

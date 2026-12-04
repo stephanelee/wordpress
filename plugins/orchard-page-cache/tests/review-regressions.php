@@ -244,4 +244,23 @@ try {
 	delete_option( $option );
 }
 
+// Pruning removes a large old-epoch backlog in one run and keeps current-epoch rows.
+global $wpdb;
+$index = $wpdb->prefix . 'orchard_pc_index';
+$old_epoch = wp_generate_uuid4();
+$values = array();
+for ( $i = 0; $i < 5000; ++$i ) {
+	$values[] = $wpdb->prepare( '(%s,%s)', 'orchard_pc_v2_' . $old_epoch . '_prune_' . $i, 'x' );
+}
+foreach ( array_chunk( $values, 1000 ) as $chunk ) {
+	$wpdb->query( "INSERT INTO $index (option_name,option_value) VALUES " . implode( ',', $chunk ) ); // phpcs:ignore
+}
+$current = 'orchard_pc_v2_' . orchard_test_epoch() . '_prune_current';
+orchard_page_cache_index_set( $current, 'keep' );
+orchard_page_cache_prune_metadata();
+$left = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_v2_' . $old_epoch ) . '%' ) ); // phpcs:ignore
+orchard_test_expect( 0 === $left, "Pruning left $left old-epoch rows" );
+orchard_test_expect( 'keep' === orchard_page_cache_index_get( $current ), 'Pruning removed a current-epoch row' );
+$wpdb->delete( $index, array( 'option_name' => $current ) );
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );
