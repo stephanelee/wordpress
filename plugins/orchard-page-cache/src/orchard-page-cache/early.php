@@ -60,6 +60,10 @@ defined( 'ABSPATH' ) || exit;
 	if ( strcasecmp( $host, orchard_page_cache_request_value( 'HTTP_HOST' ) ) !== 0 || $home['scheme'] !== ( is_ssl() ? 'https' : 'http' ) ) {
 		return;
 	}
+	$public_port = (string) ( $home['port'] ?? ( 'https' === $home['scheme'] ? 443 : 80 ) );
+	if ( orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PORT', $public_port ) !== $public_port ) {
+		return;
+	}
 	$url = $home['scheme'] . '://' . $host . $path;
 	$epoch = get_option( 'orchard_page_cache_epoch' );
 	if ( ! get_option( 'orchard_pc_index_version' ) ) {
