@@ -306,6 +306,11 @@ function orchard_page_cache_post_meta( $meta, $id, $key ) {
 	// Sites displaying a live counter can opt it back in. Unknown metadata can affect public HTML.
 	$invalidate = ! in_array( $key, array( '_edit_lock', '_edit_last', 'post_views_count' ), true );
 	if ( apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id ) ) {
+		if ( ! $id ) {
+			// delete_post_meta_by_key() removes the field across posts without reporting their IDs.
+			orchard_page_cache_content_changed();
+			return;
+		}
 		$post = get_post( $id );
 		if ( ! $post ) {
 			return;
@@ -425,6 +430,11 @@ function orchard_page_cache_register_changes() {
 	add_action( 'add_term_relationship', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
 	add_action( 'delete_term_relationships', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
 	add_action( 'deleted_term_relationships', array( 'Orchard_Page_Changes', 'changed_terms' ), 10, 3 );
+	add_action( 'created_term', static function ( $id, $tt_id, $taxonomy ) {
+		// A listing can include empty terms before any post is assigned to them.
+		update_option( 'orchard_pc_meta_serial', wp_generate_uuid4(), false );
+		orchard_page_cache_invalidate_urls( array(), array(), false, array( 'term-list/' . $taxonomy, 'term-list/' ), false );
+	}, 10, 3 );
 	add_action( 'edited_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
 	add_action( 'delete_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
 	foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) {
