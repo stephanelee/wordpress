@@ -41,8 +41,15 @@ add_action( 'muplugins_loaded', static function () {
         exit;
     }
 } );
+add_action( 'pre_get_posts', static function ( $query ) {
+    if ( $query->is_main_query() && in_array( getenv( 'ORCHARD_CASE' ), array( 'listing', 'overlap' ), true ) ) {
+        $query->set( 'post_type', 'orchard_internal' );
+        $query->set( 'meta_query', array( array( 'key' => 'orchard_featured', 'value' => 'yes' ) ) );
+    }
+} );
 add_action( 'wp', static function () {
     if ( getenv( 'ORCHARD_CASE' ) === 'profile' ) { orchard_page_cache_apply_profile(); }
+    if ( getenv( 'ORCHARD_CASE' ) === 'overlap' ) { update_post_meta( (int) getenv( 'ORCHARD_RECORD' ), 'orchard_featured', 'yes' ); }
 } );
 add_action( 'template_redirect', static function () { header( 'Vary: Accept-Encoding' ); } );
 add_filter( 'template_include', static function () { return __DIR__ . '/template.php'; }, PHP_INT_MAX );
@@ -131,4 +138,20 @@ with tempfile.TemporaryDirectory() as work:
     Path(work, 'template.php').write_text('<html><head></head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
     headers, body = response(script, 'profile')
     assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
-print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag and maintenance status.")
+    record = wp('echo wp_insert_post(array("post_type" => "orchard_internal", "post_title" => "Featured record", "post_status" => "publish"));')
+    os.environ["ORCHARD_RECORD"] = record
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: Accept-ENCODING'))
+    Path(work, 'template.php').write_text(template.replace('<img', '<p>matches:<?php echo (int) $GLOBALS["wp_query"]->found_posts; ?></p><img'))
+    for state, count in (('MISS', b'0'), ('HIT', b'0')):
+        headers, body = response(script, 'listing')
+        assert headers['X-Orchard-Cache'] == state and b'<p>matches:' + count + b'</p>' in body, (state, headers, body[:300])
+    wp(f'update_post_meta({record}, "orchard_featured", "yes");')
+    headers, body = response(script, 'listing')
+    assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>matches:1</p>' in body, ('An empty listing missed its first match', headers, body[:300])
+    wp(f'delete_post_meta({record}, "orchard_featured");')
+    headers, body = response(script, 'overlap')
+    assert b'<p>matches:0</p>' in body, (headers, body[:300])
+    headers, body = response(script, 'listing')
+    assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>matches:1</p>' in body, ('A render overlapping the write was cached', headers, body[:300])
+    wp(f'wp_delete_post({record}, true);')
+print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag, maintenance status and metadata listings.")

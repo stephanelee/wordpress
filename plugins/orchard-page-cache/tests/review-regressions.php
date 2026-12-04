@@ -211,9 +211,20 @@ $hours_revision = orchard_page_cache_revision( $hours_page );
 $serial = get_option( 'orchard_pc_meta_serial' );
 update_post_meta( $internal, 'opening_hours', '9:00-17:00' );
 orchard_test_expect( orchard_page_cache_revision( $hours_page ) !== $hours_revision, 'Internal post metadata left its public reader cached' );
-orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) === $serial && orchard_test_epoch() === $epoch &&
-	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', get_permalink( $internal ) ) ), 'Internal post metadata invalidated beyond its readers' );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) !== $serial, 'Published internal metadata left overlapping renders cacheable' );
+orchard_test_expect( orchard_test_epoch() === $epoch && ! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', get_permalink( $internal ) ) ),
+	'Internal post metadata purged beyond its readers' );
+$empty_listing = home_url( '/featured-records/' );
+orchard_page_cache_register_dependency( orchard_test_epoch(), 'meta-query/orchard_featured', $empty_listing );
+$listing_revision = orchard_page_cache_revision( $empty_listing );
+update_post_meta( $internal, 'orchard_featured', 'yes' );
+orchard_test_expect( orchard_page_cache_revision( $empty_listing ) !== $listing_revision, 'An empty listing missed its first internal match' );
 wp_delete_post( $internal, true );
+$internal_draft = orchard_test_post( 'orchard_internal', 'draft' );
+$serial = get_option( 'orchard_pc_meta_serial' );
+update_post_meta( $internal_draft, 'orchard_featured', 'yes' );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) === $serial, 'Draft internal metadata changed the serial' );
+wp_delete_post( $internal_draft, true );
 $enable_preload = static function ( $settings ) { $settings['preload'] = 1; $settings['recent_warm'] = 1; return $settings; };
 add_filter( 'option_orchard_page_cache_settings', $enable_preload );
 $recent_url = home_url( '/recent-landing/' );

@@ -263,6 +263,14 @@ final class Orchard_Page_Changes {
 	}
 }
 
+function orchard_page_cache_can_be_listed( $post ) {
+	if ( 'inherit' === $post->post_status ) {
+		return true;
+	}
+	$status = get_post_status_object( $post->post_status );
+	return $status && $status->public;
+}
+
 function orchard_page_cache_post_meta( $meta, $id, $key ) {
 	// Sites displaying a live counter can opt it back in. Unknown metadata can affect public HTML.
 	$invalidate = ! in_array( $key, array( '_edit_lock', '_edit_last', 'post_views_count' ), true );
@@ -276,7 +284,7 @@ function orchard_page_cache_post_meta( $meta, $id, $key ) {
 			return;
 		}
 		$readers = array( 'meta/' . $id . '/' . strtolower( $key ), 'meta/' . $id . '/' );
-		if ( ! is_post_publicly_viewable( $post ) && ! Orchard_Page_Changes::shared_content( $post ) ) {
+		if ( ! orchard_page_cache_can_be_listed( $post ) ) {
 			orchard_page_cache_invalidate_urls( array(), array(), false, $readers, false );
 			return;
 		}
