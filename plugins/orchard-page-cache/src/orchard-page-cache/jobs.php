@@ -255,9 +255,6 @@ function orchard_page_cache_request_url( $path ) {
 	return $parts['scheme'] . '://' . $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' ) . $path;
 }
 
-// Recent visits live in the index table, one row per URL, so front-end requests never rewrite
-// an autoloaded option and concurrent visits don't overwrite each other. The value starts with a
-// zero-padded timestamp so the newest rows sort first.
 function orchard_page_cache_recent( $url ) {
 	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
 		return;

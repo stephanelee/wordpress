@@ -244,7 +244,6 @@ try {
 	delete_option( $option );
 }
 
-// Recent visits are kept in the index table, not in an autoloaded option, and old visits are pruned.
 $enable_recent = static function ( $settings ) { $settings['recent_warm'] = 1; return $settings; };
 add_filter( 'option_orchard_page_cache_settings', $enable_recent );
 try {

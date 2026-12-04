@@ -123,7 +123,6 @@ function orchard_page_cache_prune_metadata() {
 	foreach ( $rows as $row ) {
 		orchard_page_cache_ack( $row );
 	}
-	// Visits older than a day are no longer warmed. 1.2.19 kept them in an autoloaded option.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Prune the plugin-owned visit index.
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s AND option_value < %s",
 		$wpdb->esc_like( 'orchard_pc_recent_' ) . '%', sprintf( '%010d', time() - DAY_IN_SECONDS ) ) );
