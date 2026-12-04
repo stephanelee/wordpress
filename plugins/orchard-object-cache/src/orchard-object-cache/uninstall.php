@@ -16,7 +16,11 @@ if ( $orchard_cache ) {
 $orchard_target = get_site_option( 'orchard_object_cache_uninstall_target' );
 if ( $orchard_target ) {
 	$orchard_store = \Orchard\ObjectCache\make_store();
-	if ( $orchard_store->target_id() !== $orchard_target || ! $orchard_store->remove_namespace() ) {
+	if ( $orchard_store->target_id() !== $orchard_target ) {
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			\WP_CLI::warning( __( 'The Redis configuration changed since Orchard Object Cache last used it, so its old Redis data was left to expire within 7 days.', 'orchard-object-cache' ) );
+		}
+	} elseif ( ! $orchard_store->remove_namespace() ) {
 		wp_die( esc_html__( 'Orchard Object Cache could not remove its Redis data. Restore the Redis configuration used at activation and its SCAN and UNLINK permissions, then retry deletion.', 'orchard-object-cache' ) );
 	}
 	delete_site_option( 'orchard_object_cache_uninstall_target' );

@@ -522,5 +522,15 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
+$saved_target = get_site_option('orchard_object_cache_uninstall_target');
+try {
+    update_site_option('orchard_object_cache_uninstall_target', 'target-from-an-older-configuration');
+    $remember = new ReflectionMethod(Plugin::class, 'remember_current_namespace');
+    if (PHP_VERSION_ID < 80100) { $remember->setAccessible(true); }
+    $remember->invoke(null);
+    $check(Orchard\ObjectCache\make_store()->target_id(), get_site_option('orchard_object_cache_uninstall_target'));
+} finally {
+    false === $saved_target ? delete_site_option('orchard_object_cache_uninstall_target') : update_site_option('orchard_object_cache_uninstall_target', $saved_target);
+}
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");

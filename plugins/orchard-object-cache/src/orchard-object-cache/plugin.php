@@ -72,6 +72,13 @@ final class Orchard_Object_Plugin {
 		}
 	}
 
+	private static function remember_current_namespace() {
+		$store = make_store();
+		if ( $store->target_id() !== '' ) {
+			update_site_option( 'orchard_object_cache_uninstall_target', $store->target_id() );
+		}
+	}
+
 	public static function disable() {
 		if ( ! self::owns() ) {
 			return;
@@ -80,7 +87,7 @@ final class Orchard_Object_Plugin {
 			wp_die( esc_html__( 'File modifications are disabled. Remove the object-cache.php drop-in for Orchard Object Cache using your deployment process.', 'orchard-object-cache' ) );
 		}
 		// Also cover installations upgraded from releases without an uninstall record.
-		self::remember_namespace();
+		self::remember_current_namespace();
 		wp_delete_file( self::dropin() );
 		if ( file_exists( self::dropin() ) ) {
 			wp_die( esc_html__( 'Could not remove the Orchard Object Cache drop-in. Check wp-content permissions.', 'orchard-object-cache' ) );
