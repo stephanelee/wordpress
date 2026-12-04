@@ -326,6 +326,7 @@ $check(false, $redis->hExists($legacy_hash, 'short'));
 $check(true, $a->delete('counter', 'big-cohort'));
 $check(300000, strlen($b->get('big', 'big-cohort', true)));
 $check(true, $b->flush_group('big-cohort'));
+$check(true, $b->sweep_pending());
 $check(0, $redis->exists($legacy_hash, $root.':'.$new_id.':fresh'));
 $redis->hSet($root, 'b1:old-mixed', '+'.$legacy_id);
 $redis->hSet($legacy_hash, 'big', serialize(['authoritative',0]));
