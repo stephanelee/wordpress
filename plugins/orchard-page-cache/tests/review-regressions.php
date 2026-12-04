@@ -244,4 +244,23 @@ try {
 	delete_option( $option );
 }
 
+// Recent visits are kept in the index table, not in an autoloaded option, and old visits are pruned.
+$enable_recent = static function ( $settings ) { $settings['recent_warm'] = 1; return $settings; };
+add_filter( 'option_orchard_page_cache_settings', $enable_recent );
+try {
+	$visited = home_url( '/recent-fixture/?a=1|b' );
+	orchard_page_cache_recent( $visited );
+	$recent_row = 'orchard_pc_recent_' . hash( 'sha256', $visited );
+	$first = orchard_page_cache_index_get( $recent_row );
+	orchard_page_cache_recent( $visited );
+	orchard_test_expect( false === get_option( 'orchard_pc_recent' ) && $first === orchard_page_cache_index_get( $recent_row ), 'A recent visit wrote an option or was rewritten within 10 minutes' );
+	orchard_test_expect( in_array( $visited, orchard_page_cache_recent_urls(), true ), 'A recent visit is missing from the warm list' );
+	orchard_page_cache_index_set( $recent_row, sprintf( '%010d', time() - 2 * DAY_IN_SECONDS ) . '|' . $visited );
+	orchard_test_expect( ! in_array( $visited, orchard_page_cache_recent_urls(), true ), 'A visit older than a day is still warmed' );
+	orchard_page_cache_prune_metadata();
+	orchard_test_expect( null === orchard_page_cache_index_get( $recent_row ), 'Pruning kept a visit older than a day' );
+} finally {
+	remove_filter( 'option_orchard_page_cache_settings', $enable_recent );
+}
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

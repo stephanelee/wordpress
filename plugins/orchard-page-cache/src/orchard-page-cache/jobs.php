@@ -255,25 +255,39 @@ function orchard_page_cache_request_url( $path ) {
 	return $parts['scheme'] . '://' . $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' ) . $path;
 }
 
+// Recent visits live in the index table, one row per URL, so front-end requests never rewrite
+// an autoloaded option and concurrent visits don't overwrite each other. The value starts with a
+// zero-padded timestamp so the newest rows sort first.
 function orchard_page_cache_recent( $url ) {
 	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
 		return;
 	}
-	$recent = (array) get_option( 'orchard_pc_recent', array() );
-	if ( isset( $recent[ $url ] ) && $recent[ $url ] + 600 > time() ) {
+	$name = 'orchard_pc_recent_' . hash( 'sha256', $url );
+	$seen = (int) substr( (string) orchard_page_cache_index_get( $name ), 0, 10 );
+	if ( $seen + 600 > time() ) {
 		return;
 	}
-	$recent[ $url ] = time();
-	arsort( $recent );
-	update_option( 'orchard_pc_recent', array_slice( $recent, 0, 24, true ), true );
+	orchard_page_cache_index_set( $name, sprintf( '%010d', time() ) . '|' . $url );
+}
+
+function orchard_page_cache_recent_urls( $limit = 24 ) {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read the plugin-owned visit index.
+	$values = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s AND option_value >= %s ORDER BY option_value DESC LIMIT %d",
+		$wpdb->esc_like( 'orchard_pc_recent_' ) . '%', sprintf( '%010d', time() - DAY_IN_SECONDS ), $limit ) );
+	$urls = array();
+	foreach ( (array) $values as $value ) {
+		$urls[] = substr( $value, 11 );
+	}
+	return $urls;
 }
 
 function orchard_page_cache_warm_recent() {
 	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
 		return;
 	}
-	foreach ( (array) get_option( 'orchard_pc_recent', array() ) as $url => $visited ) {
-		if ( $visited > time() - DAY_IN_SECONDS && orchard_page_cache_url( $url ) ) {
+	foreach ( orchard_page_cache_recent_urls() as $url ) {
+		if ( orchard_page_cache_url( $url ) ) {
 			orchard_page_cache_queue( 'warm', $url );
 		}
 	}
