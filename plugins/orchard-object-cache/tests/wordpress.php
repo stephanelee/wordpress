@@ -362,6 +362,8 @@ $a->set_multiple(array_fill(0, 130, 'large'), 'many-fields', 30);
 $bounded = $client($prefix);
 $bounded->get(0,'many-fields'); $bounded->get(1,'many-fields'); $bounded->get(2,'many-fields');
 $check(1,$bounded->metrics()['read_ahead_hits']);
+// Finish prior queued jobs so this fixture can drive one named cleanup by hand.
+$check(true, $a->sweep_pending());
 // Arrange a flush with a second worker writing after invalidation and between scan pages.
 $orphan = bin2hex(random_bytes(16));
 $oldKeys = [$root.':sample:'.$orphan, $root.':~'.$orphan, $root.':!'.$orphan];
@@ -376,7 +378,9 @@ foreach (['collect', 'protect', 'sweep'] as $phase) {
     $cursor = '0';
     do {
         $b->set('page-'.$passes, 'current', 'concurrent', 60);
-        [$cursor] = $fixture->run($phase, '', [$cursor, $job]);
+        $page = $fixture->run($phase, '', [$cursor, $job]);
+        $check(true, is_array($page));
+        [$cursor] = $page;
         ++$passes;
     } while ((string)$cursor !== '0');
 }
@@ -412,7 +416,7 @@ for ($i = 0; $i < $batches; ++$i) { $check('current', $a->get('active-' . $i, 'r
 foreach ($oldKeys as $oldKey) { $redis->setex($oldKey, 60, 'retired'); }
 $check(true, $a->flush());
 $check(true, $a->flush());
-$check(2, $redis->lLen($pending_key));
+$check(1, $redis->lLen($pending_key));
 $oldest = $redis->lIndex($pending_key, 0);
 $redis->unlink($root . ':cleanup:' . explode('|', $oldest, 2)[1]);
 $b->set('after-expiry', 'current', 'resumable', 60);
@@ -746,6 +750,10 @@ $check(0, $redis->exists($forgotten_root));
 $check([], $redis->keys($forgotten_root . ':*'));
 $redis->setex($forgotten_root . ':fixture', 60, 'old');
 $lazy_old_store = new Store($config, static fn() => [$prefix . '-forgotten', null, null], true);
+$redis->hSet($forgotten_root, 'b1:old', bin2hex(random_bytes(16)));
+$check(true, $lazy_old_store->retire_namespace());
+$check(0, $redis->exists($forgotten_root));
+$check(1, $redis->exists($forgotten_root . ':fixture'));
 $check(true, $lazy_old_store->remove_namespace());
 $check(0, $redis->exists($forgotten_root . ':fixture'));
 $outage_prefix = $prefix . '-outage';
@@ -1105,5 +1113,25 @@ $single_connection->set_multiple(array_fill(0, 20, 'value'), 'one-connection', 6
 $single_connection->flush_runtime();
 for ($i = 0; $i < 20; ++$i) { $check('value', $single_connection->get($i, 'one-connection', true)); }
 $check(null, $socket_property->getValue($single_connection_store));
+// Two colliding paths keep independent plans even when their read order changes.
+$paths = ['/fixture-plan-0'];
+$slot = substr(hash('sha256', $paths[0]), 0, 3);
+for ($i = 1; count($paths) < 2; ++$i) {
+    $path = '/fixture-plan-' . $i;
+    if (substr(hash('sha256', $path), 0, 3) === $slot) { $paths[] = $path; }
+}
+$last_plans = null;
+foreach ([true, false] as $ascending) {
+    foreach ($paths as $path) {
+        $learner = $client($prefix . '-plan-bucket');
+        $learner->start_route($path);
+        foreach ($ascending ? ['a','b','c'] : ['c','b','a'] as $key) { $learner->get($key, 'posts'); }
+        $learner->finish_route();
+    }
+    $plans = $client($prefix . '-plan-bucket')->get(hexdec($slot), 'orchard-url-plans', true);
+    $check(2, count($plans));
+    if (null !== $last_plans) { $check($last_plans, $plans); }
+    $last_plans = $plans;
+}
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");

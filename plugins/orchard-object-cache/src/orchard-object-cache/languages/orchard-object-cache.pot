@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "POT-Creation-Date: 2026-12-04T01:58:49+00:00\n"
-"Project-Id-Version: Orchard Object Cache 1.3.16\n"
+"Project-Id-Version: Orchard Object Cache 1.3.17\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/orchard-object-cache\n"
 "X-Domain: orchard-object-cache\n"
 "X-Generator: WP-CLI 3.0.1\n"
@@ -479,7 +479,7 @@ msgid "Record hourly cache metrics"
 msgstr ""
 
 #: uninstall.php:20
-msgid "Orchard Object Cache could not remove its Redis data. Restore the Redis configuration used at activation and its SCAN and UNLINK permissions, then retry deletion."
+msgid "Orchard Object Cache could not remove its Redis data. Restore the Redis configuration used at activation and its UNLINK permission, then retry deletion."
 msgstr ""
 
 #: cache-size.js:14
@@ -540,4 +540,8 @@ msgstr ""
 #: cache-size.js:39
 #, js-format
 msgid "Partial estimate: %s"
+msgstr ""
+
+#: uninstall.php:24
+msgid "Orchard Object Cache left its former Redis namespace on the previously configured server."
 msgstr ""
