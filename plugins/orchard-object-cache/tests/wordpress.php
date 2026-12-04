@@ -756,11 +756,14 @@ $vector_store = new Store(['signing_key' => 'fixture-signing-key'] + $config, 's
 $check('2dc21677afb46de0f13a7eaf629962baa6445e499c0f59be6f602d17ce0cf543', bin2hex($vector_store->signature('1:signing', 'page', 'payload')));
 global $wpdb;
 $misconfigured_recovery = 'orchard_object_cache_recovery_' . hash('sha256', $signed_prefix);
-$recorded_recovery = static fn() => $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $misconfigured_recovery));
-$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery]);
+$delete_markers($misconfigured_recovery);
+$check(true, $signed_writer->set('page', 'before misconfiguration', 'signing', 60));
 (new Cache(new Store(['signing_key' => ''] + $config, $signed_prefix), true, 1))->set('page', 'changed while misconfigured', 'signing', 60);
-$check(true, is_string($recorded_recovery()) && '' !== $recorded_recovery());
-$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery]);
+$check(true, is_string($option_value($misconfigured_recovery)));
+$restored = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
+$check(false, $restored->get('page', 'signing', true));
+$check(null, $option_value($misconfigured_recovery));
+$check(null, $option_value($misconfigured_recovery . '_claim'));
 $active_cache = Plugin::active();
 $calls_before_status = $active_cache->metrics()['redis_calls'];
 $check('', Plugin::current_issue());
