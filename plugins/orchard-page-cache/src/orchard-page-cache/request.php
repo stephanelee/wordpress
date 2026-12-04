@@ -27,6 +27,20 @@ function orchard_page_cache_request_value( $key, $default = '' ) {
 	return is_string( $_SERVER[ $key ] ) ? $_SERVER[ $key ] : "\x00";
 }
 
+function orchard_page_cache_reload_headers_ok() {
+	$control = strtolower( trim( orchard_page_cache_request_value( 'HTTP_CACHE_CONTROL' ) ) );
+	$pragma = strtolower( trim( orchard_page_cache_request_value( 'HTTP_PRAGMA' ) ) );
+	if ( '' !== $pragma && 'no-cache' !== $pragma ) {
+		return false;
+	}
+	foreach ( explode( ',', $control ) as $directive ) {
+		if ( ! in_array( trim( $directive ), array( '', 'max-age=0', 'no-cache' ), true ) ) {
+			return false;
+		}
+	}
+	return true;
+}
+
 function orchard_page_cache_request_path( $campaigns, $excluded = '' ) {
 	$uri = orchard_page_cache_request_value( 'REQUEST_URI' );
 	$parts = explode( '?', $uri, 2 );

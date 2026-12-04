@@ -52,6 +52,7 @@ function orchard_page_cache_activate() {
 	if ( $config['edge'] && $config['manage_rules'] ) {
 		orchard_page_cache_sync_rules();
 	}
+	wp_set_options_autoload( array( 'orchard_page_cache_settings', 'orchard_pc_early_dir' ), true );
 	update_option( 'orchard_pc_release', ORCHARD_CACHE_RELEASE, true );
 	add_option( 'orchard_page_cache_epoch', wp_generate_uuid4(), '', true );
 	if ( ! wp_next_scheduled( 'orchard_page_cache_maintenance' ) ) {
@@ -61,6 +62,7 @@ function orchard_page_cache_activate() {
 
 function orchard_page_cache_upgrade() {
 	if ( get_option( 'orchard_pc_release' ) !== ORCHARD_CACHE_RELEASE && orchard_page_cache_install_index() ) {
+		wp_set_options_autoload( array( 'orchard_page_cache_settings', 'orchard_pc_early_dir' ), true );
 		update_option( 'orchard_pc_release', ORCHARD_CACHE_RELEASE, true );
 		orchard_page_cache_invalidate();
 		$config = orchard_page_cache_settings();

@@ -135,6 +135,24 @@ function orchard_page_cache_child_prefix( $epoch, $parent ) {
 const ORCHARD_PAGE_LIST_DEPENDENCY = 'core/page-list';
 const ORCHARD_POST_LIST_DEPENDENCY = 'core/post-listing';
 
+function orchard_page_cache_register_dependencies( $epoch, $parents, $url ) {
+	global $wpdb;
+	$suffix = hash( 'sha256', $url );
+	foreach ( array_chunk( $parents, 64 ) as $batch ) {
+		$args = array();
+		foreach ( $batch as $parent ) {
+			$args[] = orchard_page_cache_child_prefix( $epoch, $parent ) . $suffix;
+			$args[] = $url;
+		}
+		$values = implode( ',', array_fill( 0, count( $batch ), '(%s,%s)' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Only placeholder pairs are interpolated.
+		if ( false === $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->prefix}orchard_pc_index (option_name,option_value) VALUES $values", $args ) ) ) {
+			return false;
+		}
+	}
+	return true;
+}
+
 function orchard_page_cache_register_dependency( $epoch, $parent, $url ) {
 	$name = orchard_page_cache_child_prefix( $epoch, $parent ) . hash( 'sha256', $url );
 	global $wpdb;

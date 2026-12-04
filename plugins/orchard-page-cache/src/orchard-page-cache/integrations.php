@@ -111,7 +111,7 @@ function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
 	}
 	$dir = orchard_page_cache_prepare_directory();
 	if ( $dir ) {
-		update_option( 'orchard_pc_early_dir', $dir, false );
+		update_option( 'orchard_pc_early_dir', $dir, true );
 		Orchard_Page_Store::write( orchard_page_cache_early_key( $ctx ), $body, $type, $ctx );
 	}
 }

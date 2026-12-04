@@ -52,7 +52,8 @@ In WordPress, open Settings > Orchard Page Cache. Enable **Enable Cloudflare HTM
 
 = 1.2.20 =
 * Refresh pages that use term, comment or user metadata. Themes can register options that affect public pages.
-* Preserve Cloudflare rule ownership on uninstall when remote cleanup is incomplete.
+* Preserve Cloudflare rule ownership on uninstall when remote cleanup is incomplete. Queue frontend purges for WP-Cron.
+* Improve cache hits for browser reloads, diagnostic response headers and structured telephone numbers and timestamps. Support URL-based locales and batch dependency indexing.
 
 = 1.2.19 =
 * Move revisions, dependencies and purge jobs into a dedicated indexed table. Reduce cache-hit queries and support reviewed early-delivery sections.

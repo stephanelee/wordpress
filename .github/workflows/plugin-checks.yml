@@ -48,6 +48,7 @@ jobs:
             redis: '6.2'
           - plugin: orchard-page-cache
             php: '7.4'
+            wordpress: '6.5'
     services:
       database:
         image: mariadb:10.11
@@ -68,6 +69,7 @@ jobs:
           --health-timeout=3s --health-retries=10
     env:
       PLUGIN: ${{ matrix.plugin }}
+      WP_VERSION: ${{ matrix.wordpress || '7.1.5' }}
       PHP_SERIES: ${{ matrix.php }}
       ORCHARD_TEST_SITE: disposable
     steps:

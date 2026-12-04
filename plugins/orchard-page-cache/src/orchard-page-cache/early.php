@@ -23,7 +23,7 @@ defined( 'ABSPATH' ) || exit;
 	require_once __DIR__ . '/request.php';
 	require_once __DIR__ . '/storage.php';
 	$path = orchard_page_cache_request_path( $config['campaigns'] ?? true, $config['excluded_campaign_tags'] ?? '' );
-	if ( ! orchard_page_cache_early_path_matches( $path, $config['early_paths'] ?? '' ) ||
+	if ( ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_early_path_matches( $path, $config['early_paths'] ?? '' ) ||
 		! orchard_page_cache_public_path( $path, $config['exclusions'] ?? '' ) ) {
 		return;
 	}
@@ -32,7 +32,7 @@ defined( 'ABSPATH' ) || exit;
 		'HTTP_SEC_FETCH_SITE', 'HTTP_SEC_FETCH_USER', 'HTTP_SEC_CH_UA', 'HTTP_SEC_CH_UA_MOBILE', 'HTTP_SEC_CH_UA_PLATFORM',
 		'HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_FORWARDED_PORT', 'HTTP_X_REAL_IP', 'HTTP_TRUE_CLIENT_IP',
 		'HTTP_VIA', 'HTTP_CDN_LOOP', 'HTTP_X_REQUEST_ID', 'HTTP_CF_CONNECTING_IP', 'HTTP_CF_RAY', 'HTTP_CF_VISITOR',
-		'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE' );
+		'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE', 'HTTP_CACHE_CONTROL', 'HTTP_PRAGMA' );
 	foreach ( $_SERVER as $name => $value ) {
 		if ( strpos( $name, 'HTTP_' ) === 0 && ! in_array( $name, $allowed, true ) ) {
 			return;

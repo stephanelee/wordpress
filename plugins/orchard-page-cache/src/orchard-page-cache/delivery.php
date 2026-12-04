@@ -17,7 +17,6 @@ final class Orchard_Page_Delivery {
 	private static $uniform_locale = true;
 	private static $object_keys = array();
 	private static $dependency_limit = false;
-	private static $tracking_render = false;
 	private static $meta_serial;
 
 	public static function observe_dependencies() {
@@ -30,7 +29,7 @@ final class Orchard_Page_Delivery {
 		}
 	}
 
-	private static function dependency( $name ) {
+	private static function dependency( $name, $metadata = true ) {
 		if ( isset( self::$observed[ $name ] ) || ! self::$dependencies_registered ) {
 			return;
 		}
@@ -39,8 +38,8 @@ final class Orchard_Page_Delivery {
 			self::$dependency_limit = true;
 			return;
 		}
-		self::$observed[ $name ] = true;
-		if ( self::$tracking_render ) {
+		self::$observed[ $name ] = $metadata;
+		if ( ! $metadata ) {
 			self::$dependencies_registered = orchard_page_cache_register_dependency( self::$context['epoch'], $name, self::$context['url'] );
 		} elseif ( null === self::$meta_serial ) {
 			self::$meta_serial = (string) get_option( 'orchard_pc_meta_serial', '' );
@@ -98,12 +97,12 @@ final class Orchard_Page_Delivery {
 	}
 
 	public static function observe_author_link( $url, $id ) {
-		self::dependency( 'author/' . $id );
+		self::dependency( 'author/' . $id, false );
 		return $url;
 	}
 
 	public static function observe_post_link( $url, $post ) {
-		self::dependency( 'author/' . $post->post_author );
+		self::dependency( 'author/' . $post->post_author, false );
 		return $url;
 	}
 
@@ -194,7 +193,7 @@ final class Orchard_Page_Delivery {
 	}
 
 	private static function candidate() {
-		if ( self::$guest_nonce || ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'GET' || ! orchard_page_cache_cookies_ok( self::$settings['cookie_names'], self::$settings['cookie_exclusions'] ) || is_user_logged_in() ||
+		if ( self::$guest_nonce || ! orchard_page_cache_reload_headers_ok() || ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'GET' || ! orchard_page_cache_cookies_ok( self::$settings['cookie_names'], self::$settings['cookie_exclusions'] ) || is_user_logged_in() ||
 			( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) || is_admin() || wp_doing_ajax() || wp_doing_cron() ||
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) ||
 			is_preview() || is_search() || is_feed() || is_embed() || is_trackback() || is_404() || is_customize_preview() ||
@@ -208,7 +207,7 @@ final class Orchard_Page_Delivery {
 			'HTTP_CF_ACCESS_JWT_ASSERTION', 'HTTP_CF_ACCESS_AUTHENTICATED_USER_EMAIL',
 			'HTTP_TRANSFER_ENCODING', 'HTTP_ORIGIN', 'HTTP_RANGE', 'HTTP_IF_RANGE', 'HTTP_IF_MATCH',
 			'HTTP_IF_NONE_MATCH', 'HTTP_IF_MODIFIED_SINCE', 'HTTP_IF_UNMODIFIED_SINCE', 'HTTP_X_WP_NONCE', 'HTTP_X_REQUESTED_WITH',
-			'HTTP_X_HTTP_METHOD_OVERRIDE', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_ORIGINAL_URL', 'HTTP_X_REWRITE_URL', 'HTTP_CACHE_CONTROL', 'HTTP_PRAGMA' ) as $header ) {
+			'HTTP_X_HTTP_METHOD_OVERRIDE', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_ORIGINAL_URL', 'HTTP_X_REWRITE_URL' ) as $header ) {
 			if ( isset( $_SERVER[ $header ] ) && $_SERVER[ $header ] !== '' ) {
 				return false;
 			}
@@ -301,7 +300,10 @@ final class Orchard_Page_Delivery {
 			self::private_response();
 			return;
 		}
-		self::$context['variant'] = hash( 'sha256', wp_json_encode( array( self::$initial, determine_locale() ) ) );
+		// Diagnostic headers belong to the current response and are never replayed from disk.
+		$variant_headers = self::$initial;
+		unset( $variant_headers['server-timing'], $variant_headers['x-request-id'] );
+		self::$context['variant'] = hash( 'sha256', wp_json_encode( array( $variant_headers, determine_locale() ) ) );
 		self::$uniform_locale = self::uniform_locale();
 		$ttl = max( 0, min( DAY_IN_SECONDS, (int) self::$settings['ttl'] ) );
 		$entry = Orchard_Page_Store::lookup_variant( self::$context, $ttl, self::$key );
@@ -329,21 +331,6 @@ final class Orchard_Page_Delivery {
 			self::private_response();
 			return;
 		}
-		// Queries can read metadata before template_redirect. Index these only on a cache fill.
-		self::$tracking_render = true;
-		foreach ( self::$observed as $name => $unused ) {
-			if ( ! orchard_page_cache_register_dependency( $epoch, $name, $url ) ) {
-				self::$dependencies_registered = false;
-				break;
-			}
-		}
-		if ( null !== self::$meta_serial ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- An edit during the main query makes this render unsafe to publish.
-			$serial = $wpdb->get_var( "SELECT option_value FROM $wpdb->options WHERE option_name='orchard_pc_meta_serial'" );
-			if ( $wpdb->last_error || (string) $serial !== self::$meta_serial ) {
-				self::$dependencies_registered = false;
-			}
-		}
 		add_filter( 'author_link', array( __CLASS__, 'observe_author_link' ), 0, 2 );
 		add_filter( 'post_link', array( __CLASS__, 'observe_post_link' ), 0, 2 );
 		add_filter( 'pre_render_block', array( __CLASS__, 'observe_post_listing' ), 0, 2 );
@@ -351,16 +338,32 @@ final class Orchard_Page_Delivery {
 		ob_start( array( __CLASS__, 'finish' ), Orchard_Page_Store::LIMIT + 1 );
 	}
 
+	private static function register_metadata() {
+		if ( null === self::$meta_serial ) {
+			return true;
+		}
+		if ( ! orchard_page_cache_register_dependencies( self::$context['epoch'], array_keys( self::$observed, true, true ), self::$context['url'] ) ) {
+			return false;
+		}
+		// Once indexed, edits invalidate the URL. Reject an edit between the first read and registration.
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Compare against the committed serial, bypassing the request-local option cache.
+		$serial = $wpdb->get_var( "SELECT option_value FROM $wpdb->options WHERE option_name='orchard_pc_meta_serial'" );
+		return ! $wpdb->last_error && (string) $serial === self::$meta_serial;
+	}
+
 	private static function uniform_locale() {
 		if ( empty( self::$settings['edge'] ) && empty( self::$settings['early'] ) ) {
 			return true;
 		}
-		if ( apply_filters( 'orchard_page_cache_negotiated_locale', false, (string) wp_parse_url( self::$context['url'], PHP_URL_PATH ) ) ) {
+		$path = (string) wp_parse_url( self::$context['url'], PHP_URL_PATH );
+		if ( apply_filters( 'orchard_page_cache_negotiated_locale', false, $path ) ) {
 			return false;
 		}
 		$name = 'orchard_pc_v2_' . self::$context['epoch'] . '_l_' . hash( 'sha256', self::$context['url'] );
 		$seen = (string) orchard_page_cache_index_get( $name );
-		if ( determine_locale() === orchard_page_cache_site_locale() ) {
+		$locale = determine_locale();
+		if ( $locale === orchard_page_cache_site_locale() || $locale === apply_filters( 'orchard_page_cache_url_locale', '', $path ) ) {
 			return '' === $seen;
 		}
 		if ( '' === $seen && orchard_page_cache_index_set( $name, '1' ) ) {
@@ -413,7 +416,7 @@ final class Orchard_Page_Delivery {
 				return $html;
 			}
 			$body = self::$settings['media'] ? self::optimize( $html ) : $html;
-			if ( ! self::$dependencies_registered || ! orchard_page_cache_context_current( self::$context ) ) {
+			if ( ! self::$dependencies_registered || ! self::register_metadata() || ! orchard_page_cache_context_current( self::$context ) ) {
 				self::private_response();
 				return $body;
 			}
@@ -450,12 +453,17 @@ final class Orchard_Page_Delivery {
 				}
 				continue;
 			}
-			if ( preg_match( $token, $tags->get_modifiable_text() ) ) {
+			// Structured telephone numbers and timestamps are common in JSON-LD and published markup.
+			$text = preg_replace( '/(["\'](?:telephone|timestamp|ts)["\']\s*:\s*["\']?)[0-9]{10}(?![a-zA-Z0-9])/i', '$1', $tags->get_modifiable_text() );
+			if ( preg_match( $token, $text ) ) {
 				return true;
 			}
 			foreach ( $tags->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
 				$value = $tags->get_attribute( $name );
 				if ( ! is_string( $value ) || ! preg_match( $token, $value ) ) {
+					continue;
+				}
+				if ( in_array( $name, array( 'data-timestamp', 'data-ts', 'data-telephone' ), true ) && preg_match( '/^[0-9]{10}$/D', $value ) ) {
 					continue;
 				}
 				if ( 'A' === $tags->get_tag() && 'href' === $name && preg_match( '/^tel:\+?[0-9]{10}$/iD', $value ) ) {
