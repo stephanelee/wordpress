@@ -102,7 +102,6 @@ with tempfile.TemporaryDirectory() as work:
     Path(work, 'template.php').write_text('<html><head></head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
     headers, body = response(script, 'profile')
     assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
-    # Once a URL renders in another locale, it leaves the early cache, which keys by URL only.
     Path(work, 'template.php').write_text(template)
     headers, _ = response(script, "early")
     assert headers["X-Orchard-Cache"] == "EARLY-HIT", headers

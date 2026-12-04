@@ -59,7 +59,6 @@ function orchard_page_cache_revision_name( $epoch, $url ) {
 	return 'orchard_pc_v2_' . $epoch . '_r_' . hash( 'sha256', $url );
 }
 
-// The installation's configured language, before any per-request locale filters.
 function orchard_page_cache_site_locale() {
 	$locale = (string) get_option( 'WPLANG', '' );
 	if ( '' === $locale && defined( 'WPLANG' ) ) {

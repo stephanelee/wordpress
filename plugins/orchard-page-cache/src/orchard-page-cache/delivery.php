@@ -320,9 +320,6 @@ final class Orchard_Page_Delivery {
 		ob_start( array( __CLASS__, 'finish' ), Orchard_Page_Store::LIMIT + 1 );
 	}
 
-	// The origin cache keys variants by locale, but Cloudflare and the early reader key by URL only.
-	// Once a URL renders in a locale other than the site's, record it for this epoch, refresh the URL,
-	// and keep it out of the edge and early caches, so one language isn't served to every visitor.
 	private static function uniform_locale() {
 		if ( empty( self::$settings['edge'] ) && empty( self::$settings['early'] ) ) {
 			return true;
