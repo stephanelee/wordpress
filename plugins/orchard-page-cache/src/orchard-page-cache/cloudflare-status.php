@@ -57,7 +57,16 @@ function orchard_page_cache_cdn_panel() {
 	$result = get_option( 'orchard_pc_cdn_check', array() );
 	?>
 	<p><?php esc_html_e( 'Orchard integration', 'orchard-page-cache' ); ?> <strong><?php echo $enabled ? esc_html__( 'Enabled', 'orchard-page-cache' ) : esc_html__( 'Disabled', 'orchard-page-cache' ); ?></strong></p>
-	<?php if ( ! $enabled ) { return; } ?>
+	<?php
+	if ( ! $enabled ) {
+		// A purge requested before the integration was turned off can still be pending or failing.
+		$error = get_option( 'orchard_page_cache_edge_error', '' );
+		if ( orchard_page_cache_edge_pending() || $error ) {
+			echo '<p>' . ( orchard_page_cache_edge_pending() ? esc_html__( 'Purge pending.', 'orchard-page-cache' ) . ' ' : '' ) . esc_html( orchard_page_cache_status_text( $error ) ) . '</p>';
+		}
+		return;
+	}
+	?>
 	<?php if ( empty( $result['time'] ) || ( $result['url'] ?? '' ) !== home_url( '/' ) ) : ?>
 	<p><?php esc_html_e( 'Homepage edge cache', 'orchard-page-cache' ); ?> <strong><?php esc_html_e( 'Awaiting first check', 'orchard-page-cache' ); ?></strong></p>
 	<?php else : ?>

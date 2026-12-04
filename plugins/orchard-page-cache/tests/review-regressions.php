@@ -244,4 +244,20 @@ try {
 	delete_option( $option );
 }
 
+// A purge that can never be sent (integration off, no credentials) is dropped instead of blocking warming forever.
+if ( ! orchard_page_cache_credentials() ) {
+	$stuck = home_url( '/stuck-purge/' );
+	update_option( 'orchard_page_cache_edge_wanted', wp_generate_uuid4(), false );
+	orchard_page_cache_index_set( orchard_page_cache_job_name( 'purge', $stuck ), wp_json_encode( array( 'url' => $stuck ) ) );
+	add_filter( 'option_orchard_page_cache_settings', $enable_edge );
+	orchard_page_cache_purge_edge();
+	remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
+	orchard_test_expect( orchard_page_cache_full_pending() && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $stuck ) ), 'An enabled integration dropped its pending purge' );
+	delete_option( 'orchard_page_cache_edge_retry' );
+	orchard_page_cache_purge_edge();
+	orchard_test_expect( ! orchard_page_cache_edge_pending(), 'A purge that can never be sent is still pending' );
+	orchard_test_expect( false !== strpos( (string) get_option( 'orchard_page_cache_edge_error' ), 'Purge skipped' ), 'The dropped purge left no status' );
+	delete_option( 'orchard_page_cache_edge_error' );
+}
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );
