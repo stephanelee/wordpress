@@ -53,6 +53,13 @@ final class Orchard_Object_Cache {
 		}
 	}
 
+	private static function plans_by_id( $plans ): array {
+		if ( isset( $plans['id'] ) ) {
+			return array( $plans['id'] => $plans );
+		}
+		return is_array( $plans ) ? $plans : array();
+	}
+
 	private function scope( $group ): string {
 		return ( isset( $this->globals[ $group ] ) ? 'g:' : $this->blog_prefix ) . $group;
 	}
@@ -322,11 +329,7 @@ final class Orchard_Object_Cache {
 		// A fixed number of slots bounds metadata even on sites with millions of URLs.
 		$slot = hexdec( substr( $id, 0, 3 ) );
 		$plans = $this->get( $slot, 'orchard-url-plans' );
-		// Read single-plan slots written by previous releases.
-		if ( isset( $plans['id'] ) ) {
-			$plans = array( $plans['id'] => $plans );
-		}
-		$plans = is_array( $plans ) ? $plans : array();
+		$plans = self::plans_by_id( $plans );
 		$plan = $plans[ $id ] ?? null;
 		if ( is_array( $plan ) && ( $plan['id'] ?? '' ) === $id ) {
 			$args = array( $this->ahead_budget );
