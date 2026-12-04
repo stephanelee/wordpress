@@ -324,6 +324,9 @@ final class Orchard_Page_Delivery {
 		if ( empty( self::$settings['edge'] ) && empty( self::$settings['early'] ) ) {
 			return true;
 		}
+		if ( apply_filters( 'orchard_page_cache_negotiated_locale', false, (string) wp_parse_url( self::$context['url'], PHP_URL_PATH ) ) ) {
+			return false;
+		}
 		$name = 'orchard_pc_v2_' . self::$context['epoch'] . '_l_' . hash( 'sha256', self::$context['url'] );
 		$seen = (string) orchard_page_cache_index_get( $name );
 		if ( determine_locale() === orchard_page_cache_site_locale() ) {

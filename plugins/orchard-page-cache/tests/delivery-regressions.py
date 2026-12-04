@@ -22,9 +22,11 @@ if ( getenv( 'ORCHARD_CASE' ) === 'baseline' ) {
 }
 add_filter( 'pre_option_home', static function () { return 'https://orchard.invalid'; } );
 add_filter( 'pre_http_request', static function () { return new WP_Error( 'offline' ); } );
-if ( getenv( 'ORCHARD_LOCALE' ) ) {
-    add_filter( 'locale', static function () { return getenv( 'ORCHARD_LOCALE' ); } );
-}
+add_action( 'plugins_loaded', static function () {
+    add_filter( 'locale', static function ( $locale ) {
+        return 0 === strpos( (string) ( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '' ), 'fr' ) ? 'fr_FR' : $locale;
+    } );
+} );
 add_filter( 'pre_option_orchard_page_cache_settings', static function () {
     if ( getenv( 'ORCHARD_CASE' ) === 'profile' ) { return false; }
     return array(
@@ -102,11 +104,16 @@ with tempfile.TemporaryDirectory() as work:
     Path(work, 'template.php').write_text('<html><head></head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
     headers, body = response(script, 'profile')
     assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
-    Path(work, 'template.php').write_text(template)
-    headers, _ = response(script, "early")
-    assert headers["X-Orchard-Cache"] == "EARLY-HIT", headers
-    response(script, "normal", extra={"ORCHARD_LOCALE": "fr_FR"})
+    Path(work, 'template.php').write_text(template.replace('<img', '<p>locale:<?php echo esc_html( determine_locale() ); ?></p><img'))
+    wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
+    english = {"HTTP_ACCEPT_LANGUAGE": "en-US,en;q=0.9"}
+    french = {"HTTP_ACCEPT_LANGUAGE": "fr-FR,fr;q=0.9"}
+    response(script, "early", extra=english)
+    headers, body = response(script, "early", extra=english)
+    assert headers["X-Orchard-Cache"] == "EARLY-HIT" and b"<p>locale:en_US</p>" in body, (headers, body[:300])
     for _ in range(2):
-        headers, _ = response(script, "early")
-        assert headers["X-Orchard-Cache"] in ("MISS", "HIT"), headers
+        headers, body = response(script, "early", extra=french)
+        assert headers["X-Orchard-Cache"] != "EARLY-HIT" and b"<p>locale:fr_FR</p>" in body, ('French visitor got another language', headers, body[:300])
+    headers, body = response(script, "early", extra=english)
+    assert b"<p>locale:en_US</p>" in body, (headers, body[:300])
 print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag and maintenance status.")

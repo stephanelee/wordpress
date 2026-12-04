@@ -68,7 +68,8 @@ function orchard_page_cache_site_locale() {
 }
 
 function orchard_page_cache_early_key( $ctx ) {
-	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, $ctx['epoch'], $ctx['url'], $ctx['rev'] ) ) );
+	$language = strtolower( (string) preg_replace( '/\s+/', '', orchard_page_cache_request_value( 'HTTP_ACCEPT_LANGUAGE' ) ) );
+	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, $ctx['epoch'], $ctx['url'], $ctx['rev'], $language ) ) );
 }
 
 function orchard_page_cache_lines( $list ) {

@@ -58,7 +58,15 @@ Pages that render the built-in Query Loop or Latest Posts block refresh after pu
 
 Orchard records URLs that query the WordPress page list during rendering. Publishing, hiding, deleting, renaming, moving or reordering a listed page refreshes those URLs in both delivery modes. A body-only edit keeps a separate page with the built-in Page List block warm.
 
-Normal WordPress delivery keeps up to 16 response-header and locale variants per URL revision. Orchard checks the full fingerprint before serving a variant. When all slots are occupied, additional variants render dynamically. Early delivery and shared CDN caching still require uniform routes.
+Normal WordPress delivery keeps up to 16 response-header and locale variants per URL revision. Orchard checks the full fingerprint before serving a variant. When all slots are occupied, additional variants render dynamically. Early delivery and shared CDN caching still require uniform routes. Early entries are keyed by the request's `Accept-Language` header as well as the URL revision, so a visitor whose browser asks for another language never receives an early copy rendered for a different one. A Cloudflare edge cache keys only by URL. When a plugin chooses the language per visitor on the same URL, declare those routes so Orchard never marks them for edge caching, even before a visitor in another language has reached the origin:
+
+```php
+add_filter( 'orchard_page_cache_negotiated_locale', function ( $negotiated, $path ) {
+	return $negotiated || '/' === $path || str_starts_with( $path, '/shop/' );
+}, 10, 2 );
+```
+
+Orchard also stops edge caching and early publishing for a URL once it renders that URL in a locale other than the site language.
 
 URL revisions, dependencies and warm and purge jobs live in the indexed `orchard_pc_index` table under the site table prefix. Upgrade copies outstanding jobs before switching reads to the new table. Hourly maintenance removes obsolete index records and legacy options in batches of 250. It also removes expired or superseded manifests and unreferenced bodies after an hour of write-race protection. A current manifest with disk TTL 0 survives cleanup regardless of age. Deactivation removes recognized entries and scheduled hooks, and retains the protected directory.
 

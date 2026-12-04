@@ -244,4 +244,25 @@ try {
 	delete_option( $option );
 }
 
+$uniform_locale = new ReflectionMethod( 'Orchard_Page_Delivery', 'uniform_locale' );
+$delivery_state = static function ( $name, $value ) {
+	$property = new ReflectionProperty( 'Orchard_Page_Delivery', $name );
+	if ( PHP_VERSION_ID < 80100 ) {
+		$property->setAccessible( true );
+	}
+	$property->setValue( null, $value );
+};
+if ( PHP_VERSION_ID < 80100 ) {
+	$uniform_locale->setAccessible( true );
+}
+$delivery_state( 'settings', array( 'edge' => 1, 'early' => 0 ) );
+$delivery_state( 'context', array( 'url' => home_url( '/negotiated-' . wp_generate_uuid4() . '/' ), 'epoch' => orchard_test_epoch() ) );
+orchard_test_expect( true === $uniform_locale->invoke( null ), 'A default-language route was kept out of the edge cache' );
+$negotiated = static function ( $negotiated, $path ) {
+	return $negotiated || 0 === strpos( $path, '/negotiated-' );
+};
+add_filter( 'orchard_page_cache_negotiated_locale', $negotiated, 10, 2 );
+orchard_test_expect( false === $uniform_locale->invoke( null ), 'A declared negotiated-locale route was offered to the edge before any other-language visit' );
+remove_filter( 'orchard_page_cache_negotiated_locale', $negotiated, 10 );
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );
