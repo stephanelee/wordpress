@@ -244,7 +244,6 @@ try {
 	delete_option( $option );
 }
 
-// Uninstall removes cached pages and the plugin's folders, but never a folder holding unknown files.
 $leaf = orchard_page_cache_prepare_directory();
 orchard_test_expect( is_string( $leaf ) && is_dir( $leaf ), 'The cache directory could not be prepared' );
 try {

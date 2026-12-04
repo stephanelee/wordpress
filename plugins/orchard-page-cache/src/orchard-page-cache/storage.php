@@ -231,8 +231,6 @@ final class Orchard_Page_Store {
 		closedir( $handle );
 	}
 
-	// Remove a plugin-created directory once it holds nothing but its own guard. Unknown
-	// files keep the directory and its guard in place, so nothing is ever exposed.
 	private static function remove_directory( $dir ) {
 		$stat = $dir ? @lstat( $dir ) : false;
 		if ( ! $stat || ( $stat['mode'] & 0170000 ) !== 0040000 ) {
@@ -251,8 +249,6 @@ final class Orchard_Page_Store {
 		@rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the now-empty plugin directory.
 	}
 
-	// Uninstall: delete this installation's cache files, then its directories from the leaf up.
-	// Directories shared with other sites, or holding files the plugin didn't create, stay.
 	public static function remove_all() {
 		$leaf = self::directory( false );
 		if ( $leaf ) {

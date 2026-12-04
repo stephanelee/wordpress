@@ -5,7 +5,6 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 require_once __DIR__ . '/integrations.php';
 orchard_page_cache_remove_integrations();
 
-// Remove cached pages and the plugin's cache folders while their settings are still readable.
 require_once __DIR__ . '/storage.php';
 Orchard_Page_Store::remove_all();
 
