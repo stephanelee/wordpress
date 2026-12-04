@@ -414,6 +414,9 @@ final class Orchard_Object_Cache {
 				$entries[ $key ] = $entry;
 			}
 			$reply = $persistent && $entries ? $this->store->run( $op, $scope, $args ) : null;
+			if ( null === $reply && $entries && ! isset( $this->volatile[ $group ] ) && in_array( $op, array( 'set', 'replace' ), true ) ) {
+				$this->store->mark_unconfirmed();
+			}
 			if ( $op === 'set' ) {
 				if ( empty( $this->local[ $scope ] ) ) {
 					$this->local[ $scope ] = $entries;
@@ -467,13 +470,15 @@ final class Orchard_Object_Cache {
 		$scope = $this->scope( $group );
 		$until = $this->deadline( $expire );
 		$entry = array( \is_object( $data ) ? clone $data : $data, $until );
-		if ( ! isset( $this->volatile[ $group ] ) && $this->store->error === '' ) {
+		if ( ! isset( $this->volatile[ $group ] ) ) {
 			try {
 				$raw = $this->encode( $entry );
 			} catch ( \Throwable $error ) {
 				return false;
 			}
-			$this->store->run( 'set', $scope, array( $this->redis_expiry( $until ), $key, $raw ) );
+			if ( null === $this->store->run( 'set', $scope, array( $this->redis_expiry( $until ), $key, $raw ) ) ) {
+				$this->store->mark_unconfirmed();
+			}
 		}
 		unset( $this->ahead[ $scope ][ $key ] );
 		$this->local[ $scope ][ $key ] = $entry;
@@ -513,6 +518,9 @@ final class Orchard_Object_Cache {
 		if ( ! isset( $this->volatile[ $group ] ) ) {
 			foreach ( array_chunk( $pending, 256 ) as $batch ) {
 				$reply = $this->store->run( 'delete', $scope, $batch );
+				if ( null === $reply ) {
+					$this->store->mark_unconfirmed();
+				}
 				foreach ( $reply ?? array() as $i => $deleted ) {
 					$result[ $batch[ $i ] ] = (bool) $deleted;
 				}
@@ -580,6 +588,11 @@ final class Orchard_Object_Cache {
 
 	public function decr( $key, $offset = 1, $group = '' ) {
 		return $this->change( $key, - (int) $offset, $group );
+	}
+
+	public function disconnect_for_uninstall(): void {
+		$this->store->disconnect_for_uninstall();
+		$this->flush_runtime();
 	}
 
 	public function flush_runtime() {

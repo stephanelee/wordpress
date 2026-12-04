@@ -3,16 +3,33 @@ defined( 'ABSPATH' ) || exit;
 
 function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) {
 	$before = get_option( $option, '' );
+	if ( ! $enabled && ! $before ) {
+		return 'Disabled.';
+	}
 	clearstatcache( true, $path );
+	$parent = dirname( $path );
+	if ( is_link( $parent ) || ( is_dir( $parent ) && ( ! is_readable( $parent ) || ( DIRECTORY_SEPARATOR === '/' && ! is_executable( $parent ) ) ) ) ) {
+		return 'The target directory is unavailable.';
+	}
 	if ( is_link( $path ) || ( file_exists( $path ) && ! is_file( $path ) ) ) {
 		return 'An existing filesystem entry prevents setup.';
 	}
 	if ( file_exists( $path ) ) {
 		$hash = @hash_file( 'sha256', $path );
-		if ( ! $hash || $hash !== $before ) {
+		if ( false === $hash ) {
+			return 'The file could not be verified.';
+		}
+		if ( $hash !== $before ) {
+			if ( ! $enabled ) {
+				// A replacement with different contents belongs to the administrator.
+				delete_option( $option );
+			}
 			return 'An existing file belongs to another configuration. It was preserved.';
 		}
 		if ( ! $enabled ) {
+			if ( ! wp_is_file_mod_allowed( 'orchard_page_cache_integrations' ) ) {
+				return 'File changes are disabled for Orchard Page Cache integrations.';
+			}
 			if ( ! @unlink( $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Require successful removal of the exact ownership-checked file on all supported WordPress versions.
 				return 'The owned file could not be removed.';
 			}
@@ -29,7 +46,10 @@ function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) 
 		delete_option( $option );
 		return 'Disabled.';
 	}
-	$dir = realpath( dirname( $path ) );
+	if ( ! wp_is_file_mod_allowed( 'orchard_page_cache_integrations' ) ) {
+		return 'File changes are disabled for Orchard Page Cache integrations.';
+	}
+	$dir = realpath( $parent );
 	$tmp = $dir ? @tempnam( $dir, '.orchard-' ) : false;
 	if ( ! $tmp ) {
 		return 'The target directory is unavailable.';
@@ -67,7 +87,7 @@ function orchard_page_cache_sync_early( $enabled = null ) {
 function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
 	$config = orchard_page_cache_settings();
 	if ( ! $config['early'] || has_filter( 'orchard_page_cache_bypass' ) || ! empty( $_COOKIE ) ||
-		! in_array( wp_parse_url( $ctx['url'], PHP_URL_PATH ), orchard_page_cache_lines( $config['early_paths'] ), true ) ) {
+		! orchard_page_cache_early_path_matches( wp_parse_url( $ctx['url'], PHP_URL_PATH ), $config['early_paths'] ) ) {
 		return;
 	}
 	$replay = array();
@@ -91,11 +111,41 @@ function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
 	}
 }
 
+function orchard_page_cache_static_directories() {
+	$upload = wp_get_upload_dir();
+	return array_unique( array( WP_CONTENT_DIR . '/themes', WP_CONTENT_DIR . '/plugins', $upload['basedir'] ) );
+}
+
+// Keep previously managed directories discoverable if the upload path changes.
+function orchard_page_cache_previous_static_directories() {
+	return array_keys( (array) get_option( 'orchard_pc_static_status', array() ) );
+}
+
+function orchard_page_cache_remove_integrations() {
+	$paths = array( WP_CONTENT_DIR . '/advanced-cache.php' => 'orchard_pc_dropin_hash' );
+	foreach ( array_unique( array_merge( orchard_page_cache_static_directories(), orchard_page_cache_previous_static_directories() ) ) as $dir ) {
+		$paths[ $dir . '/.htaccess' ] = 'orchard_pc_static_' . hash( 'sha256', $dir );
+	}
+	$failed = array();
+	foreach ( $paths as $path => $option ) {
+		orchard_page_cache_managed_file( $path, '', false, $option );
+		if ( get_option( $option ) ) {
+			$failed[] = $path;
+		}
+	}
+	if ( $failed ) {
+		wp_die( esc_html( sprintf(
+			/* translators: %s: paths to integration files that still need cleanup. */
+			__( 'Orchard Page Cache could not finish cleanup. Restore file permissions or remove the owned files using your deployment process, then retry. Check these paths: %s', 'orchard-page-cache' ),
+			implode( ', ', $failed )
+		) ) );
+	}
+}
+
 function orchard_page_cache_static_rules( $enabled = null ) {
 	$config = orchard_page_cache_settings();
 	$enabled = $enabled === null ? (bool) $config['static_headers'] : (bool) $enabled;
-	$upload = wp_get_upload_dir();
-	$dirs = array( WP_CONTENT_DIR . '/themes', WP_CONTENT_DIR . '/plugins', $upload['basedir'] );
+	$dirs = orchard_page_cache_static_directories();
 	$css = max( 0, min( YEAR_IN_SECONDS, (int) $config['static_ttl'] ) );
 	$media = max( 0, min( YEAR_IN_SECONDS, (int) $config['media_ttl'] ) );
 	$rules = "# Orchard Page Cache public static assets\n<IfModule mod_headers.c>\n";
@@ -105,12 +155,12 @@ function orchard_page_cache_static_rules( $enabled = null ) {
 	}
 	$rules .= "</IfModule>\n";
 	$statuses = array();
-	foreach ( array_unique( $dirs ) as $dir ) {
+	foreach ( array_unique( array_merge( $dirs, orchard_page_cache_previous_static_directories() ) ) as $dir ) {
 		$key = 'orchard_pc_static_' . hash( 'sha256', $dir );
-		if ( ! is_dir( $dir ) || is_link( $dir ) ) {
+		if ( ( ! in_array( $dir, $dirs, true ) || ! is_dir( $dir ) || is_link( $dir ) ) && ! get_option( $key ) ) {
 			continue;
 		}
-		$statuses[ $dir ] = orchard_page_cache_managed_file( $dir . '/.htaccess', $rules, $enabled, $key );
+		$statuses[ $dir ] = orchard_page_cache_managed_file( $dir . '/.htaccess', $rules, $enabled && in_array( $dir, $dirs, true ), $key );
 	}
 	update_option( 'orchard_pc_static_status', $statuses, false );
 	return $statuses;
@@ -167,8 +217,8 @@ function orchard_page_cache_rule_specs( $config ) {
 		}
 		$conditions[] = 'http.request.uri.path in {' . implode( ' ', $paths ) . '}';
 	}
-	$protected = array( 'wp-admin', 'wp-login', 'wp-json', 'wp-content', 'wp-includes', 'contact', 'my-account',
-		'account', 'checkout', 'cart', 'basket', 'login', 'logout', 'register', 'wc-api', 'edd-api', 'feed', 'search', 'preview', 'embed', 'trackback' );
+	// Contact pages are an additional edge exclusion, even when eligible for origin caching.
+	$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
 	$excluded = orchard_page_cache_lines( $config['exclusions'] );
 	foreach ( $protected as $path ) {
 		$excluded[] = $root . $path;

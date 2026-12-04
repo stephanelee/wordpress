@@ -29,7 +29,7 @@ function orchard_page_cache_schedule_purge( $delay ) {
 
 function orchard_page_cache_invalidate( $force_edge = false ) {
 	$epoch = wp_generate_uuid4();
-	update_option( 'orchard_page_cache_epoch', $epoch, false );
+	update_option( 'orchard_page_cache_epoch', $epoch, true );
 	if ( orchard_page_cache_settings()['preload'] ) {
 		orchard_page_cache_seed_warm();
 	}
@@ -114,16 +114,27 @@ function orchard_page_cache_prune_metadata() {
 	$prefix = 'orchard_pc_v2_';
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Select obsolete metadata against the current epoch in one consistent database read.
 	$rows = $wpdb->get_results( $wpdb->prepare(
-		"SELECT meta.option_name, meta.option_value FROM $wpdb->options AS meta
+		"SELECT meta.option_name, meta.option_value, 1 AS indexed_row FROM {$wpdb->prefix}orchard_pc_index AS meta
 		JOIN $wpdb->options AS active_epoch ON active_epoch.option_name = %s
-		WHERE (meta.option_name LIKE %s AND SUBSTR(meta.option_name, %d, 36) <> active_epoch.option_value)
-		OR meta.option_name LIKE %s OR meta.option_name LIKE %s
+		WHERE meta.option_name LIKE %s AND SUBSTR(meta.option_name, %d, 36) <> active_epoch.option_value
 		ORDER BY meta.option_id LIMIT 250",
-		'orchard_page_cache_epoch', $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1,
-		$wpdb->esc_like( 'orchard_pc_seen_' ) . '%', $wpdb->esc_like( 'orchard_pc_rev_' ) . '%'
+		'orchard_page_cache_epoch', $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1
 	) );
 	foreach ( $rows as $row ) {
 		orchard_page_cache_ack( $row );
+	}
+	// Old option-backed rows are redundant after migration. Delete bounded batches with cache invalidation.
+	if ( get_option( 'orchard_pc_index_version' ) === '1' && ! get_option( 'orchard_pc_legacy_pruned' ) ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$legacy = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM $wpdb->options WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s LIMIT 250",
+			$wpdb->esc_like( $prefix ) . '%', $wpdb->esc_like( 'orchard_pc_seen_' ) . '%', $wpdb->esc_like( 'orchard_pc_rev_' ) . '%',
+			$wpdb->esc_like( 'orchard_pc_purge_' ) . '%', $wpdb->esc_like( 'orchard_pc_warm_' ) . '%' ) );
+		if ( ! $legacy && ! $wpdb->last_error ) {
+			update_option( 'orchard_pc_legacy_pruned', 1, false );
+		}
+		foreach ( $legacy as $name ) {
+			delete_option( $name );
+		}
 	}
 }
 

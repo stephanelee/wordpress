@@ -3,7 +3,7 @@ Contributors: orchardp
 Tags: object cache, redis, performance
 Requires at least: 6.1
 Tested up to: 7.1
-Stable tag: 1.3.15
+Stable tag: 1.3.16
 Requires PHP: 8.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -12,7 +12,7 @@ Keep WordPress objects in Redis across requests, flush individual cache groups, 
 
 == Description ==
 
-Orchard Object Cache uses the WordPress object-cache API to store reusable objects in a standalone Redis instance that you operate or select. It supports multisite, expiring objects, bulk reads and writes, and optional TLS. The settings page shows cache usage and lets an authorized administrator inspect or flush this installation's cache.
+Orchard Object Cache uses the WordPress object-cache API to store reusable objects in a standalone Redis instance that you operate or select. It supports multisite, expiring objects, bulk reads and writes, and optional TLS. Authorized administrators can view cache usage, check the Redis connection, and flush this installation's cache from Settings.
 
 = Data and privacy =
 
@@ -29,19 +29,26 @@ Your host needs a writable standalone Redis server (6.0 or later) and the PhpRed
 3. Install and activate Orchard Object Cache from **Plugins**. On multisite, choose **Network Activate**.
 4. Open **Tools → Site Health → Status** to verify the Redis connection, or run `wp orchard-cache health`.
 
-If production and staging share Redis and have the same WordPress path, database name, and table prefix, set a different `prefix` for each installation before activation. For connection examples or hosts that restrict writing or creating hard links in `wp-content`, see the bundled `docs/operations.md`.
+Orchard Object Cache assigns each installation its own automatic namespace. If you clone both the database and configuration and share Redis, set a different `prefix` on the clone before activation. For connection examples or hosts that restrict writing or creating hard links in `wp-content`, see the bundled `docs/operations.md`.
 
 == Frequently Asked Questions ==
 
 = What happens if Redis is unavailable? =
 
-The current request can still read unexpired values it already holds. Persistent conditional writes and counter operations report failure when Redis cannot confirm them. If application data changed during the outage, flush the object cache after Redis recovers.
+The current request can still read unexpired values it already holds. Persistent conditional writes and counter operations report failure when Redis cannot confirm them. When a persistent write, deletion or flush is unconfirmed, Orchard Object Cache records the failure in WordPress and invalidates the namespace before a fresh connection serves cached data.
 
 = Is this a full-page cache? =
 
 Orchard Object Cache stores values requested through the WordPress object-cache API. It can be used alongside a separate full-page cache.
 
 == Changelog ==
+
+= 1.3.16 =
+* Check the install folder before activation and remove the recorded Redis namespace at uninstall.
+* Use core revision queries and version the admin script from its contents.
+* Recover from missed Redis invalidations and isolate automatic namespaces with an installation ID. Automatic namespaces start cold on upgrade.
+* Removed the Redis contents browser from Settings.
+* Detect disabled PHP hard links before clearing the Redis namespace and show the managed-install instructions.
 
 = 1.3.15 =
 * Clarified when Redis connection settings are needed during installation.

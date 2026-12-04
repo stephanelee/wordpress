@@ -43,7 +43,7 @@ echo is_user_logged_in() ? '<p>Member view</p>' : '<p>Guest view</p>';
 echo isset($_COOKIE['display_mode']) || isset($_GET['compact']) ? '<p>Compact</p>' : '<p>Default</p>';
 wp_nav_menu(array('menu' => (int) getenv('ORCHARD_MENU'), 'fallback_cb' => false));
 while (have_posts()) { the_post(); echo '<article>' . esc_html(get_the_title()) . '</article>'; }
-if (is_page((int)getenv('ORCHARD_LIST_ID'))) { echo do_blocks(get_post_field('post_content', get_queried_object_id())); }
+if (is_page((int)getenv('ORCHARD_LIST_ID'))) { echo esc_html(get_post_meta((int)getenv('ORCHARD_OTHER_ID'), 'fixture_price', true)); echo do_blocks(get_post_field('post_content', get_queried_object_id())); }
 ?>
 </body></html>"""
 
@@ -96,7 +96,7 @@ def run_mode(work, mode):
     """)
     menu, item, post, user, cookie, other, other_path, directory, directory_path = json.loads(setup)
     env.update(ORCHARD_MENU=str(menu), ORCHARD_ITEM=str(item), ORCHARD_POST=str(post), ORCHARD_OTHER_PATH=other_path,
-               ORCHARD_LIST_ID=str(directory), ORCHARD_LIST_PATH=directory_path)
+               ORCHARD_OTHER_ID=str(other), ORCHARD_LIST_ID=str(directory), ORCHARD_LIST_PATH=directory_path)
     hit = 'EARLY-HIT' if mode == 'early' else 'HIT'
     try:
         if mode == 'early':
@@ -232,6 +232,30 @@ def run_mode(work, mode):
         visit('first after listing deleted', 'MISS', '>Independent fixture page</a>', path=directory_path, absent=(moved, '>Renamed fixture</a>'))
         visit('directory warm after deletion', hit, '>Independent fixture page</a>', path=directory_path, absent=(moved, '>Renamed fixture</a>'))
         visit('control after listing deleted', hit, 'Independent fixture page', path=other_path)
+        wp(f"update_post_meta({other}, 'fixture_price', 'Price fixture 12');")
+        visit('changed metadata dependency', 'MISS', 'Price fixture 12', path=directory_path)
+        visit('warm metadata dependency', hit, 'Price fixture 12', path=directory_path)
+        wp(f"update_post_meta({other}, 'fixture_admin_field', 'private note');")
+        visit('unrelated metadata', hit, 'Price fixture 12', path=directory_path)
+        blocks = {
+            'Query Loop': '<!-- wp:query {"query":{"postType":"post","perPage":10,"inherit":false}} --><!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --><!-- /wp:query -->',
+            'Latest Posts': '<!-- wp:latest-posts {"postsToShow":10} /-->',
+        }
+        for name, block in blocks.items():
+            wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'{block}'));")
+            visit(name + ' cold', 'MISS', path=directory_path)
+            visit(name + ' warm', hit, path=directory_path)
+            entry = int(wp("echo wp_insert_post(array('post_type'=>'post', 'post_status'=>'publish', 'post_title'=>'Dependency fixture'));"))
+            try:
+                visit(name + ' after publication', 'MISS', 'Dependency fixture', path=directory_path)
+                visit(name + ' warm with post', hit, 'Dependency fixture', path=directory_path)
+                wp(f"wp_update_post(array('ID'=>{entry}, 'post_title'=>'Revised fixture'));")
+                visit(name + ' after title edit', 'MISS', 'Revised fixture', path=directory_path, absent=('Dependency fixture',))
+                visit(name + ' warm after edit', hit, 'Revised fixture', path=directory_path)
+                wp(f"wp_update_post(array('ID'=>{entry}, 'post_status'=>'draft'));")
+                visit(name + ' after withdrawal', 'MISS', path=directory_path, absent=('Revised fixture',))
+            finally:
+                wp(f"wp_delete_post({entry}, true);")
     finally:
         if mode == 'early':
             wp("orchard_page_cache_sync_early(false);")

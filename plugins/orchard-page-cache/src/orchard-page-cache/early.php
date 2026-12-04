@@ -23,7 +23,7 @@ defined( 'ABSPATH' ) || exit;
 	require_once __DIR__ . '/request.php';
 	require_once __DIR__ . '/storage.php';
 	$path = orchard_page_cache_request_path( $config['campaigns'] ?? true, $config['excluded_campaign_tags'] ?? '' );
-	if ( ! in_array( $path, orchard_page_cache_lines( $config['early_paths'] ?? '' ), true ) ||
+	if ( ! orchard_page_cache_early_path_matches( $path, $config['early_paths'] ?? '' ) ||
 		! orchard_page_cache_public_path( $path, $config['exclusions'] ?? '' ) ) {
 		return;
 	}
@@ -51,7 +51,14 @@ defined( 'ABSPATH' ) || exit;
 	}
 	$url = $home['scheme'] . '://' . $host . $path;
 	$epoch = get_option( 'orchard_page_cache_epoch' );
-	$rev = (string) get_option( orchard_page_cache_revision_name( $epoch, $url ), '' );
+	if ( ! get_option( 'orchard_pc_index_version' ) ) {
+		return;
+	}
+	$rev = (string) orchard_page_cache_index_get( orchard_page_cache_revision_name( $epoch, $url ) );
+	global $wpdb;
+	if ( $wpdb->last_error ) {
+		return;
+	}
 	$key = orchard_page_cache_early_key( array( 'epoch' => $epoch, 'url' => $url, 'rev' => $rev ) );
 	$dir = get_option( 'orchard_pc_early_dir', '' );
 	if ( ! is_string( $dir ) || $dir === '' || realpath( $dir ) !== $dir || basename( $dir ) !== 'disk_cache' ) {

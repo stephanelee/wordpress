@@ -25,28 +25,33 @@ function orchard_page_cache_job_name( $kind, $url ) {
 
 function orchard_page_cache_queue( $kind, $url ) {
 	$name = orchard_page_cache_job_name( $kind, $url );
-	if ( $kind === 'warm' && ! get_option( $name ) && orchard_page_cache_job_count( 'warm' ) >= 100 ) {
+	if ( $kind === 'warm' && ! orchard_page_cache_index_get( $name ) && orchard_page_cache_job_count( 'warm' ) >= 100 ) {
 		return;
 	}
-	update_option( $name, wp_json_encode( array( 'url' => $url, 'token' => wp_generate_uuid4() ) ), false );
+	orchard_page_cache_index_set( $name, wp_json_encode( array( 'url' => $url, 'token' => wp_generate_uuid4() ) ) );
 }
 
 function orchard_page_cache_job_count( $kind ) {
 	global $wpdb;
 	$like = $wpdb->esc_like( 'orchard_pc_' . $kind . '_' ) . '%';
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Count current queue rows by escaped prefix.
-	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $wpdb->options WHERE option_name LIKE %s", $like ) );
+	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $like ) );
 }
 
 function orchard_page_cache_jobs( $kind, $limit ) {
 	global $wpdb;
 	$like = $wpdb->esc_like( 'orchard_pc_' . $kind . '_' ) . '%';
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Fetch the oldest pending jobs by prefix and insertion order.
-	return $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM $wpdb->options WHERE option_name LIKE %s ORDER BY option_id LIMIT %d", $like, $limit ) );
+	return $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value, 1 AS indexed_row FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s ORDER BY option_id LIMIT %d", $like, $limit ) );
 }
 
 function orchard_page_cache_ack( $row ) {
 	global $wpdb;
+	if ( ! empty( $row->indexed_row ) ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->delete( $wpdb->prefix . 'orchard_pc_index', array( 'option_name' => $row->option_name, 'option_value' => $row->option_value ) );
+		return;
+	}
 	// Only acknowledge the exact revision sent. A concurrent content edit keeps its newer job.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Compare and delete atomically so a concurrent replacement survives.
 	$wpdb->query( $wpdb->prepare( "DELETE FROM $wpdb->options WHERE option_name=%s AND option_value=%s", $row->option_name, $row->option_value ) );
@@ -75,7 +80,7 @@ function orchard_page_cache_retry_warm( $row, $job ) {
 	}
 	$job['due'] = time() + 30 * $job['attempts'];
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Retry only if the original job is still current.
-	$wpdb->query( $wpdb->prepare( "UPDATE $wpdb->options SET option_value=%s WHERE option_name=%s AND option_value=%s",
+	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}orchard_pc_index SET option_value=%s WHERE option_name=%s AND option_value=%s",
 		wp_json_encode( $job ), $row->option_name, $row->option_value ) );
 	wp_cache_delete( $row->option_name, 'options' );
 	return true;
@@ -93,10 +98,13 @@ function orchard_page_cache_child_prefix( $epoch, $parent ) {
 
 // An index parent distinct from every absolute pagination URL.
 const ORCHARD_PAGE_LIST_DEPENDENCY = 'core/page-list';
+const ORCHARD_POST_LIST_DEPENDENCY = 'core/post-listing';
 
 function orchard_page_cache_register_dependency( $epoch, $parent, $url ) {
 	$name = orchard_page_cache_child_prefix( $epoch, $parent ) . hash( 'sha256', $url );
-	return get_option( $name ) === $url || add_option( $name, $url, '', false ) || get_option( $name ) === $url;
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	return false !== $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->prefix}orchard_pc_index (option_name,option_value) VALUES (%s,%s)", $name, $url ) );
 }
 
 // Record a child before it can be published, so edits can purge the exact URL at the edge.
@@ -115,7 +123,7 @@ function orchard_page_cache_register_child( $epoch, $url ) {
 	return orchard_page_cache_register_dependency( $epoch, $parent, $url );
 }
 
-function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_changed = false ) {
+function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_changed = false, $dependencies = null ) {
 	global $wpdb;
 	$epoch = $epoch ?? get_option( 'orchard_page_cache_epoch' );
 	$all = array();
@@ -127,13 +135,19 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 		$all[ $url ] = true;
 	}
 	$parents = array_keys( $all );
+	// A public content change can change either membership or ordering in a core post listing.
+	if ( is_array( $dependencies ) ) {
+		$parents = array_merge( $parents, $dependencies );
+	} elseif ( $urls ) {
+		$parents[] = ORCHARD_POST_LIST_DEPENDENCY;
+	}
 	if ( $page_list_changed ) {
 		$parents[] = ORCHARD_PAGE_LIST_DEPENDENCY;
 	}
 	foreach ( $parents as $parent ) {
 		$prefix = orchard_page_cache_child_prefix( $epoch, $parent );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read indexed dependencies by prefix at invalidation time.
-		$children = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name LIKE %s",
+		$children = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s",
 			$wpdb->esc_like( $prefix ) . '%' ) );
 		foreach ( $children as $child ) {
 			if ( orchard_page_cache_url( $child ) ) {
@@ -144,11 +158,11 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 	return array_keys( $all );
 }
 
-function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_changed = false ) {
+function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_changed = false, $dependencies = null ) {
 	$settings = orchard_page_cache_settings();
 	$epoch = get_option( 'orchard_page_cache_epoch' );
-	foreach ( orchard_page_cache_related_pages( $urls, $epoch, $page_list_changed ) as $url ) {
-		update_option( orchard_page_cache_revision_name( $epoch, $url ), wp_generate_uuid4(), false );
+	foreach ( orchard_page_cache_related_pages( $urls, $epoch, $page_list_changed, $dependencies ) as $url ) {
+		orchard_page_cache_index_set( orchard_page_cache_revision_name( $epoch, $url ), wp_generate_uuid4() );
 		if ( $settings['edge'] ) {
 			orchard_page_cache_queue( 'purge', $url );
 		}
@@ -157,7 +171,7 @@ function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_
 		orchard_page_cache_request_purge();
 	}
 	if ( $settings['preload'] ) {
-		foreach ( orchard_page_cache_related_pages( $warm, $epoch ) as $url ) {
+		foreach ( orchard_page_cache_related_pages( $warm, $epoch, false, $dependencies ) as $url ) {
 			orchard_page_cache_queue( 'warm', $url );
 		}
 		orchard_page_cache_warm_recent();
@@ -233,7 +247,7 @@ function orchard_page_cache_warm( $manual = false ) {
 
 function orchard_page_cache_revision( $url, $epoch = null ) {
 	$epoch = $epoch ?? get_option( 'orchard_page_cache_epoch' );
-	return (string) get_option( orchard_page_cache_revision_name( $epoch, $url ), '' );
+	return (string) orchard_page_cache_index_get( orchard_page_cache_revision_name( $epoch, $url ) );
 }
 
 function orchard_page_cache_request_url( $path ) {
@@ -251,7 +265,7 @@ function orchard_page_cache_recent( $url ) {
 	}
 	$recent[ $url ] = time();
 	arsort( $recent );
-	update_option( 'orchard_pc_recent', array_slice( $recent, 0, 24, true ), false );
+	update_option( 'orchard_pc_recent', array_slice( $recent, 0, 24, true ), true );
 }
 
 function orchard_page_cache_warm_recent() {
@@ -265,11 +279,19 @@ function orchard_page_cache_warm_recent() {
 	}
 }
 
-function orchard_page_cache_context_current( $context ) {
+function orchard_page_cache_context_current( $context, $edge = false ) {
 	global $wpdb;
 	$revision = orchard_page_cache_revision_name( $context['epoch'], $context['url'] );
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Compare both generation values in one consistent database read.
-	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name,option_value FROM $wpdb->options WHERE option_name IN (%s,%s)", 'orchard_page_cache_epoch', $revision ), OBJECT_K );
-	return isset( $rows['orchard_page_cache_epoch'] ) && $rows['orchard_page_cache_epoch']->option_value === $context['epoch'] &&
-		( $rows[ $revision ]->option_value ?? '' ) === $context['rev'];
+	// Read an authoritative snapshot before publishing. EXISTS stops at the first queued purge.
+	$sql = "SELECT e.option_value AS epoch, r.option_value AS revision FROM $wpdb->options e
+		LEFT JOIN {$wpdb->prefix}orchard_pc_index r ON r.option_name=%s WHERE e.option_name='orchard_page_cache_epoch'";
+	if ( $edge ) {
+		$sql .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s)
+			AND COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_wanted'),'')
+			= COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_done'),'')";
+	}
+	$args = $edge ? array( $revision, $wpdb->esc_like( 'orchard_pc_purge_' ) . '%' ) : array( $revision );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- SQL assembled solely from fixed clauses above.
+	$row = $wpdb->get_row( $wpdb->prepare( $sql, $args ) );
+	return $row && $row->epoch === $context['epoch'] && (string) $row->revision === $context['rev'];
 }

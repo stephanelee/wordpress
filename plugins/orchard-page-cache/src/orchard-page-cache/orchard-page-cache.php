@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orchard Page Cache
  * Description: Disk caching for public HTML, native media loading controls and optional Cloudflare integration.
- * Version: 1.2.18
+ * Version: 1.2.19
  * Requires at least: 6.5
  * Requires PHP: 7.4
  * License: GPL-3.0-or-later
@@ -38,6 +38,9 @@ function orchard_page_cache_activate() {
 	if ( is_multisite() ) {
 		wp_die( esc_html__( 'Orchard Page Cache requires a single-site installation.', 'orchard-page-cache' ) );
 	}
+	if ( ! orchard_page_cache_install_index() ) {
+		wp_die( esc_html__( 'Orchard Page Cache could not create its database index. Check database permissions and retry activation.', 'orchard-page-cache' ) );
+	}
 	orchard_page_cache_prepare_directory();
 	$config = orchard_page_cache_settings();
 	if ( $config['early'] ) {
@@ -49,16 +52,16 @@ function orchard_page_cache_activate() {
 	if ( $config['edge'] && $config['manage_rules'] ) {
 		orchard_page_cache_sync_rules();
 	}
-	update_option( 'orchard_pc_release', ORCHARD_CACHE_RELEASE, false );
-	add_option( 'orchard_page_cache_epoch', wp_generate_uuid4(), '', false );
+	update_option( 'orchard_pc_release', ORCHARD_CACHE_RELEASE, true );
+	add_option( 'orchard_page_cache_epoch', wp_generate_uuid4(), '', true );
 	if ( ! wp_next_scheduled( 'orchard_page_cache_maintenance' ) ) {
 		wp_schedule_event( time() + 600, 'hourly', 'orchard_page_cache_maintenance' );
 	}
 }
 
 function orchard_page_cache_upgrade() {
-	if ( get_option( 'orchard_pc_release' ) !== ORCHARD_CACHE_RELEASE ) {
-		update_option( 'orchard_pc_release', ORCHARD_CACHE_RELEASE, false );
+	if ( get_option( 'orchard_pc_release' ) !== ORCHARD_CACHE_RELEASE && orchard_page_cache_install_index() ) {
+		update_option( 'orchard_pc_release', ORCHARD_CACHE_RELEASE, true );
 		orchard_page_cache_invalidate();
 		$config = orchard_page_cache_settings();
 		if ( $config['edge'] && $config['manage_rules'] ) {
@@ -68,25 +71,46 @@ function orchard_page_cache_upgrade() {
 }
 
 function orchard_page_cache_deactivate() {
-	if ( get_option( 'orchard_pc_remote_rules' ) || get_option( 'orchard_pc_remote_campaign' ) ) {
+	$managed = get_option( 'orchard_pc_remote_rules' ) || get_option( 'orchard_pc_remote_campaign' );
+	$warnings = array();
+	if ( $managed ) {
 		$status = orchard_page_cache_sync_rules( false );
 		if ( $status !== 'Disabled.' ) {
-			wp_die( esc_html( sprintf(
-				/* translators: %s: Cloudflare rule status. */
-				__( 'Cloudflare rule removal needs attention. %s Restore the required Cloudflare rule permissions and retry deactivation. If the rules were removed manually, use the recovery command in docs/operations.md.', 'orchard-page-cache' ), orchard_page_cache_status_text( $status ) ) ) );
+			$warnings[] = orchard_page_cache_status_text( $status );
 		}
 	}
+	orchard_page_cache_remove_integrations();
 	remove_action( 'deactivated_plugin', 'orchard_page_cache_content_changed', 10 );
-	orchard_page_cache_invalidate();
+	orchard_page_cache_invalidate( $managed );
 	remove_action( 'shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX );
 	orchard_page_cache_purge_edge();
-	orchard_page_cache_sync_early( false );
-	orchard_page_cache_static_rules( false );
 	wp_clear_scheduled_hook( 'orchard_page_cache_warm' );
 	wp_clear_scheduled_hook( 'orchard_page_cache_maintenance' );
 	wp_clear_scheduled_hook( 'orchard_page_cache_sync_cloudflare_rules' );
 	wp_clear_scheduled_hook( 'orchard_page_cache_purge_edge' );
 	Orchard_Page_Store::collect( true );
+	if ( orchard_page_cache_full_pending() ) {
+		$warnings[] = __( 'Cloudflare has not confirmed the cache purge.', 'orchard-page-cache' );
+	}
+	if ( $warnings ) {
+		$message = sprintf(
+			/* translators: %s: Cloudflare rule or cache purge status. */
+			__( 'Cloudflare cleanup needs attention. %s Check the Orchard Page Cache rules in Cloudflare and purge cached HTML.', 'orchard-page-cache' ),
+			implode( ' ', $warnings )
+		);
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			WP_CLI::warning( $message );
+		} elseif ( is_admin() && ! wp_doing_ajax() ) {
+			// WordPress has saved the inactive plugin list by the time it redirects.
+			add_filter( 'wp_redirect', static function ( $location ) use ( $message ) {
+				if ( wp_parse_url( $location, PHP_URL_PATH ) === wp_parse_url( self_admin_url( 'plugins.php' ), PHP_URL_PATH ) ) {
+					wp_die( esc_html( $message ) . '<p><a href="' . esc_url( $location ) . '">' . esc_html__( 'Return to Plugins', 'orchard-page-cache' ) . '</a></p>',
+						esc_html__( 'Orchard Page Cache deactivated', 'orchard-page-cache' ), array( 'response' => 200 ) );
+				}
+				return $location;
+			} );
+		}
+	}
 }
 
 register_activation_hook( __FILE__, 'orchard_page_cache_activate' );
@@ -95,8 +119,8 @@ register_deactivation_hook( __FILE__, 'orchard_page_cache_deactivate' );
 if ( ! is_multisite() ) {
 	orchard_page_cache_guest_register();
 	add_action( 'init', 'orchard_page_cache_upgrade' );
+	add_action( 'plugins_loaded', array( 'Orchard_Page_Delivery', 'observe_dependencies' ), 0 );
 	add_filter( 'nonce_user_logged_out', array( 'Orchard_Page_Delivery', 'observe_guest_nonce' ) );
-	add_action( 'plugins_loaded', array( 'Orchard_Page_Delivery', 'stage' ), -100 );
 	add_action( 'template_redirect', array( 'Orchard_Page_Delivery', 'start' ), PHP_INT_MAX );
 	orchard_page_cache_register_maintenance();
 	add_action( 'orchard_page_cache_sync_cloudflare_rules', 'orchard_page_cache_sync_rules' );

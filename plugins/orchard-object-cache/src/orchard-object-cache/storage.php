@@ -10,6 +10,7 @@ final class Orchard_Object_Store {
 	private $config;
 	private $redis;
 	private $root;
+	private $recovery_option;
 	private $socket;
 	private $ssl;
 	private $strings = array();
@@ -22,7 +23,7 @@ final class Orchard_Object_Store {
 	public $calls        = 0;
 	public $micros       = 0;
 
-	public function __construct( array $config, string $namespace ) {
+	public function __construct( array $config, ?string $namespace, bool $automatic = false ) {
 		$this->config = $config + array(
 			'host'       => '127.0.0.1',
 			'port'       => 6379,
@@ -34,7 +35,65 @@ final class Orchard_Object_Store {
 			'log'        => false,
 			'read_ahead' => true,
 		);
-		$this->root   = 'orchard:v1:' . hash( 'sha256', $namespace );
+		$this->recovery_option = $automatic ? 'orchard_object_cache_recovery_auto' : 'orchard_object_cache_recovery_' . hash( 'sha256', (string) $namespace );
+		if ( null === $namespace ) {
+			$this->error = 'The cache installation identity is unavailable.';
+			return;
+		}
+		$this->root = 'orchard:v1:' . hash( 'sha256', $namespace );
+	}
+
+	// A WP-CLI uninstall may continue with the drop-in already loaded in this process.
+	public function disconnect_for_uninstall(): void {
+		$this->error = 'Redis caching has been deactivated.';
+		$this->recovery_option = null;
+	}
+
+	// Use SQL directly: the option API itself calls the object cache.
+	public function mark_unconfirmed(): void {
+		global $wpdb;
+		if ( null === $this->recovery_option ) {
+			return;
+		}
+		// A fresh token for each failure prevents a concurrent recovery from acknowledging a later write.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$recorded = $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option,
+			'option_value' => bin2hex( random_bytes( 16 ) ), 'autoload' => 'no' ) );
+		if ( false === $recorded ) {
+			$this->fail( new Orchard_Object_Store_Failure( 'Cache recovery could not be recorded. Flush the object cache after database access is restored.' ) );
+		}
+	}
+
+	private function recover( $client ): void {
+		global $wpdb;
+		$table = $wpdb->base_prefix . 'options';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Read the shared marker before allowing any Redis reads.
+		$token = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
+		if ( $wpdb->last_error ) {
+			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
+		if ( null === $token ) {
+			return;
+		}
+		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
+		$script = "if redis.call('EXISTS', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1]); redis.call('SET', KEYS[2], '1', 'EX', 86400) end return 1";
+		if ( 1 !== $client->eval( $script, array( $this->root, $this->root . ':recovered:' . $token ), 2 ) ) {
+			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
+		// If a new failure raced with us, leave it pending and bypass Redis for this request.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$removed = $wpdb->delete( $table, array( 'option_name' => $this->recovery_option, 'option_value' => $token ) );
+		if ( 0 === $removed ) {
+			// Another worker may already have acknowledged this exact marker.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
+			if ( null === $pending && ! $wpdb->last_error ) {
+				return;
+			}
+		}
+		if ( 1 !== $removed ) {
+			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
 	}
 
 	private function connect() {
@@ -78,26 +137,44 @@ final class Orchard_Object_Store {
 		if ( $c['database'] && ! $client->select( (int) $c['database'] ) ) {
 			throw new Orchard_Object_Store_Failure( 'Redis database selection failed.' );
 		}
+		$this->recover( $client );
 		$this->redis  = $client;
 	}
 
-	/** Inspect a page without deserializing cache data or altering the cache. */
-	public function browse( string $cursor, int $offset, string $hash ): ?array {
-		if ( $hash !== '' && $hash !== $this->root && ! str_starts_with( $hash, $this->root . ':' ) ) {
-			$this->error = 'This key belongs to another cache namespace.';
-			return null;
+	// Bind uninstall permission to the endpoint, database and namespace used by the installer.
+	public function target_id(): string {
+		if ( null === $this->root ) {
+			return '';
+		}
+		return hash( 'sha256', implode( '|', array( strtolower( $this->config['host'] ), $this->config['port'],
+			(int) $this->config['tls'], (int) $this->config['database'], $this->root ) ) );
+	}
+
+	public function remove_namespace(): bool {
+		if ( '' !== $this->error ) {
+			return false;
 		}
 		try {
 			$this->connect();
-			$this->stage = 'Redis contents unavailable. Check the connection and viewer ACL permissions.';
-			$page = $this->redis->eval( file_get_contents( __DIR__ . '/browse.lua' ), array( $this->root, $cursor, $offset, $hash ), 1 );
-			if ( ! is_array( $page ) || count( $page ) !== 3 ) {
-				throw new Orchard_Object_Store_Failure( $this->stage );
+			if ( false === $this->redis->unlink( $this->root ) ) {
+				return false;
 			}
-			return $page;
+			$cursor = '0';
+			do {
+				// rawCommand distinguishes an empty scan page from a Redis error.
+				$page = $this->redis->rawCommand( 'SCAN', $cursor, 'MATCH', $this->root . ':*', 'COUNT', 256 );
+				if ( ! is_array( $page ) || count( $page ) !== 2 || ! is_array( $page[1] ) ) {
+					return false;
+				}
+				if ( $page[1] && false === $this->redis->unlink( $page[1] ) ) {
+					return false;
+				}
+				$cursor = (string) $page[0];
+			} while ( '0' !== $cursor );
+			return true;
 		} catch ( Throwable $e ) {
 			$this->fail( $e );
-			return null;
+			return false;
 		}
 	}
 
@@ -124,6 +201,7 @@ final class Orchard_Object_Store {
 		$job     = $full ? bin2hex( random_bytes( 16 ) ) : '';
 		$retired = $full ? $this->run( 'flush', '', array( $job ) ) : $this->run( 'flush_group', $scope );
 		if ( $retired === null ) {
+			$this->mark_unconfirmed();
 			return false;
 		}
 		if ( ! $full && ! $retired[0] ) {

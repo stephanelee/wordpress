@@ -117,7 +117,7 @@ orchard_test_expect( $response->is_error() && $response->as_error()->get_error_c
 orchard_test_expect( get_post_status( $article ) === 'private', 'REST did not commit the post update' );
 foreach ( array( $url, $archive ) as $i => $affected ) {
 	orchard_test_expect( orchard_page_cache_revision( $affected ) !== $revisions[ $i ], 'Partial save missed a disk revision' );
-	orchard_test_expect( (bool) get_option( orchard_page_cache_job_name( 'purge', $affected ) ), 'Partial save missed an edge purge' );
+	orchard_test_expect( (bool) orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $affected ) ), 'Partial save missed an edge purge' );
 }
 
 update_option( 'wp_attachment_pages_enabled', '1' );
@@ -152,4 +152,96 @@ $revision = orchard_page_cache_revision( $listing );
 wp_delete_post( $protected, true );
 orchard_test_expect( orchard_page_cache_revision( $listing ) !== $revision, 'Protected post deletion missed its listing' );
 
-WP_CLI::success( 'Cache invalidation regression checks passed, including partial REST saves and attachment pages.' );
+// Business-only updates keep public pages warm. Public author changes and product metadata refresh them.
+$article = orchard_test_post( 'post' );
+$customer = wp_insert_user( array( 'user_login' => wp_generate_uuid4(), 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
+$url = get_permalink( $article );
+$revision = orchard_page_cache_revision( $url );
+$epoch = orchard_test_epoch();
+wp_update_user( array( 'ID' => $customer, 'display_name' => 'Customer only' ) );
+update_user_meta( $customer, 'billing_city', 'Ottawa' );
+update_post_meta( $article, 'post_views_count', 42 );
+orchard_test_expect( $epoch === orchard_test_epoch() && $revision === orchard_page_cache_revision( $url ), 'Customer profile or counter invalidated unrelated pages' );
+update_post_meta( $article, '_stock', 4 );
+orchard_test_expect( $revision !== orchard_page_cache_revision( $url ), 'Stock change left public pages stale' );
+$revision = orchard_page_cache_revision( $url );
+add_filter( 'orchard_page_cache_meta_invalidates', '__return_true' );
+update_post_meta( $article, 'post_views_count', 43 );
+remove_filter( 'orchard_page_cache_meta_invalidates', '__return_true' );
+orchard_test_expect( $revision !== orchard_page_cache_revision( $url ), 'Counter opt-in did not refresh its post' );
+wp_update_post( array( 'ID' => $article, 'post_author' => $customer ) );
+foreach ( array( 'display_name', 'description' ) as $field ) {
+	$revision = orchard_page_cache_revision( $url );
+	$epoch = orchard_test_epoch();
+	wp_update_user( array( 'ID' => $customer, $field => wp_generate_uuid4() ) );
+	orchard_test_expect( $revision !== orchard_page_cache_revision( $url ) && $epoch === orchard_test_epoch(), 'Public author changes should refresh by URL' );
+}
+
+orchard_test_expect( orchard_page_cache_early_path_matches( '/news/article/', "/news/*" ) &&
+	! orchard_page_cache_early_path_matches( '/newsroom/article/', '/news/*' ) &&
+	! orchard_page_cache_early_path_matches( '/anywhere/', '/*' ), 'Early section boundary failed' );
+// An unrelated landing page stays out of the edge queue after a meta edit.
+$unrelated = home_url( '/unrelated-landing/' );
+$index_url = home_url( '/' );
+$row = orchard_page_cache_job_name( 'purge', $index_url );
+$before = orchard_page_cache_index_get( $row );
+$epoch = orchard_test_epoch();
+$wanted = get_option( 'orchard_page_cache_edge_wanted' );
+add_filter( 'option_orchard_page_cache_settings', $enable_edge );
+update_post_meta( $article, '_price', '3.50' );
+orchard_test_expect( $before === orchard_page_cache_index_get( $row ) && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $url ) ), 'Post meta caused an unrelated front-page purge or missed its post' );
+wp_update_user( array( 'ID' => $customer, 'display_name' => 'New public byline' ) );
+orchard_test_expect( orchard_test_epoch() === $epoch && get_option( 'orchard_page_cache_edge_wanted' ) === $wanted &&
+	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $unrelated ) ), 'Profile edit queued a full or unrelated purge' );
+remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
+
+global $wpdb;
+$option_count = static function () use ( $wpdb ) {
+	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->options" );
+};
+$initial_count = $option_count();
+for ( $n = 0; $n < 1100; ++$n ) {
+	$bulk_url = home_url( '/bulk-' . $n . '/' );
+	orchard_page_cache_queue( 'purge', $bulk_url );
+	orchard_page_cache_index_set( orchard_page_cache_revision_name( $epoch, $bulk_url ), wp_generate_uuid4() );
+}
+orchard_test_expect( $option_count() === $initial_count && orchard_page_cache_job_count( 'purge' ) >= 1100, 'Bulk jobs or revisions spilled into wp_options' );
+
+$tokens = new ReflectionMethod( 'Orchard_Page_Delivery', 'has_token' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$tokens->setAccessible( true );
+}
+$asset = 'orchard-page-cache/guest.js';
+$mtime = filemtime( WP_PLUGIN_DIR . '/' . $asset );
+$asset_url = plugins_url( $asset );
+orchard_test_expect( ! $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . $mtime . '"></script>' ), 'Verified plugin timestamp blocked caching' );
+orchard_test_expect( $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . ( $mtime + 1 ) . '"></script>' ), 'Unverified asset token was accepted' );
+orchard_test_expect( ! orchard_page_cache_public_path( '/shop/checkout/', '' ) && orchard_page_cache_public_path( '/contact/', '' ), 'Origin route protection changed' );
+$rules = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array( 'all_public_routes' => 1 ) ) );
+orchard_test_expect( strpos( $rules['public']['expression'], '/contact' ) !== false, 'Missing additional Cloudflare contact exclusion' );
+
+$path = get_temp_dir() . 'orchard-' . wp_generate_uuid4();
+$option = 'orchard_test_managed_hash';
+$deny = static function ( $allowed, $context ) {
+	return 'orchard_page_cache_integrations' === $context ? false : $allowed;
+};
+try {
+	add_filter( 'file_mod_allowed', $deny, 10, 2 );
+	orchard_page_cache_managed_file( $path, 'first', true, $option );
+	orchard_test_expect( ! file_exists( $path ) && ! get_option( $option ), 'Policy allowed integration creation' );
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	orchard_page_cache_managed_file( $path, 'first', true, $option );
+	add_filter( 'file_mod_allowed', $deny, 10, 2 );
+	orchard_page_cache_managed_file( $path, 'second', true, $option );
+	orchard_page_cache_managed_file( $path, '', false, $option );
+	orchard_test_expect( file_get_contents( $path ) === 'first' && get_option( $option ) === hash( 'sha256', 'first' ), 'Blocked update or removal lost file ownership' );
+	file_put_contents( $path, 'administrator replacement' );
+	orchard_page_cache_managed_file( $path, '', false, $option );
+	orchard_test_expect( file_get_contents( $path ) === 'administrator replacement' && ! get_option( $option ), 'Cleanup did not preserve the replacement file' );
+} finally {
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	wp_delete_file( $path );
+	delete_option( $option );
+}
+
+WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

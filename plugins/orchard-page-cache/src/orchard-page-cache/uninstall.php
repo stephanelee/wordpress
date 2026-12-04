@@ -1,7 +1,15 @@
 <?php
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
-// Deactivation tears down integrations and cache files. Delete only this site's Orchard Page Cache options.
+// Silent deactivation and older releases can leave owned files behind.
+require_once __DIR__ . '/integrations.php';
+orchard_page_cache_remove_integrations();
+
+global $wpdb;
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Only the plugin-owned URL index.
+$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}orchard_pc_index" );
+
+// Ownership records can now be discarded along with the remaining options.
 ( static function () {
 	global $wpdb;
 	$settings = $wpdb->esc_like( 'orchard_page_cache_' ) . '%';

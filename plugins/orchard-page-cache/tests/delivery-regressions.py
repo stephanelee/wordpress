@@ -17,9 +17,13 @@ define( 'WP_CACHE', true );
 define( 'WP_USE_THEMES', true );
 define( 'ORCHARD_CACHE_DIR', __DIR__ );
 require_once getenv( 'ORCHARD_WP' ) . '/wp-includes/plugin.php';
+if ( getenv( 'ORCHARD_CASE' ) === 'baseline' ) {
+    add_filter( 'pre_option_active_plugins', static function () { return array(); } );
+}
 add_filter( 'pre_option_home', static function () { return 'https://orchard.invalid'; } );
 add_filter( 'pre_http_request', static function () { return new WP_Error( 'offline' ); } );
 add_filter( 'pre_option_orchard_page_cache_settings', static function () {
+    if ( getenv( 'ORCHARD_CASE' ) === 'profile' ) { return false; }
     return array(
         'early' => 1, 'early_paths' => '/', 'edge' => 0, 'preload' => 0, 'recent_warm' => 0,
         'ttl' => 0, 'browser_ttl' => 60, 'media' => 1, 'lazy_images' => 1, 'fixed_skip' => 0, 'image_mode' => 'observer',
@@ -29,13 +33,16 @@ add_action( 'muplugins_loaded', static function () {
     if ( getenv( 'ORCHARD_CASE' ) === 'status' ) {
         http_response_code( 503 );
     }
-    if ( getenv( 'ORCHARD_CASE' ) !== 'normal' ) {
+    if ( in_array( getenv( 'ORCHARD_CASE' ), array( 'early', 'status' ), true ) ) {
         require WP_PLUGIN_DIR . '/orchard-page-cache/early.php';
     }
     if ( getenv( 'ORCHARD_CASE' ) === 'status' ) {
         echo 'Maintenance window';
         exit;
     }
+} );
+add_action( 'wp', static function () {
+    if ( getenv( 'ORCHARD_CASE' ) === 'profile' ) { orchard_page_cache_apply_profile(); }
 } );
 add_action( 'template_redirect', static function () { header( 'Vary: Accept-Encoding' ); } );
 add_filter( 'template_include', static function () { return __DIR__ . '/template.php'; }, PHP_INT_MAX );
@@ -44,8 +51,8 @@ require getenv( 'ORCHARD_WP' ) . '/wp-blog-header.php';
 template = '<html><head><title>Fixture</title></head><body><img src="/apple.png"></html>'
 
 
-def response(script, case):
-    env = dict(os.environ, REDIRECT_STATUS="200", REQUEST_METHOD="GET", REQUEST_URI="/",
+def response(script, case, uri="/"):
+    env = dict(os.environ, REDIRECT_STATUS="200", REQUEST_METHOD="GET", REQUEST_URI=uri, QUERY_STRING=uri.partition("?")[2],
                SCRIPT_NAME="/index.php", SCRIPT_FILENAME=str(script), DOCUMENT_ROOT=str(site),
                HTTP_HOST="orchard.invalid", SERVER_NAME="orchard.invalid", SERVER_PORT="443",
                HTTPS="on", HTTP_ACCEPT="text/html", HTTP_USER_AGENT=ua, SERVER_PROTOCOL="HTTP/1.1",
@@ -59,6 +66,26 @@ with tempfile.TemporaryDirectory() as work:
     script = Path(work, "index.php")
     script.write_text(bootstrap)
     Path(work, "template.php").write_text(template)
+    for uri in ('/?rest_route=/wp/v2/types', '/?feed=rss2', '/?sitemap=index', '/?robots=1'):
+        baseline, _ = response(script, 'baseline', uri)
+        actual, _ = response(script, 'normal', uri)
+        for header in ('Status', 'Cache-Control', 'Cloudflare-CDN-Cache-Control', 'X-Orchard-Cache'):
+            assert baseline[header] == actual[header], (uri, header, baseline[header], actual[header])
+    fixtures = [
+        ('<input name="auth" value="abcde12345">', 'BYPASS'),
+        ('<script>const t = "1234567890";</script>', 'BYPASS'),
+        ('<?php echo wp_create_nonce("fixture"); ?>', 'BYPASS'),
+        ('<p>Call 4165551234</p><a href="tel:4165551234">Call</a>', 'MISS'),
+    ]
+    for snippet, state in fixtures:
+        Path(work, 'template.php').write_text(template.replace('<img', snippet + '<img'))
+        headers, body = response(script, 'normal')
+        assert headers['X-Orchard-Cache'] == state, (snippet, headers)
+        if state == 'BYPASS':
+            assert headers['X-Orchard-Bypass'] == 'token', (snippet, headers)
+    # A different variant keeps the following normal cold/hit test independent.
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: accept-encoding'))
+    Path(work, 'template.php').write_text(template)
     for case, state in (("normal", "MISS"), ("normal", "HIT"), ("early", "EARLY-HIT")):
         headers, body = response(script, case)
         assert headers["X-Orchard-Cache"] == state, (case, headers, body[:180])
@@ -69,4 +96,7 @@ with tempfile.TemporaryDirectory() as work:
         assert body.count(b"video.js") == 1 and body.index(b"video.js") < body.index(b"</html>")
     headers, body = response(script, "status")
     assert headers["Status"].startswith("503") and body == b"Maintenance window", (headers, body[:180])
+    Path(work, 'template.php').write_text('<html><head></head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
+    headers, body = response(script, 'profile')
+    assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
 print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag and maintenance status.")

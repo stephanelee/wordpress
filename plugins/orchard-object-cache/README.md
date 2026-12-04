@@ -4,7 +4,7 @@ Persistent WordPress object caching with PhpRedis, scoped group flushing, URL-aw
 
 Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+, and access to standalone Redis 6.0+. A host offering only a shared database should give each independent site a distinct cache prefix. A dedicated database works with Orchard Object Cache’s automatic namespace.
 
-1. [Download Orchard Object Cache 1.3.15 (ZIP)](releases/orchard-object-cache-1.3.15.zip).
+1. [Download Orchard Object Cache 1.3.16 (ZIP)](releases/orchard-object-cache-1.3.16.zip).
 2. In WordPress, disable any existing persistent object-cache drop-in using its owning plugin. If Redis uses a different host, port, database, credentials, or TLS, set `ORCHARD_REDIS` in `wp-config.php` first. For local Redis at `127.0.0.1:6379` on database `0` without authentication or TLS, skip configuration. Upload and activate the ZIP under **Plugins → Add Plugin → Upload Plugin**.
 3. Open **Dashboard → Home** to check the connection, or select **Settings** beneath **Orchard Object Cache** on the Installed Plugins page to view this installation’s estimated Redis cache size.
 

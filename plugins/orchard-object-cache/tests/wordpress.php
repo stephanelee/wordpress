@@ -53,7 +53,7 @@ try {
     } finally {
         remove_action('pre_get_posts', $observe, PHP_INT_MAX);
     }
-    $check([$regular], $selected);
+    $check([], $selected);
     $check($history, array_keys(wp_get_post_revisions($parent)));
     wp_update_post(['ID'=>$parent, 'post_title'=>'Changed title']);
     $check(count($history) + 1, count(wp_get_post_revisions($parent)));
@@ -230,7 +230,18 @@ $check(10, $failed->get('counter', 'outage'));
 $check(false, $failed->delete('one', 'outage'));
 $check(['two'=>false], $failed->delete_multiple(['two'], 'outage'));
 $check(false, $failed->get('two', 'outage'));
-$check(['counter'=>10, 'one'=>1, 'two'=>2], $a->get_multiple(['counter','one','two'], 'outage', true));
+$fresh = $client($prefix);
+$check(['counter'=>false, 'one'=>false, 'two'=>false], $fresh->get_multiple(['counter','one','two'], 'outage', true));
+$check('foreign', $other->get('keep', 'other', true));
+foreach (['set', 'set_multiple', 'flush_group', 'flush'] as $op) {
+    $fresh->set('retry', 'old', 'outage');
+    if ($op === 'set') { $failed->set('retry', 'dirty', 'outage'); }
+    elseif ($op === 'set_multiple') { $failed->set_multiple(['retry'=>'dirty'], 'outage'); }
+    elseif ($op === 'flush_group') { $failed->flush_group('outage'); }
+    else { $failed->flush(); }
+    $fresh = $client($prefix);
+    $check(false, $fresh->get('retry', 'outage', true));
+}
 $failed->add_non_persistent_groups(['runtime-only']);
 $failed->set('counter', 10, 'runtime-only');
 $check(11, $failed->incr('counter', 1, 'runtime-only'));
@@ -483,6 +494,8 @@ if (getenv('ORCHARD_TEST_PAUSE_REDIS') === '1') {
     } finally {
         usleep(1500000);
     }
+    $single->delete('neighbor', $group);
+    $check(false, $client($prefix)->get('neighbor', $group, true));
     $check(false, $single->get('expires', $expiry_group, true, $found));
     $check(false, $found);
     $check(true, $single->flush_runtime());

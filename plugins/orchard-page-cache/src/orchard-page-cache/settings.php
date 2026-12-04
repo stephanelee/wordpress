@@ -41,6 +41,10 @@ function orchard_page_cache_status_text( $status ) {
 			return __( 'An existing file belongs to another configuration. It was preserved.', 'orchard-page-cache' );
 		case 'The owned file could not be removed.':
 			return __( 'The owned file could not be removed.', 'orchard-page-cache' );
+		case 'File changes are disabled for Orchard Page Cache integrations.':
+			return __( 'File changes are disabled for Orchard Page Cache integrations.', 'orchard-page-cache' );
+		case 'The file could not be verified.':
+			return __( 'The file could not be verified.', 'orchard-page-cache' );
 		case 'The target directory is unavailable.':
 			return __( 'The target directory is unavailable.', 'orchard-page-cache' );
 		case 'The owned file could not be published.':
@@ -118,7 +122,7 @@ function orchard_page_cache_numbers() {
 function orchard_page_cache_text_fields() {
 	return array(
 		'excluded_campaign_tags' => __( 'Campaign tags to keep at the origin (one recognized name per line)', 'orchard-page-cache' ),
-		'exclusions' => __( 'Excluded path prefixes', 'orchard-page-cache' ), 'early_paths' => __( 'Reviewed uniform public paths for early delivery (exact)', 'orchard-page-cache' ),
+		'exclusions' => __( 'Excluded path prefixes', 'orchard-page-cache' ), 'early_paths' => __( 'Reviewed uniform public paths for early delivery (exact or a section such as /news/*)', 'orchard-page-cache' ),
 		'edge_paths' => __( 'Public HTML paths when site-wide eligibility is off (exact)', 'orchard-page-cache' ), 'cookie_names' => __( 'Verified non-personalizing cookie names (exact)', 'orchard-page-cache' ),
 		'cookie_exclusions' => __( 'Additional private cookie names or prefixes ending in *', 'orchard-page-cache' ), 'nonce_actions' => __( 'Public guest token actions (orchard_public_* names)', 'orchard-page-cache' ),
 	);
@@ -212,6 +216,9 @@ function orchard_page_cache_save() {
 		foreach ( $lines as $line ) {
 			if ( in_array( $key, array( 'exclusions','early_paths','edge_paths' ), true ) ) {
 				$valid = preg_match( '~^/[a-z0-9/_\~-]*$~iD', $line );
+				if ( ! $valid && 'early_paths' === $key ) {
+					$valid = preg_match( '~^/[a-z0-9_\~-]+(?:/[a-z0-9_\~-]+)*/\*$~iD', $line );
+				}
 			} elseif ( $key === 'excluded_campaign_tags' ) {
 				$valid = in_array( $line, ORCHARD_CAMPAIGN_NAMES, true );
 			} elseif ( $key === 'cookie_names' ) {
@@ -263,7 +270,7 @@ function orchard_page_cache_apply_profile() {
 	$config = array_replace( orchard_page_cache_settings(), array(
 		'ttl' => 0, 'browser_ttl' => 60, 'edge_ttl' => 31536000, 'static_ttl' => 2592000, 'media_ttl' => 31536000,
 		'campaigns' => 1, 'preload' => 1, 'recent_warm' => 1, 'media' => 1, 'lazy_images' => 1, 'image_mode' => 'observer',
-		'fixed_skip' => 0, 'eager_images' => 2, 'lazy_videos' => 0, 'lazy_iframes' => 0, 'backgrounds' => 0, 'nonce_actions' => '',
+		'fixed_skip' => 1, 'eager_images' => 2, 'lazy_videos' => 0, 'lazy_iframes' => 0, 'backgrounds' => 0, 'nonce_actions' => '',
 	) );
 	$protected = array( 'comment_*', 'woocommerce_*', 'wordpress*', 'xf_*', 'edd_*', 'jetpack*', 'yith_wcwl_session_*',
 		'yith_wrvp_*', 'wpsc_*', 'ecwid*', 'ec_*', 'bookly*' );

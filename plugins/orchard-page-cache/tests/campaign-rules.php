@@ -86,4 +86,19 @@ $config['campaigns'] = 1;
 orchard_page_cache_sync_rules();
 campaign_check( orchard_page_cache_sync_rules( false ) === 'Disabled.' && empty( $sets[ $cache_phase ]['rules'] ) &&
 	$sets[ $rewrite_phase ]['rules'] === array( 'other' => $foreign ), 'Failed to clean up managed rules' );
+// Exercise WordPress's deactivation hook with a confirmed cache-rule removal and a denied rewrite removal.
+require_once ABSPATH . 'wp-admin/includes/plugin.php';
+$plugin = 'orchard-page-cache/orchard-page-cache.php';
+orchard_page_cache_sync_rules();
+$deny_rewrite = true;
+deactivate_plugins( $plugin );
+campaign_check( ! is_plugin_active( $plugin ) && ! wp_next_scheduled( 'orchard_page_cache_maintenance' ), 'Remote failure blocked local deactivation' );
+campaign_check( ! get_option( 'orchard_pc_remote_rules' ) && get_option( 'orchard_pc_remote_campaign' ) &&
+	get_option( 'orchard_pc_rule_ref' ) === $prefix && strpos( get_option( 'orchard_pc_rules_status' ), '403' ) !== false,
+	'Failed deactivation cleanup lost ownership or error details' );
+$deny_rewrite = false;
+$config['edge'] = 0;
+campaign_check( ! is_wp_error( activate_plugin( $plugin ) ), 'Could not reactivate for a cleanup retry' );
+campaign_check( orchard_page_cache_sync_rules( false ) === 'Disabled.' && ! get_option( 'orchard_pc_remote_campaign' ) &&
+	$sets[ $rewrite_phase ]['rules'] === array( 'other' => $foreign ), 'Retry must remove only the remaining owned rule' );
 WP_CLI::success( 'Campaign rules passed setup, idempotency, path update, error recovery and cleanup.' );

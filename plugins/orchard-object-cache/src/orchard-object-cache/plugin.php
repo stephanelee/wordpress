@@ -26,8 +26,13 @@ final class Orchard_Object_Plugin {
 	}
 
 	public static function enable() {
+		$api = WP_PLUGIN_DIR . '/orchard-object-cache/api.php';
+		if ( ! is_readable( $api ) || realpath( $api ) !== realpath( __DIR__ . '/api.php' ) ) {
+			wp_die( esc_html__( 'Install Orchard Object Cache in the orchard-object-cache folder inside your WordPress plugins directory, then activate it again.', 'orchard-object-cache' ) );
+		}
 		$target = self::dropin();
 		if ( self::owns() ) {
+			self::remember_namespace();
 			return;
 		}
 		if ( file_exists( $target ) || is_link( $target ) ) {
@@ -35,6 +40,9 @@ final class Orchard_Object_Plugin {
 		}
 		if ( ! wp_is_file_mod_allowed( 'orchard_object_cache_dropin' ) ) {
 			wp_die( esc_html__( 'File modifications are disabled. Install the object-cache.php drop-in for Orchard Object Cache using your deployment process.', 'orchard-object-cache' ) );
+		}
+		if ( ! function_exists( 'link' ) ) {
+			wp_die( esc_html__( 'PHP hard links are disabled. Install the bundled drop-in.php as wp-content/object-cache.php using your deployment process, then activate Orchard Object Cache.', 'orchard-object-cache' ) );
 		}
 		$cache = new Orchard_Object_Cache();
 		$error = $cache->health();
@@ -54,6 +62,14 @@ final class Orchard_Object_Plugin {
 		if ( ! $ready && ! self::owns() ) {
 			wp_die( esc_html__( 'Could not install the Orchard Object Cache drop-in. Check wp-content permissions and hard-link support.', 'orchard-object-cache' ) );
 		}
+		self::remember_namespace();
+	}
+
+	private static function remember_namespace() {
+		$store = make_store();
+		if ( $store->target_id() !== '' ) {
+			add_site_option( 'orchard_object_cache_uninstall_target', $store->target_id() );
+		}
 	}
 
 	public static function disable() {
@@ -63,6 +79,8 @@ final class Orchard_Object_Plugin {
 		if ( ! wp_is_file_mod_allowed( 'orchard_object_cache_dropin' ) ) {
 			wp_die( esc_html__( 'File modifications are disabled. Remove the object-cache.php drop-in for Orchard Object Cache using your deployment process.', 'orchard-object-cache' ) );
 		}
+		// Also cover installations upgraded from releases without an uninstall record.
+		self::remember_namespace();
 		wp_delete_file( self::dropin() );
 		if ( file_exists( self::dropin() ) ) {
 			wp_die( esc_html__( 'Could not remove the Orchard Object Cache drop-in. Check wp-content permissions.', 'orchard-object-cache' ) );
@@ -74,62 +92,12 @@ final class Orchard_Object_Plugin {
 		return $cache instanceof Orchard_Object_Cache ? $cache : null;
 	}
 
-	public static function limit_revision_comparison( $query ) {
-		$parent = (int) $query->get( 'post_parent' );
-		if ( 'revision' !== $query->get( 'post_type' ) || $parent <= 0
-			|| 'inherit' !== $query->get( 'post_status' ) || 'DESC' !== $query->get( 'order' )
-			|| 'date ID' !== $query->get( 'orderby' ) || -1 !== (int) $query->get( 'posts_per_page' )
-			|| $query->get( 'post__in' ) || $query->get( 'fields' ) || ! self::active() ) {
-			return;
-		}
-
-		// Only core's save-time comparison needs this shortcut. The editor and retention queries need the full history.
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Core has no hook identifying this comparison. Inspect function names only, without arguments.
-		$stack = array_column( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 18 ), 'function' );
-		$frame = array_search( 'wp_get_post_revisions', $stack, true );
-		if ( false === $frame || 'wp_save_post_revision' !== ( $stack[ $frame + 1 ] ?? '' ) ) {
-			return;
-		}
-
-		// Fetch just the ID. Core uses a case-sensitive substring, including for legacy revision names.
-		global $wpdb;
-		$lookup = new \WP_Query();
-		$regular_revision = static function ( $where, $current ) use ( $lookup, $parent, $wpdb ) {
-			if ( $current !== $lookup ) {
-				return $where;
-			}
-			// REPLACE is case-sensitive on MySQL, MariaDB and SQLite, regardless of the column collation.
-			return $where . $wpdb->prepare( " AND LENGTH(REPLACE({$wpdb->posts}.post_name, %s, '')) < LENGTH({$wpdb->posts}.post_name)", $parent . '-revision' );
-		};
-		add_filter( 'posts_where', $regular_revision, 10, 2 );
-		try {
-			$ids = $lookup->query( array(
-				'post_type'              => 'revision',
-				'post_status'            => 'inherit',
-				'post_parent'            => $parent,
-				'orderby'                => 'date ID',
-				'order'                  => 'DESC',
-				'fields'                 => 'ids',
-				'posts_per_page'         => 1,
-				'no_found_rows'          => true,
-				'ignore_sticky_posts'    => true,
-				'update_post_meta_cache' => false,
-				'update_post_term_cache' => false,
-			) );
-		} finally {
-			remove_filter( 'posts_where', $regular_revision );
-		}
-		if ( ! $ids && '' !== $wpdb->last_error ) {
-			return; // Let the original query run if the lookup failed.
-		}
-		// An empty post__in means all posts to WP_Query. ID zero matches none.
-		$query->set( 'post__in', $ids ?: array( 0 ) );
-		$query->set( 'posts_per_page', 1 );
-	}
-
 	// The drop-in records diagnostics before WordPress can safely load translations.
 	public static function error_message( string $error ): string {
 		return match ( $error ) {
+			'The cache installation identity is unavailable.' => __( 'The cache installation identity is unavailable.', 'orchard-object-cache' ),
+			'Cache recovery could not be recorded. Flush the object cache after database access is restored.' => __( 'Cache recovery could not be recorded. Flush the object cache after database access is restored.', 'orchard-object-cache' ),
+			'Cache recovery could not be verified.' => __( 'Cache recovery could not be verified.', 'orchard-object-cache' ),
 			'Incomplete Redis reply.' => __( 'Incomplete Redis reply.', 'orchard-object-cache' ),
 			'Invalid Redis bulk header.' => __( 'Invalid Redis bulk header.', 'orchard-object-cache' ),
 			'Invalid Redis bulk reply.' => __( 'Invalid Redis bulk reply.', 'orchard-object-cache' ),
@@ -144,12 +112,10 @@ final class Orchard_Object_Plugin {
 			'Redis configuration error.' => __( 'Redis configuration error.', 'orchard-object-cache' ),
 			'Redis connection failed.' => __( 'Redis connection failed.', 'orchard-object-cache' ),
 			'Redis connection failed. Check the host and port.' => __( 'Redis connection failed. Check the host and port.', 'orchard-object-cache' ),
-			'Redis contents unavailable. Check the connection and viewer ACL permissions.' => __( 'Redis contents unavailable. Check the connection and viewer ACL permissions.', 'orchard-object-cache' ),
 			'Redis database selection failed.' => __( 'Redis database selection failed.', 'orchard-object-cache' ),
 			'Redis socket write failed.' => __( 'Redis socket write failed.', 'orchard-object-cache' ),
 			'TLS connection failed. Check the hostname, CA and port.' => __( 'TLS connection failed. Check the hostname, CA and port.', 'orchard-object-cache' ),
 			'The Redis write/read/delete check failed.' => __( 'The Redis write/read/delete check failed.', 'orchard-object-cache' ),
-			'This key belongs to another cache namespace.' => __( 'This key belongs to another cache namespace.', 'orchard-object-cache' ),
 			default => $error,
 		};
 	}

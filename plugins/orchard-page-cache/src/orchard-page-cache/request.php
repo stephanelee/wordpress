@@ -1,7 +1,9 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-const ORCHARD_CACHE_RELEASE = '1.2.18';
+require_once __DIR__ . '/metadata.php';
+
+const ORCHARD_CACHE_RELEASE = '1.2.19';
 
 // Only these exact names may share a public page. Functional parameters keep their usual behavior.
 const ORCHARD_CAMPAIGN_NAMES = array(
@@ -65,9 +67,24 @@ function orchard_page_cache_lines( $list ) {
 	return array_values( array_unique( array_filter( array_map( 'trim', preg_split( '/\R/', (string) $list ) ), 'strlen' ) ) );
 }
 
+function orchard_page_cache_early_path_matches( $path, $patterns ) {
+	if ( ! is_string( $path ) ) {
+		return false;
+	}
+	foreach ( orchard_page_cache_lines( $patterns ) as $pattern ) {
+		if ( $path === $pattern || ( strlen( $pattern ) > 2 && substr( $pattern, -2 ) === '/*' && strpos( $path, substr( $pattern, 0, -1 ) ) === 0 ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+const ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS = array( 'wp-admin', 'wp-login', 'wp-json', 'wp-content', 'wp-includes', 'feed', 'search', 'preview', 'embed',
+	'trackback', 'checkout', 'cart', 'basket', 'my-account', 'account', 'login', 'logout', 'register', 'wc-api', 'edd-api' );
+
 function orchard_page_cache_public_path( $path, $exclusions ) {
 	if ( ! is_string( $path ) || ! preg_match( '~^/[a-z0-9/_\~-]*$~iD', $path ) || strpos( $path, '//' ) !== false ||
-		preg_match( '~(?:^|/)(?:wp-admin|wp-login|wp-json|wp-content|wp-includes|feed|search|preview|embed|trackback|checkout|cart|basket|my-account|account|login|logout|register|wc-api)(?:/|$)~i', $path ) ) {
+		array_intersect( explode( '/', strtolower( $path ) ), ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS ) ) {
 		return false;
 	}
 	foreach ( orchard_page_cache_lines( $exclusions ) as $prefix ) {

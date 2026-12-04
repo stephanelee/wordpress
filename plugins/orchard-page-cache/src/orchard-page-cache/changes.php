@@ -73,8 +73,23 @@ function orchard_page_cache_term_urls( $term ) {
 final class Orchard_Page_Changes {
 	private static $before = array();
 	private static $deletions = array();
+	private static $deleted_authors = array();
 	private static $before_terms = array();
 	private static $comment_parents = array();
+
+	// Reassignment can change published posts in SQL. Capture authorship before core removes it.
+	public static function deleting_user( $id ) {
+		if ( orchard_page_cache_author_posts( $id, 1 ) ) {
+			self::$deleted_authors[ $id ] = true;
+		}
+	}
+
+	public static function deleted_user( $id ) {
+		if ( isset( self::$deleted_authors[ $id ] ) ) {
+			unset( self::$deleted_authors[ $id ] );
+			orchard_page_cache_content_changed();
+		}
+	}
 
 	public static function shared_content( $post ) {
 		return $post && $post->post_status === 'publish' && in_array( $post->post_type,
@@ -249,16 +264,19 @@ final class Orchard_Page_Changes {
 }
 
 function orchard_page_cache_post_meta( $meta, $id, $key ) {
-	if ( $key !== '_edit_lock' && $key !== '_edit_last' ) {
+	// Sites displaying a live counter can opt it back in. Unknown metadata can affect public HTML.
+	$invalidate = ! in_array( $key, array( '_edit_lock', '_edit_last', 'post_views_count' ), true );
+	if ( apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id ) ) {
 		$post = get_post( $id );
-		if ( Orchard_Page_Changes::shared_content( $post ) ) {
+		if ( $post && 'nav_menu_item' === $post->post_type && 'publish' === $post->post_status && 0 === strpos( $key, '_menu_item_' ) ) {
 			orchard_page_cache_content_changed();
 			return;
 		}
-		$urls = orchard_page_cache_post_urls( $id );
-		if ( $urls ) {
-			orchard_page_cache_invalidate_urls( $urls, $urls );
-		}
+		// A query can gain or lose a post even if its previous result was empty.
+		update_option( 'orchard_pc_meta_serial', wp_generate_uuid4(), true );
+		$urls = $post && is_post_publicly_viewable( $post ) && '' === $post->post_password ? array( get_permalink( $post ) ) : array();
+		$dependencies = array( 'meta/' . $id . '/' . strtolower( $key ), 'meta/' . $id . '/', 'meta-query/' . strtolower( $key ), 'meta-query/' );
+		orchard_page_cache_invalidate_urls( $urls, $urls, false, $dependencies );
 	}
 }
 
@@ -266,6 +284,61 @@ function orchard_page_cache_public_comment( $id, $comment = null ) {
 	$comment = $comment instanceof WP_Comment ? $comment : get_comment( $id );
 	if ( $comment && (string) $comment->comment_approved === '1' ) {
 		Orchard_Page_Changes::comment( $comment );
+	}
+}
+
+function orchard_page_cache_author_posts( $id, $limit, $page = 1 ) {
+	return get_posts( array( 'author' => $id, 'post_type' => array_values( array_filter( get_post_types(), 'is_post_type_viewable' ) ),
+		'post_status' => 'publish', 'fields' => 'ids', 'posts_per_page' => $limit, 'paged' => $page, 'orderby' => 'ID', 'order' => 'ASC' ) );
+}
+
+function orchard_page_cache_author_changed( $id, $old_slug = '' ) {
+	$page = 1;
+	$posts = orchard_page_cache_author_posts( $id, 50 );
+	if ( ! $posts ) {
+		return;
+	}
+	$urls = array( get_author_posts_url( $id ) );
+	if ( $old_slug ) {
+		$urls[] = get_author_posts_url( $id, $old_slug );
+	}
+	$old_structure = static function ( $structure ) use ( $old_slug ) {
+		return str_replace( '%author%', $old_slug, $structure );
+	};
+	do {
+		foreach ( $posts as $post_id ) {
+			$urls = array_merge( $urls, orchard_page_cache_post_urls( $post_id ) );
+			if ( $old_slug && 'post' === get_post_type( $post_id ) ) {
+				add_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
+				try {
+					$urls[] = get_permalink( $post_id );
+				} finally {
+					remove_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
+				}
+			}
+		}
+		orchard_page_cache_invalidate_urls( array_unique( $urls ), array(), false, array( 'author/' . $id, ORCHARD_POST_LIST_DEPENDENCY ) );
+		$urls = array();
+		$posts = count( $posts ) === 50 ? orchard_page_cache_author_posts( $id, 50, ++$page ) : array();
+	} while ( $posts );
+}
+
+function orchard_page_cache_profile_updated( $id, $old ) {
+	$user = get_userdata( $id );
+	if ( ! $user ) {
+		return;
+	}
+	if ( $old->user_nicename !== $user->user_nicename ) {
+		orchard_page_cache_author_changed( $id, $old->user_nicename );
+	} elseif ( $old->display_name !== $user->display_name || $old->user_url !== $user->user_url || $old->user_email !== $user->user_email ) {
+		// Email changes can change the public avatar.
+		orchard_page_cache_author_changed( $id );
+	}
+}
+
+function orchard_page_cache_author_meta( $meta, $id, $key ) {
+	if ( in_array( $key, array( 'first_name', 'last_name', 'nickname', 'description' ), true ) ) {
+		orchard_page_cache_author_changed( $id );
 	}
 }
 
@@ -308,8 +381,14 @@ function orchard_page_cache_register_changes() {
 			Orchard_Page_Changes::comment( $comment );
 		}
 	}, 10, 3 );
+	add_action( 'profile_update', 'orchard_page_cache_profile_updated', 10, 2 );
+	foreach ( array( 'added_user_meta', 'updated_user_meta', 'deleted_user_meta' ) as $hook ) {
+		add_action( $hook, 'orchard_page_cache_author_meta', 10, 3 );
+	}
+	add_action( 'delete_user', array( 'Orchard_Page_Changes', 'deleting_user' ) );
+	add_action( 'deleted_user', array( 'Orchard_Page_Changes', 'deleted_user' ) );
 	foreach ( array( 'wp_update_nav_menu', 'wp_delete_nav_menu', 'switch_theme', 'customize_save_after', 'upgrader_process_complete',
-		'activated_plugin', 'deactivated_plugin', 'profile_update', 'deleted_user' ) as $hook ) {
+		'activated_plugin', 'deactivated_plugin' ) as $hook ) {
 		add_action( $hook, 'orchard_page_cache_content_changed', 10, 0 );
 	}
 }

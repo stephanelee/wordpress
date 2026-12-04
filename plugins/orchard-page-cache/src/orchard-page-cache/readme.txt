@@ -4,7 +4,7 @@ Tags: page cache, performance, cdn
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.18
+Stable tag: 1.2.19
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,6 +49,15 @@ Open the site's private `wp-config.php`. Paste these two lines inside its existi
 In WordPress, open Settings > Orchard Page Cache. Enable **Enable Cloudflare HTML headers and purge on changes**. Select **Manage Orchard Cloudflare cache and campaign rules** only if the token has the rule permissions above. Save the settings. Under Cloudflare CDN, select **Check Cloudflare now**. A `CF-Cache-Status: HIT` confirms that Cloudflare served the public homepage from cache.
 
 == Changelog ==
+
+= 1.2.19 =
+* Move revisions, dependencies and purge jobs into a dedicated indexed table. Reduce cache-hit queries and support reviewed early-delivery sections.
+* Track metadata dependencies and purge affected author URLs in batches. Allow deactivation when Cloudflare rule cleanup fails.
+* Preserve non-HTML endpoint headers, reduce false token detections, and report token bypasses.
+* Keep the first two images out of source deferral in the recommended profile.
+* Keep public pages warm on customer-only profile edits and view-counter writes. Refresh affected pages when public author details change.
+* Refresh cached pages containing Query Loop or Latest Posts blocks when public content changes.
+* Respect the WordPress file-modification policy for the optional drop-in and Apache rules. Report incomplete cleanup and retain ownership records for retry.
 
 = 1.2.18 =
 * Include Cloudflare token setup instructions and contributor credit in the directory listing.
