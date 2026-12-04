@@ -20,6 +20,8 @@ final class Orchard_Object_Store {
 	// The release test checks this against cache.lua. Redis normally has the script.
 	private const SCRIPT_SHA = 'a25217c60103307214227dac012346de954caac3';
 	private $generations = array();
+	private const CLAIMED = ':recovering';
+	private $unrecorded  = false;
 	public $error        = '';
 	public $calls        = 0;
 	public $micros       = 0;
@@ -58,51 +60,125 @@ final class Orchard_Object_Store {
 		$this->recovery_option = null;
 	}
 
-	// Use SQL directly: the option API itself calls the object cache.
 	public function mark_unconfirmed(): void {
 		global $wpdb;
 		if ( null === $this->recovery_option ) {
 			return;
 		}
-		// A fresh token for each failure prevents a concurrent recovery from acknowledging a later write.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$recorded = $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option,
-			'option_value' => bin2hex( random_bytes( 16 ) ), 'autoload' => 'no' ) );
-		if ( false === $recorded ) {
-			$this->fail( new Orchard_Object_Store_Failure( 'Cache recovery could not be recorded. Flush the object cache after database access is restored.' ) );
+		if ( ! self::is_unclaimed_marker( $this->read_marker( $this->claim_option() ) ) ) {
+			$this->record_unconfirmed();
 		}
+	}
+
+	private function claim_option(): string {
+		return $this->recovery_option . '_claim';
+	}
+
+	private function read_marker( string $option ) {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$marker = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $option ) );
+		return $wpdb->last_error ? false : $marker;
+	}
+
+	private static function is_unclaimed_marker( $marker ): bool {
+		return is_string( $marker ) && '' !== $marker && false === strpos( $marker, self::CLAIMED );
+	}
+
+	public function finish_unconfirmed(): void {
+		if ( $this->unrecorded && null !== $this->recovery_option ) {
+			$this->record_unconfirmed();
+		}
+	}
+
+	private function record_unconfirmed(): void {
+		$recorded = $this->publish_marker( bin2hex( random_bytes( 16 ) ) );
+		if ( ! $recorded ) {
+			if ( ! $this->unrecorded ) {
+				register_shutdown_function( array( $this, 'finish_unconfirmed' ) );
+			}
+			$this->unrecorded = true;
+			$this->fail( new Orchard_Object_Store_Failure( 'Cache recovery could not be recorded. Flush the object cache after database access is restored.' ) );
+			return;
+		}
+		$this->unrecorded = false;
+	}
+
+	private function publish_marker( string $token ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return false !== $wpdb->query( $wpdb->prepare( "REPLACE INTO {$wpdb->base_prefix}options (option_name, option_value, autoload) VALUES (%s, %s, 'no'), (%s, %s, 'no')",
+			$this->claim_option(), $token, $this->recovery_option, $token ) );
 	}
 
 	private function recover( $client ): void {
 		global $wpdb;
-		$table = $wpdb->base_prefix . 'options';
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Read the shared marker before allowing any Redis reads.
-		$token = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
-		if ( $wpdb->last_error ) {
+		$legacy = $this->read_marker( $this->recovery_option );
+		$marker = $this->read_marker( $this->claim_option() );
+		if ( false === $legacy || false === $marker ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
-		if ( null === $token ) {
+		$claimed = null === $marker ? null : $this->claim_marker( $marker, str_replace( self::CLAIMED, '', $marker ) . self::CLAIMED );
+		if ( null === $legacy && null === $claimed ) {
 			return;
 		}
 		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
-		$result = $this->invalidate_and_queue_cleanup( $client, $this->root . ':recovered:' . $token );
-		if ( 1 !== $result && 2 !== $result ) {
+		if ( 1 !== $this->invalidate_and_queue_cleanup( $client, $this->acknowledgements( $legacy, $claimed ) ) ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
+		$this->retire_marker( $this->claim_option(), $claimed );
+		$this->retire_marker( $this->recovery_option, $legacy );
+	}
+
+	private function acknowledgements( ?string $legacy, ?string $claimed ): array {
+		$tokens = array();
+		if ( null !== $legacy ) {
+			$tokens[] = $legacy;
+		}
+		if ( null !== $claimed ) {
+			$tokens[] = str_replace( self::CLAIMED, '', $claimed );
+		}
+		$keys = array();
+		foreach ( array_unique( $tokens ) as $token ) {
+			$keys[] = $this->root . ':recovered:v2:' . $token;
+		}
+		return $keys;
+	}
+
+	private function retire_marker( string $option, ?string $value ): void {
+		global $wpdb;
+		if ( null === $value ) {
+			return;
 		}
 		// If a new failure raced with us, leave it pending and bypass Redis for this request.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$removed = $wpdb->delete( $table, array( 'option_name' => $this->recovery_option, 'option_value' => $token ) );
-		if ( 0 === $removed ) {
-			// Another worker may already have acknowledged this exact marker.
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
-			if ( null === $pending && ! $wpdb->last_error ) {
-				return;
-			}
+		$removed = $wpdb->delete( $wpdb->base_prefix . 'options', array( 'option_name' => $option, 'option_value' => $value ) );
+		if ( 0 === $removed && null === $this->read_marker( $option ) ) {
+			return;
 		}
 		if ( 1 !== $removed ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
+	}
+
+	private function claim_marker( string $marker, string $claimed ): ?string {
+		global $wpdb;
+		if ( $marker === $claimed ) {
+			return $claimed;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$updated = $wpdb->update( $wpdb->base_prefix . 'options', array( 'option_value' => $claimed ), array( 'option_name' => $this->claim_option(), 'option_value' => $marker ) );
+		if ( 1 === $updated ) {
+			return $claimed;
+		}
+		$current = $this->read_marker( $this->claim_option() );
+		if ( null === $current ) {
+			return null;
+		}
+		if ( $current !== $claimed ) {
+			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
+		return $claimed;
 	}
 
 	private function connect() {
@@ -260,14 +336,15 @@ final class Orchard_Object_Store {
 		return $this->root . ':sweep-progress';
 	}
 
-	private function invalidate_and_queue_cleanup( $client, string $acknowledgement ) {
+	private function invalidate_and_queue_cleanup( $client, array $acknowledgements ): int {
 		$job    = bin2hex( random_bytes( 16 ) );
-		$script = "if redis.call('EXISTS', KEYS[2]) == 1 then return 1 end " .
-			"redis.call('UNLINK', KEYS[1]) " .
-			"redis.call('HSET', KEYS[3], 'pending', '1') redis.call('EXPIRE', KEYS[3], 86400) " .
-			"redis.call('RPUSH', KEYS[4], ARGV[1]) redis.call('EXPIRE', KEYS[4], 86400) " .
-			"redis.call('SET', KEYS[2], '1', 'EX', 86400) return 2";
-		return $client->eval( $script, array( $this->root, $acknowledgement, $this->root . ':cleanup:' . $job, $this->pending_sweeps(), '|' . $job ), 4 );
+		$script = "local fresh = false for i = 4, #KEYS do if redis.call('EXISTS', KEYS[i]) == 0 then fresh = true end end " .
+			"if fresh then redis.call('UNLINK', KEYS[1]) " .
+			"redis.call('HSET', KEYS[2], 'pending', '1') redis.call('EXPIRE', KEYS[2], 86400) " .
+			"redis.call('RPUSH', KEYS[3], ARGV[1]) redis.call('EXPIRE', KEYS[3], 86400) end " .
+			"for i = 4, #KEYS do redis.call('SET', KEYS[i], '1', 'EX', 86400) end return 1";
+		$keys   = array_merge( array( $this->root, $this->root . ':cleanup:' . $job, $this->pending_sweeps() ), $acknowledgements );
+		return (int) $client->eval( $script, array_merge( $keys, array( '|' . $job ) ), count( $keys ) );
 	}
 
 	private function sweep_batch( string $entry ): bool {
