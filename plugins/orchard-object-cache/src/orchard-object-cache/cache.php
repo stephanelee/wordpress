@@ -616,6 +616,10 @@ final class Orchard_Object_Cache {
 		return $this->store->flush();
 	}
 
+	public function connection_error(): string {
+		return $this->store->error;
+	}
+
 	public function flush_group( $group ) {
 		$group = $group ?: 'default';
 		$scope = $this->scope( $group );

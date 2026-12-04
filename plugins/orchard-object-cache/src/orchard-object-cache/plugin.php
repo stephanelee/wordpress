@@ -157,6 +157,11 @@ final class Orchard_Object_Plugin {
 		return $cache ? self::error_message( $cache->health() ) : __( 'The object-cache.php drop-in for Orchard Object Cache is inactive.', 'orchard-object-cache' );
 	}
 
+	public static function current_issue(): string {
+		$cache = self::active();
+		return $cache ? self::error_message( $cache->connection_error() ) : __( 'The object-cache.php drop-in for Orchard Object Cache is inactive.', 'orchard-object-cache' );
+	}
+
 	public static function site_tests( $tests ) {
 		$tests['direct']['orchard_object_cache'] = array(
 			'label' => __( 'Orchard Object Cache', 'orchard-object-cache' ),
