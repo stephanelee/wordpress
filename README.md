@@ -31,3 +31,11 @@ Orchard Object Cache stores WordPress objects in Redis between requests. It supp
 Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+, and a standalone Redis 6.0+ server. Orchard Object Cache connects to `127.0.0.1:6379`, database `0`, by default. Set `ORCHARD_REDIS` if your host uses different connection details.
 
 [Download Orchard Object Cache 1.3.16 (ZIP)](plugins/orchard-object-cache/releases/orchard-object-cache-1.3.16.zip) · [Installation and settings guide](plugins/orchard-object-cache/src/orchard-object-cache/docs/operations.md)
+
+## Automated checks
+
+Pull requests to `main` and pushes to `main` run the **Orchard plugin checks** workflow. The **Orchard CI** check passes when all jobs succeed.
+
+The workflow installs each plugin from source on a disposable WordPress 7.1.5 site with MariaDB. It runs both plugins on PHP 8.3 and 8.6, Orchard Page Cache on PHP 7.4, and Orchard Object Cache on PHP 8.0. The PHP 8.3 jobs also run the official WordPress Plugin Check directory checks. The Object Cache suite uses a dedicated Redis 7.4 server to test failure and recovery. The Page Cache suite uses PHP CGI for delivery tests and simulates Cloudflare responses.
+
+Run `composer install` and `composer lint` from the repository root to use the same WordPress coding rules locally. To run the standalone Lua checks, run `lua5.1 tests/lua.lua` from `plugins/orchard-object-cache`. Release ZIPs are created manually.
