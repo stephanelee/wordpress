@@ -32,11 +32,19 @@ defined( 'ABSPATH' ) || exit;
 		'HTTP_SEC_FETCH_SITE', 'HTTP_SEC_FETCH_USER', 'HTTP_SEC_CH_UA', 'HTTP_SEC_CH_UA_MOBILE', 'HTTP_SEC_CH_UA_PLATFORM',
 		'HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_FORWARDED_PORT', 'HTTP_X_REAL_IP', 'HTTP_TRUE_CLIENT_IP',
 		'HTTP_VIA', 'HTTP_CDN_LOOP', 'HTTP_X_REQUEST_ID', 'HTTP_CF_CONNECTING_IP', 'HTTP_CF_RAY', 'HTTP_CF_VISITOR',
-		'HTTP_DNT', 'HTTP_SEC_GPC', 'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE' );
+		'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE' );
 	foreach ( $_SERVER as $name => $value ) {
 		if ( strpos( $name, 'HTTP_' ) === 0 && ! in_array( $name, $allowed, true ) ) {
 			return;
 		}
+	}
+	$scheme = is_ssl() ? 'https' : 'http';
+	if ( strtolower( orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PROTO', $scheme ) ) !== $scheme ) {
+		return;
+	}
+	$visitor = json_decode( orchard_page_cache_request_value( 'HTTP_CF_VISITOR', '{"scheme":"' . $scheme . '"}' ), true );
+	if ( ! is_array( $visitor ) || ( $visitor['scheme'] ?? '' ) !== $scheme ) {
+		return;
 	}
 	$accept = orchard_page_cache_request_value( 'HTTP_ACCEPT', '*/*' );
 	if ( $accept !== '*/*' && ( ! preg_match( '~^text/html(?:,|$)~i', $accept ) || stripos( $accept, 'json' ) !== false ) ) {

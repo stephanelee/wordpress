@@ -17,6 +17,12 @@ define( 'WP_CACHE', true );
 define( 'WP_USE_THEMES', true );
 define( 'ORCHARD_CACHE_DIR', __DIR__ );
 require_once getenv( 'ORCHARD_WP' ) . '/wp-includes/plugin.php';
+add_action( 'plugins_loaded', static function () {
+    if ( isset( $_SERVER['HTTP_DNT'] ) || isset( $_SERVER['HTTP_SEC_GPC'] ) ) {
+        define( 'DONOTCACHEPAGE', true );
+        header( 'X-Fixture-Consent: declined' );
+    }
+} );
 if ( getenv( 'ORCHARD_CASE' ) === 'baseline' ) {
     add_filter( 'pre_option_active_plugins', static function () { return array(); } );
 }
@@ -96,9 +102,16 @@ with tempfile.TemporaryDirectory() as work:
         assert body.count(b"video.js") == 1 and body.index(b"video.js") < body.index(b"</html>")
     proxy = {"HTTP_X_FORWARDED_FOR": "203.0.113.7", "HTTP_X_FORWARDED_PROTO": "https", "HTTP_X_REAL_IP": "203.0.113.7",
              "HTTP_CF_CONNECTING_IP": "203.0.113.7", "HTTP_CF_RAY": "8f0000000000abcd-YYZ", "HTTP_VIA": "1.1 proxy",
-             "HTTP_DNT": "1", "HTTP_SEC_GPC": "1"}
+             "HTTP_CF_VISITOR": '{"scheme":"https"}'}
     headers, _ = response(script, "early", extra=proxy)
     assert headers["X-Orchard-Cache"] == "EARLY-HIT", headers
+    for forwarded in ({"HTTP_X_FORWARDED_PROTO": "http"}, {"HTTP_X_FORWARDED_PROTO": "https, http"},
+                      {"HTTP_CF_VISITOR": '{"scheme":"http"}'}, {"HTTP_CF_VISITOR": "https"}):
+        headers, _ = response(script, "early", extra=forwarded)
+        assert headers["X-Orchard-Cache"] != "EARLY-HIT", (forwarded, headers)
+    for signal in ("HTTP_DNT", "HTTP_SEC_GPC"):
+        headers, _ = response(script, "early", extra={signal: "1"})
+        assert headers["X-Orchard-Cache"] != "EARLY-HIT" and headers["X-Fixture-Consent"] == "declined", (signal, headers)
     headers, _ = response(script, "early", extra={"HTTP_X_FIXTURE_UNKNOWN": "1"})
     assert headers["X-Orchard-Cache"] == "HIT", headers
     headers, body = response(script, "status")
