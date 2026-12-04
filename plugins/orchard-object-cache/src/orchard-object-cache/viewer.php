@@ -16,7 +16,8 @@ function orchard_object_cache_browse_button( $label, $cursor = '0', $offset = 0,
 
 function orchard_object_cache_preview_text( $bytes ) {
 	if ( ! preg_match( '//u', $bytes ) || preg_match( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $bytes ) ) {
-		return 'Base64: ' . base64_encode( $bytes );
+		/* translators: %s: Base64-encoded binary data. */
+		return sprintf( __( 'Base64: %s', 'orchard-object-cache' ), base64_encode( $bytes ) );
 	}
 	return $bytes;
 }
@@ -25,39 +26,40 @@ function orchard_object_cache_redis_viewer() {
 	if ( ! current_user_can( is_multisite() ? 'manage_network_options' : 'manage_options' ) ) {
 		return;
 	}
-	echo '<h2>Redis contents</h2>';
-	orchard_object_cache_browse_button( 'Show Redis contents' );
+	echo '<h2>' . esc_html__( 'Redis contents', 'orchard-object-cache' ) . '</h2>';
+	orchard_object_cache_browse_button( __( 'Show Redis contents', 'orchard-object-cache' ) );
 	if ( ! isset( $_POST['orchard_cursor'] ) ) {
 		return;
 	}
 	check_admin_referer( 'orchard_browse_redis', 'orchard_browse_nonce' );
-	$cursor  = wp_unslash( $_POST['orchard_cursor'] );
-	$offset  = isset( $_POST['orchard_offset'] ) ? wp_unslash( $_POST['orchard_offset'] ) : '0';
-	$encoded = isset( $_POST['orchard_hash'] ) ? wp_unslash( $_POST['orchard_hash'] ) : '';
+	$cursor  = filter_var( wp_unslash( $_POST['orchard_cursor'] ), FILTER_VALIDATE_REGEXP, array( 'options' => array( 'regexp' => '/^[0-9]{1,20}$/D' ) ) );
+	$offset  = isset( $_POST['orchard_offset'] ) ? filter_var( wp_unslash( $_POST['orchard_offset'] ), FILTER_VALIDATE_REGEXP, array( 'options' => array( 'regexp' => '/^[0-9]{1,10}$/D' ) ) ) : '0';
+	$encoded = isset( $_POST['orchard_hash'] ) ? filter_var( wp_unslash( $_POST['orchard_hash'] ), FILTER_VALIDATE_REGEXP, array( 'options' => array( 'regexp' => '~^[A-Za-z0-9+/]{0,684}={0,2}$~D' ) ) ) : '';
 	$hash    = is_string( $encoded ) && strlen( $encoded ) <= 684 ? base64_decode( $encoded, true ) : false;
-	if ( ! is_string( $cursor ) || ! preg_match( '/^\d{1,20}$/D', $cursor ) ||
-		! is_string( $offset ) || ! preg_match( '/^\d{1,10}$/D', $offset ) || false === $hash ) {
-		echo '<p>Invalid Redis page. Select Show Redis contents to start again.</p>';
+	if ( false === $cursor || false === $offset || false === $hash ) {
+		echo '<p>' . esc_html__( 'Invalid Redis page. Select Show Redis contents to start again.', 'orchard-object-cache' ) . '</p>';
 		return;
 	}
 	$store = Orchard\ObjectCache\make_store();
 	$page  = $store->browse( $cursor, (int) $offset, $hash );
 	if ( null === $page ) {
-		echo '<p>' . esc_html( $store->error ) . '</p>';
+		echo '<p>' . esc_html( Orchard\ObjectCache\Plugin::error_message( $store->error ) ) . '</p>';
 		return;
 	}
 	list( $next, $skip, $rows ) = $page;
 	if ( '' !== $hash ) {
-		echo '<p>Hash <code>' . esc_html( orchard_object_cache_preview_text( $hash ) ) . '</code></p>';
+		/* translators: %s: Redis hash name, enclosed in a code element. */
+		echo '<p>' . sprintf( esc_html__( 'Hash %s', 'orchard-object-cache' ), '<code>' . esc_html( orchard_object_cache_preview_text( $hash ) ) . '</code>' ) . '</p>';
 	}
 	if ( $rows ) {
-		echo '<table class="widefat striped"><thead><tr><th>' . ( '' === $hash ? 'Redis key' : 'Hash field' ) . '</th><th>Type</th><th>Value preview</th></tr></thead><tbody>';
+		echo '<table class="widefat striped"><thead><tr><th>' . ( '' === $hash ? esc_html__( 'Redis key', 'orchard-object-cache' ) : esc_html__( 'Hash field', 'orchard-object-cache' ) ) . '</th><th>' . esc_html__( 'Type', 'orchard-object-cache' ) . '</th><th>' . esc_html__( 'Value preview', 'orchard-object-cache' ) . '</th></tr></thead><tbody>';
 		foreach ( $rows as list( $name, $kind, $value, $truncated, $target ) ) {
-			echo '<tr><td><code>' . esc_html( orchard_object_cache_preview_text( $name ) ) . '</code></td><td>' . esc_html( $kind ) . '</td><td>';
+			echo '<tr><td><code>' . esc_html( orchard_object_cache_preview_text( $name ) ) . '</code></td><td>' . esc_html( 'field' === $kind ? __( 'Field', 'orchard-object-cache' ) : $kind ) . '</td><td>';
 			if ( 'hash' === $kind ) {
-				echo esc_html( $value . ' fields' );
+				/* translators: %s: Number of fields in a Redis hash. */
+				echo esc_html( sprintf( _n( '%s field', '%s fields', (int) $value, 'orchard-object-cache' ), number_format_i18n( $value ) ) );
 				if ( '' !== $target ) {
-					orchard_object_cache_browse_button( 'Show fields', '0', 0, $target );
+					orchard_object_cache_browse_button( __( 'Show fields', 'orchard-object-cache' ), '0', 0, $target );
 				}
 			} else {
 				echo '<code>' . esc_html( orchard_object_cache_preview_text( $value ) ) . ( $truncated ? '…' : '' ) . '</code>';
@@ -66,9 +68,9 @@ function orchard_object_cache_redis_viewer() {
 		}
 		echo '</tbody></table>';
 	} else {
-		echo '<p>No entries in this scan page.</p>';
+		echo '<p>' . esc_html__( 'No entries in this scan page.', 'orchard-object-cache' ) . '</p>';
 	}
 	if ( '0' !== (string) $next || $skip ) {
-		orchard_object_cache_browse_button( 'Next page', $next, $skip, $hash );
+		orchard_object_cache_browse_button( __( 'Next page', 'orchard-object-cache' ), $next, $skip, $hash );
 	}
 }

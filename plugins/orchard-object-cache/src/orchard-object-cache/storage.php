@@ -147,6 +147,7 @@ final class Orchard_Object_Store {
 	private function fail( Throwable $e ): void {
 		$this->error = $e instanceof Orchard_Object_Store_Failure ? $e->getMessage() : ( $this->stage ?: 'Redis configuration error.' );
 		if ( $this->config['log'] ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Explicitly enabled by the site's Redis log setting. Only fixed diagnostics are logged.
 			error_log( 'Orchard Object Cache: ' . $this->error );
 		}
 	}

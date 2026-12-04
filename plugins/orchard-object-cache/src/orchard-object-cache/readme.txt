@@ -3,7 +3,7 @@ Contributors: orchardp
 Tags: object cache, redis, performance
 Requires at least: 6.1
 Tested up to: 7.1
-Stable tag: 1.3.13
+Stable tag: 1.3.14
 Requires PHP: 8.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -40,6 +40,10 @@ Orchard Object Cache stores values requested through the WordPress object-cache 
 
 == Changelog ==
 
+= 1.3.14 =
+* Made the admin screens, diagnostics, and cache-size display translatable. Added privacy policy guide text and removal of the analytics preference on uninstall.
+* Updated request validation and the save-time revision lookup.
+
 = 1.3.13 =
 * Added directory metadata and Redis privacy documentation. Updated admin input handling, direct-access checks, and drop-in installation.
 
@@ -50,6 +54,9 @@ Orchard Object Cache stores values requested through the WordPress object-cache 
 * Improved Redis outage handling, group migration, and cleanup of retired cache generations.
 
 == Upgrade Notice ==
+
+= 1.3.14 =
+Adds translation support and privacy policy guide text. The Redis configuration and cache format are unchanged.
 
 = 1.3.13 =
 This version respects the WordPress file-modification policy when installing or removing the object-cache drop-in. On managed sites, use your deployment process to manage the loader.
