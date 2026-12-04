@@ -10,4 +10,4 @@ Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+, and access to standalone Redis
 
 [Installation and settings guide](src/orchard-object-cache/docs/operations.md) · [Changelog](src/orchard-object-cache/readme.txt) · [Plugin source](src/orchard-object-cache/)
 
-The WordPress.org directory icons in `assets/` depict a golden pear in three cache layers. They were created with OpenAI ImageGen for this project and are distributed under the plugin’s GPL-3.0-or-later license.
+The WordPress.org directory icons in `assets/` depict three golden cubes topped with a mint leaf. They were created with OpenAI ImageGen for this project and are distributed under the plugin’s GPL-3.0-or-later license.
