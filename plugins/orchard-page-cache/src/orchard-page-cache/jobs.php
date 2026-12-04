@@ -28,7 +28,6 @@ function orchard_page_cache_queue( $kind, $url ) {
 	if ( $kind === 'warm' && ! orchard_page_cache_index_get( $name ) && orchard_page_cache_job_count( 'warm' ) >= 100 ) {
 		return;
 	}
-	// One full purge replaces a long queue that would take hours to drain 30 URLs at a time.
 	if ( $kind === 'purge' && ! orchard_page_cache_index_get( $name ) &&
 		orchard_page_cache_job_count( 'purge' ) >= max( 30, (int) apply_filters( 'orchard_page_cache_purge_limit', 500 ) ) ) {
 		orchard_page_cache_purge_everything();
@@ -37,8 +36,6 @@ function orchard_page_cache_queue( $kind, $url ) {
 	orchard_page_cache_index_set( $name, wp_json_encode( array( 'url' => $url, 'token' => wp_generate_uuid4() ) ) );
 }
 
-// Ask for a full edge purge and drop the URL jobs it covers. Edge headers stay
-// no-store until Cloudflare confirms the full purge.
 function orchard_page_cache_purge_everything() {
 	global $wpdb;
 	update_option( 'orchard_page_cache_edge_wanted', wp_generate_uuid4(), false );
