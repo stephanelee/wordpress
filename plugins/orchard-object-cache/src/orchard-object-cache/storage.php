@@ -21,13 +21,15 @@ final class Orchard_Object_Store {
 	// The release test checks this against cache.lua. Redis normally has the script.
 	private const SCRIPT_SHA = 'a25217c60103307214227dac012346de954caac3';
 	private $generations = array();
+	private $bootstrap_markers;
+	private $identity;
 	private const CLAIMED = ':recovering';
 	private $unrecorded  = false;
 	public $error        = '';
 	public $calls        = 0;
 	public $micros       = 0;
 
-	public function __construct( array $config, ?string $namespace, bool $automatic = false ) {
+	public function __construct( array $config, $namespace, bool $automatic = false ) {
 		$this->config = $config + array(
 			'host'       => '127.0.0.1',
 			'port'       => 6379,
@@ -47,6 +49,10 @@ final class Orchard_Object_Store {
 				return;
 			}
 			$this->signing_key = $this->config['signing_key'];
+		}
+		if ( $namespace instanceof \Closure ) {
+			$this->identity = $namespace;
+			return;
 		}
 		if ( null === $namespace ) {
 			$this->error = 'The cache installation identity is unavailable.';
@@ -76,6 +82,31 @@ final class Orchard_Object_Store {
 		if ( ! self::is_unclaimed_marker( $this->read_marker( $this->claim_option() ) ) ) {
 			$this->record_unconfirmed();
 		}
+	}
+
+	private function resolve_identity( bool $keep_markers ): void {
+		if ( null === $this->identity ) {
+			return;
+		}
+		list( $namespace, $legacy, $claim ) = ( $this->identity )();
+		$this->identity                     = null;
+		if ( null === $namespace ) {
+			$this->error = 'The cache installation identity is unavailable.';
+			throw new Orchard_Object_Store_Failure( 'The cache installation identity is unavailable.' );
+		}
+		$this->root = 'orchard:v1:' . hash( 'sha256', $namespace );
+		if ( $keep_markers && false !== $legacy && false !== $claim ) {
+			$this->bootstrap_markers = array( $legacy, $claim );
+		}
+	}
+
+	private function pending_markers(): array {
+		if ( null !== $this->bootstrap_markers ) {
+			$markers                 = $this->bootstrap_markers;
+			$this->bootstrap_markers = null;
+			return $markers;
+		}
+		return array( $this->read_marker( $this->recovery_option ), $this->read_marker( $this->claim_option() ) );
 	}
 
 	private function claim_option(): string {
@@ -121,8 +152,7 @@ final class Orchard_Object_Store {
 
 	private function recover( $client ): void {
 		global $wpdb;
-		$legacy = $this->read_marker( $this->recovery_option );
-		$marker = $this->read_marker( $this->claim_option() );
+		list( $legacy, $marker ) = $this->pending_markers();
 		if ( false === $legacy || false === $marker ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
@@ -230,6 +260,7 @@ final class Orchard_Object_Store {
 		if ( $c['database'] && ! $client->select( (int) $c['database'] ) ) {
 			throw new Orchard_Object_Store_Failure( 'Redis database selection failed.' );
 		}
+		$this->resolve_identity( true );
 		$this->recover( $client );
 		$this->redis  = $client;
 	}
@@ -238,6 +269,7 @@ final class Orchard_Object_Store {
 		if ( null === $this->signing_key ) {
 			return null;
 		}
+		$this->resolve_identity( true );
 		$message = '';
 		foreach ( array( (string) $this->root, $scope, $key, $payload ) as $part ) {
 			$message .= pack( 'N', strlen( $part ) ) . $part;
@@ -247,6 +279,11 @@ final class Orchard_Object_Store {
 
 	// Bind uninstall permission to the endpoint, database and namespace used by the installer.
 	public function target_id(): string {
+		try {
+			$this->resolve_identity( false );
+		} catch ( Orchard_Object_Store_Failure $e ) {
+			return '';
+		}
 		if ( null === $this->root ) {
 			return '';
 		}
