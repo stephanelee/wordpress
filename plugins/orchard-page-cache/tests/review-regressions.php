@@ -196,6 +196,57 @@ orchard_test_expect( orchard_test_epoch() === $epoch && get_option( 'orchard_pag
 remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
 
 global $wpdb;
+$draft = orchard_test_post( 'post', 'draft' );
+$serial = get_option( 'orchard_pc_meta_serial' );
+$epoch = orchard_test_epoch();
+update_post_meta( $draft, '_price', '9.00' );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) !== $serial, 'Draft metadata left overlapping renders cacheable' );
+orchard_test_expect( orchard_test_epoch() === $epoch && ! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', get_permalink( $draft ) ) ),
+	'Draft metadata invalidated public pages' );
+wp_delete_post( $draft, true );
+register_post_type( 'orchard_internal', array( 'public' => false ) );
+$internal = orchard_test_post( 'orchard_internal' );
+$hours_page = home_url( '/opening-hours/' );
+orchard_page_cache_register_dependency( orchard_test_epoch(), 'meta/' . $internal . '/', $hours_page );
+$hours_revision = orchard_page_cache_revision( $hours_page );
+$serial = get_option( 'orchard_pc_meta_serial' );
+update_post_meta( $internal, 'opening_hours', '9:00-17:00' );
+orchard_test_expect( orchard_page_cache_revision( $hours_page ) !== $hours_revision, 'Internal post metadata left its public reader cached' );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) !== $serial, 'Published internal metadata left overlapping renders cacheable' );
+orchard_test_expect( orchard_test_epoch() === $epoch && ! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', get_permalink( $internal ) ) ),
+	'Internal post metadata purged beyond its readers' );
+$empty_listing = home_url( '/featured-records/' );
+orchard_page_cache_register_dependency( orchard_test_epoch(), 'meta-query/orchard_featured', $empty_listing );
+$listing_revision = orchard_page_cache_revision( $empty_listing );
+update_post_meta( $internal, 'orchard_featured', 'yes' );
+orchard_test_expect( orchard_page_cache_revision( $empty_listing ) !== $listing_revision, 'An empty listing missed its first internal match' );
+wp_delete_post( $internal, true );
+$internal_draft = orchard_test_post( 'orchard_internal', 'draft' );
+$serial = get_option( 'orchard_pc_meta_serial' );
+update_post_meta( $internal_draft, 'orchard_featured', 'yes' );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) !== $serial, 'Draft internal metadata left overlapping renders cacheable' );
+wp_delete_post( $internal_draft, true );
+$enable_preload = static function ( $settings ) { $settings['preload'] = 1; $settings['recent_warm'] = 1; return $settings; };
+add_filter( 'option_orchard_page_cache_settings', $enable_preload );
+$recent_url = home_url( '/recent-landing/' );
+update_option( 'orchard_pc_recent', array( $recent_url => time() ), true );
+update_post_meta( $article, '_price', '4.25' );
+remove_filter( 'option_orchard_page_cache_settings', $enable_preload );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) !== $serial, 'Public metadata left the serial unchanged' );
+orchard_test_expect( in_array( $wpdb->get_var( "SELECT autoload FROM $wpdb->options WHERE option_name = 'orchard_pc_meta_serial'" ), array( 'no', 'off' ), true ), 'Metadata serial is autoloaded' );
+orchard_test_expect( ! orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $recent_url ) ), 'Metadata change re-queued an unrelated recent page' );
+orchard_test_expect( (bool) orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $url ) ), 'Metadata change did not warm its post' );
+delete_option( 'orchard_pc_recent' );
+
+$context = array( 'url' => $url, 'epoch' => orchard_test_epoch(), 'rev' => orchard_page_cache_revision( $url ) );
+$wpdb->delete( $wpdb->prefix . 'orchard_pc_index', array( 'option_name' => orchard_page_cache_job_name( 'purge', $url ) ) );
+update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted', '' ), false );
+orchard_page_cache_queue( 'purge', $unrelated );
+orchard_test_expect( orchard_page_cache_context_current( $context, true ), 'An unrelated purge blocked edge caching' );
+orchard_page_cache_queue( 'purge', $url );
+orchard_test_expect( ! orchard_page_cache_context_current( $context, true ), 'A pending purge for this URL allowed edge caching' );
+
+global $wpdb;
 $option_count = static function () use ( $wpdb ) {
 	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->options" );
 };
