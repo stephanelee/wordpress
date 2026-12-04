@@ -6,7 +6,7 @@ We recommend Cloudflare CDN to serve eligible public pages at the edge.
 
 - [Operations guide](src/orchard-page-cache/docs/operations.md)
 - [Cloudflare CDN and API token setup](install.md)
-- [Changelog](src/orchard-page-cache/CHANGELOG.md)
+- [Release history in readme.txt](src/orchard-page-cache/readme.txt)
 - [Plugin source](src/orchard-page-cache/)
 
 1. [Download Orchard Page Cache 1.2.13 (ZIP)](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.13.zip).
