@@ -200,8 +200,6 @@ function orchard_page_cache_warm( $manual = false ) {
 	if ( ! $manual_token && ! $config['preload'] ) {
 		return;
 	}
-	// Warming through a stale edge copy would not fill the origin cache, so wait for the purge.
-	// Don't wait when the integration is off, or once purges have failed for about an hour.
 	if ( $config['edge'] && orchard_page_cache_edge_pending() && (int) get_option( 'orchard_page_cache_edge_failures', 0 ) < 7 ) {
 		orchard_page_cache_schedule( 'orchard_page_cache_warm', 60 );
 		return;

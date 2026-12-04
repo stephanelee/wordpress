@@ -244,7 +244,6 @@ try {
 	delete_option( $option );
 }
 
-// A purge that can never be sent (integration off, no credentials) is dropped instead of blocking warming forever.
 if ( ! orchard_page_cache_credentials() ) {
 	$stuck = home_url( '/stuck-purge/' );
 	update_option( 'orchard_page_cache_edge_wanted', wp_generate_uuid4(), false );

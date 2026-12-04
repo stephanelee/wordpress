@@ -48,8 +48,6 @@ function orchard_page_cache_purge_edge() {
 	if ( ! orchard_page_cache_edge_pending() ) {
 		return;
 	}
-	// With the integration off and no credentials, a purge can never be sent. Drop the request
-	// instead of retrying it forever, and leave a status the Cloudflare panel shows.
 	if ( ! orchard_page_cache_settings()['edge'] && ! orchard_page_cache_credentials() ) {
 		update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted', '' ), false );
 		do {
