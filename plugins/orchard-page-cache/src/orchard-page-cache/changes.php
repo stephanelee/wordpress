@@ -292,35 +292,49 @@ function orchard_page_cache_author_posts( $id, $limit, $page = 1 ) {
 		'post_status' => 'publish', 'fields' => 'ids', 'posts_per_page' => $limit, 'paged' => $page, 'orderby' => 'ID', 'order' => 'ASC' ) );
 }
 
-function orchard_page_cache_author_changed( $id, $old_slug = '' ) {
-	$page = 1;
-	$posts = orchard_page_cache_author_posts( $id, 50 );
+/**
+ * Invalidates an author's archive and posts, 50 posts per request.
+ *
+ * The first batch runs in the request that changed the author. Later batches run
+ * through WP-Cron so a prolific author can't push the user-save request past PHP
+ * time limits.
+ */
+function orchard_page_cache_author_changed( $id, $old_slug = '', $page = 1 ) {
+	$id = (int) $id;
+	$old_slug = (string) $old_slug;
+	$page = max( 1, (int) $page );
+	$posts = orchard_page_cache_author_posts( $id, 50, $page );
+	$urls = array();
+	if ( 1 === $page ) {
+		$urls[] = get_author_posts_url( $id );
+		if ( $old_slug ) {
+			$urls[] = get_author_posts_url( $id, $old_slug );
+		}
+	}
 	if ( ! $posts ) {
 		return;
-	}
-	$urls = array( get_author_posts_url( $id ) );
-	if ( $old_slug ) {
-		$urls[] = get_author_posts_url( $id, $old_slug );
 	}
 	$old_structure = static function ( $structure ) use ( $old_slug ) {
 		return str_replace( '%author%', $old_slug, $structure );
 	};
-	do {
-		foreach ( $posts as $post_id ) {
-			$urls = array_merge( $urls, orchard_page_cache_post_urls( $post_id ) );
-			if ( $old_slug && 'post' === get_post_type( $post_id ) ) {
-				add_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
-				try {
-					$urls[] = get_permalink( $post_id );
-				} finally {
-					remove_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
-				}
+	foreach ( $posts as $post_id ) {
+		$urls = array_merge( $urls, orchard_page_cache_post_urls( $post_id ) );
+		if ( $old_slug && 'post' === get_post_type( $post_id ) ) {
+			add_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
+			try {
+				$urls[] = get_permalink( $post_id );
+			} finally {
+				remove_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
 			}
 		}
-		orchard_page_cache_invalidate_urls( array_unique( $urls ), array(), false, array( 'author/' . $id, ORCHARD_POST_LIST_DEPENDENCY ) );
-		$urls = array();
-		$posts = count( $posts ) === 50 ? orchard_page_cache_author_posts( $id, 50, ++$page ) : array();
-	} while ( $posts );
+	}
+	orchard_page_cache_invalidate_urls( array_unique( $urls ), array(), false, array( 'author/' . $id, ORCHARD_POST_LIST_DEPENDENCY ) );
+	if ( count( $posts ) === 50 ) {
+		$args = array( $id, $old_slug, $page + 1 );
+		if ( ! wp_next_scheduled( 'orchard_page_cache_author_batch', $args ) ) {
+			wp_schedule_single_event( time(), 'orchard_page_cache_author_batch', $args );
+		}
+	}
 }
 
 function orchard_page_cache_profile_updated( $id, $old ) {
@@ -382,6 +396,7 @@ function orchard_page_cache_register_changes() {
 		}
 	}, 10, 3 );
 	add_action( 'profile_update', 'orchard_page_cache_profile_updated', 10, 2 );
+	add_action( 'orchard_page_cache_author_batch', 'orchard_page_cache_author_changed', 10, 3 );
 	foreach ( array( 'added_user_meta', 'updated_user_meta', 'deleted_user_meta' ) as $hook ) {
 		add_action( $hook, 'orchard_page_cache_author_meta', 10, 3 );
 	}
