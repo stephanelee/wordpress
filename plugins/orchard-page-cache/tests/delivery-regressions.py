@@ -17,6 +17,12 @@ define( 'WP_CACHE', true );
 define( 'WP_USE_THEMES', true );
 define( 'ORCHARD_CACHE_DIR', __DIR__ );
 require_once getenv( 'ORCHARD_WP' ) . '/wp-includes/plugin.php';
+add_action( 'plugins_loaded', static function () {
+    if ( isset( $_SERVER['HTTP_DNT'] ) || isset( $_SERVER['HTTP_SEC_GPC'] ) ) {
+        define( 'DONOTCACHEPAGE', true );
+        header( 'X-Fixture-Consent: declined' );
+    }
+} );
 if ( getenv( 'ORCHARD_CASE' ) === 'baseline' ) {
     add_filter( 'pre_option_active_plugins', static function () { return array(); } );
 }
@@ -41,8 +47,19 @@ add_action( 'muplugins_loaded', static function () {
         exit;
     }
 } );
+add_action( 'pre_get_posts', static function ( $query ) {
+    if ( $query->is_main_query() && in_array( getenv( 'ORCHARD_CASE' ), array( 'listing', 'overlap' ), true ) ) {
+        $query->set( 'post_type', 'orchard_internal' );
+        $query->set( 'meta_query', array( array( 'key' => 'orchard_featured', 'value' => 'yes' ) ) );
+    }
+} );
 add_action( 'wp', static function () {
     if ( getenv( 'ORCHARD_CASE' ) === 'profile' ) { orchard_page_cache_apply_profile(); }
+    if ( getenv( 'ORCHARD_CASE' ) === 'overlap' ) { update_post_meta( (int) getenv( 'ORCHARD_RECORD' ), 'orchard_featured', 'yes' ); }
+    if ( in_array( getenv( 'ORCHARD_CASE' ), array( 'draft-read', 'draft-overlap' ), true ) ) {
+        $GLOBALS['orchard_fixture_hours'] = get_post_meta( (int) getenv( 'ORCHARD_DRAFT' ), 'opening_hours', true );
+    }
+    if ( getenv( 'ORCHARD_CASE' ) === 'draft-overlap' ) { update_post_meta( (int) getenv( 'ORCHARD_DRAFT' ), 'opening_hours', 'new hours' ); }
 } );
 add_action( 'template_redirect', static function () { header( 'Vary: Accept-Encoding' ); } );
 add_filter( 'template_include', static function () { return __DIR__ . '/template.php'; }, PHP_INT_MAX );
@@ -51,12 +68,12 @@ require getenv( 'ORCHARD_WP' ) . '/wp-blog-header.php';
 template = '<html><head><title>Fixture</title></head><body><img src="/apple.png"></html>'
 
 
-def response(script, case, uri="/"):
+def response(script, case, uri="/", extra=None):
     env = dict(os.environ, REDIRECT_STATUS="200", REQUEST_METHOD="GET", REQUEST_URI=uri, QUERY_STRING=uri.partition("?")[2],
                SCRIPT_NAME="/index.php", SCRIPT_FILENAME=str(script), DOCUMENT_ROOT=str(site),
                HTTP_HOST="orchard.invalid", SERVER_NAME="orchard.invalid", SERVER_PORT="443",
                HTTPS="on", HTTP_ACCEPT="text/html", HTTP_USER_AGENT=ua, SERVER_PROTOCOL="HTTP/1.1",
-               ORCHARD_WP=str(site), ORCHARD_CASE=case)
+               ORCHARD_WP=str(site), ORCHARD_CASE=case, **(extra or {}))
     result = subprocess.run(["php-cgi"], env=env, stdout=subprocess.PIPE, check=True)
     headers, body = result.stdout.split(b"\r\n\r\n", 1)
     return BytesParser().parsebytes(headers), body
@@ -126,9 +143,52 @@ with tempfile.TemporaryDirectory() as work:
         assert headers["Cache-Control"] == "private, max-age=60"
         assert b'data-orchard-src="/apple.png"' in body
         assert body.count(b"video.js") == 1 and body.index(b"video.js") < body.index(b"</html>")
+    proxy = {"HTTP_X_FORWARDED_FOR": "203.0.113.7", "HTTP_X_FORWARDED_PROTO": "https", "HTTP_X_FORWARDED_PORT": "443", "HTTP_X_REAL_IP": "203.0.113.7",
+             "HTTP_CF_CONNECTING_IP": "203.0.113.7", "HTTP_CF_RAY": "8f0000000000abcd-YYZ", "HTTP_VIA": "1.1 proxy",
+             "HTTP_CF_VISITOR": '{"scheme":"https"}'}
+    headers, _ = response(script, "early", extra=proxy)
+    assert headers["X-Orchard-Cache"] == "EARLY-HIT", headers
+    for forwarded in ({"HTTP_X_FORWARDED_PROTO": "http"}, {"HTTP_X_FORWARDED_PROTO": "https, http"},
+                      {"HTTP_CF_VISITOR": '{"scheme":"http"}'}, {"HTTP_CF_VISITOR": "https"},
+                      {"HTTP_X_FORWARDED_PORT": "8443"}, {"HTTP_X_FORWARDED_PORT": "443, 8443"}):
+        headers, _ = response(script, "early", extra=forwarded)
+        assert headers["X-Orchard-Cache"] != "EARLY-HIT", (forwarded, headers)
+    for signal in ("HTTP_DNT", "HTTP_SEC_GPC"):
+        headers, _ = response(script, "early", extra={signal: "1"})
+        assert headers["X-Orchard-Cache"] != "EARLY-HIT" and headers["X-Fixture-Consent"] == "declined", (signal, headers)
+    headers, _ = response(script, "early", extra={"HTTP_X_FIXTURE_UNKNOWN": "1"})
+    assert headers["X-Orchard-Cache"] == "HIT", headers
     headers, body = response(script, "status")
     assert headers["Status"].startswith("503") and body == b"Maintenance window", (headers, body[:180])
     Path(work, 'template.php').write_text('<html><head></head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
     headers, body = response(script, 'profile')
     assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
-print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag and maintenance status.")
+    record = wp('echo wp_insert_post(array("post_type" => "orchard_internal", "post_title" => "Featured record", "post_status" => "publish"));')
+    os.environ["ORCHARD_RECORD"] = record
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: Accept-ENCODING'))
+    Path(work, 'template.php').write_text(template.replace('<img', '<p>matches:<?php echo (int) $GLOBALS["wp_query"]->found_posts; ?></p><img'))
+    for state, count in (('MISS', b'0'), ('HIT', b'0')):
+        headers, body = response(script, 'listing')
+        assert headers['X-Orchard-Cache'] == state and b'<p>matches:' + count + b'</p>' in body, (state, headers, body[:300])
+    wp(f'update_post_meta({record}, "orchard_featured", "yes");')
+    headers, body = response(script, 'listing')
+    assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>matches:1</p>' in body, ('An empty listing missed its first match', headers, body[:300])
+    wp(f'delete_post_meta({record}, "orchard_featured");')
+    headers, body = response(script, 'overlap')
+    assert b'<p>matches:0</p>' in body, (headers, body[:300])
+    headers, body = response(script, 'listing')
+    assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>matches:1</p>' in body, ('A render overlapping the write was cached', headers, body[:300])
+    wp(f'wp_delete_post({record}, true);')
+    draft = wp('echo wp_insert_post(array("post_title" => "Draft hours", "post_status" => "draft"));')
+    os.environ["ORCHARD_DRAFT"] = draft
+    wp(f'update_post_meta({draft}, "opening_hours", "old hours");')
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: aCCEPT-encoding'))
+    Path(work, 'template.php').write_text(template.replace('<img', '<p><?php echo esc_html( $GLOBALS["orchard_fixture_hours"] ); ?></p><img'))
+    headers, body = response(script, 'draft-overlap')
+    assert b'<p>old hours</p>' in body, (headers, body[:300])
+    headers, body = response(script, 'draft-read')
+    assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>new hours</p>' in body, ('A render that read a draft field before an edit was cached', headers, body[:300])
+    headers, body = response(script, 'draft-read')
+    assert headers['X-Orchard-Cache'] == 'HIT' and b'<p>new hours</p>' in body, (headers, body[:300])
+    wp(f'wp_delete_post({draft}, true);')
+print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag, maintenance status and metadata listings.")

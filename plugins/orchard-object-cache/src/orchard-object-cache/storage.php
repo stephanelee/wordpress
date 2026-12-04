@@ -16,10 +16,13 @@ final class Orchard_Object_Store {
 	private $strings = array();
 	private $singles = 0;
 	private $stage   = '';
+	private $signing_key;
 	private $dispatched = false;
 	// The release test checks this against cache.lua. Redis normally has the script.
 	private const SCRIPT_SHA = 'a25217c60103307214227dac012346de954caac3';
 	private $generations = array();
+	private const CLAIMED = ':recovering';
+	private $unrecorded  = false;
 	public $error        = '';
 	public $calls        = 0;
 	public $micros       = 0;
@@ -38,6 +41,13 @@ final class Orchard_Object_Store {
 			'read_connection' => false,
 		);
 		$this->recovery_option = $automatic ? 'orchard_object_cache_recovery_auto' : 'orchard_object_cache_recovery_' . hash( 'sha256', (string) $namespace );
+		if ( array_key_exists( 'signing_key', $this->config ) ) {
+			if ( ! is_string( $this->config['signing_key'] ) || '' === $this->config['signing_key'] ) {
+				$this->error = 'Invalid Redis signing key. Set signing_key to a non-empty string or remove it.';
+				return;
+			}
+			$this->signing_key = $this->config['signing_key'];
+		}
 		if ( null === $namespace ) {
 			$this->error = 'The cache installation identity is unavailable.';
 			return;
@@ -58,51 +68,129 @@ final class Orchard_Object_Store {
 		$this->recovery_option = null;
 	}
 
-	// Use SQL directly: the option API itself calls the object cache.
 	public function mark_unconfirmed(): void {
 		global $wpdb;
 		if ( null === $this->recovery_option ) {
 			return;
 		}
-		// A fresh token for each failure prevents a concurrent recovery from acknowledging a later write.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$recorded = $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option,
-			'option_value' => bin2hex( random_bytes( 16 ) ), 'autoload' => 'no' ) );
-		if ( false === $recorded ) {
-			$this->fail( new Orchard_Object_Store_Failure( 'Cache recovery could not be recorded. Flush the object cache after database access is restored.' ) );
+		if ( ! self::is_unclaimed_marker( $this->read_marker( $this->claim_option() ) ) ) {
+			$this->record_unconfirmed();
 		}
+	}
+
+	private function claim_option(): string {
+		return $this->recovery_option . '_claim';
+	}
+
+	private function read_marker( string $option ) {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$marker = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $option ) );
+		return $wpdb->last_error ? false : $marker;
+	}
+
+	private static function is_unclaimed_marker( $marker ): bool {
+		return is_string( $marker ) && '' !== $marker && false === strpos( $marker, self::CLAIMED );
+	}
+
+	public function finish_unconfirmed(): void {
+		if ( $this->unrecorded && null !== $this->recovery_option ) {
+			$this->record_unconfirmed();
+		}
+	}
+
+	private function record_unconfirmed(): void {
+		$recorded = $this->publish_marker( bin2hex( random_bytes( 16 ) ) );
+		if ( ! $recorded ) {
+			if ( ! $this->unrecorded ) {
+				register_shutdown_function( array( $this, 'finish_unconfirmed' ) );
+			}
+			$this->unrecorded = true;
+			$this->fail( new Orchard_Object_Store_Failure( 'Cache recovery could not be recorded. Flush the object cache after database access is restored.' ) );
+			return;
+		}
+		$this->unrecorded = false;
+	}
+
+	private function publish_marker( string $token ): bool {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return false !== $wpdb->query( $wpdb->prepare( "REPLACE INTO {$wpdb->base_prefix}options (option_name, option_value, autoload) VALUES (%s, %s, 'no'), (%s, %s, 'no')",
+			$this->claim_option(), $token, $this->recovery_option, $token ) );
 	}
 
 	private function recover( $client ): void {
 		global $wpdb;
-		$table = $wpdb->base_prefix . 'options';
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Read the shared marker before allowing any Redis reads.
-		$token = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
-		if ( $wpdb->last_error ) {
+		$legacy = $this->read_marker( $this->recovery_option );
+		$marker = $this->read_marker( $this->claim_option() );
+		if ( false === $legacy || false === $marker ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
-		if ( null === $token ) {
+		$claimed = null === $marker ? null : $this->claim_marker( $marker, str_replace( self::CLAIMED, '', $marker ) . self::CLAIMED );
+		if ( null === $legacy && null === $claimed ) {
 			return;
 		}
 		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
-		$script = "if redis.call('EXISTS', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1]); redis.call('SET', KEYS[2], '1', 'EX', 86400) end return 1";
-		if ( 1 !== $client->eval( $script, array( $this->root, $this->root . ':recovered:' . $token ), 2 ) ) {
+		$script = "local fresh = false for i = 2, #KEYS do if redis.call('EXISTS', KEYS[i]) == 0 then fresh = true end end " .
+			"if fresh then redis.call('UNLINK', KEYS[1]) end " .
+			"for i = 2, #KEYS do redis.call('SET', KEYS[i], '1', 'EX', 86400) end return 1";
+		$keys   = array_merge( array( $this->root ), $this->acknowledgements( $legacy, $claimed ) );
+		if ( 1 !== $client->eval( $script, $keys, count( $keys ) ) ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
+		$this->retire_marker( $this->claim_option(), $claimed );
+		$this->retire_marker( $this->recovery_option, $legacy );
+	}
+
+	private function acknowledgements( ?string $legacy, ?string $claimed ): array {
+		$tokens = array();
+		if ( null !== $legacy ) {
+			$tokens[] = $legacy;
+		}
+		if ( null !== $claimed ) {
+			$tokens[] = str_replace( self::CLAIMED, '', $claimed );
+		}
+		$keys = array();
+		foreach ( array_unique( $tokens ) as $token ) {
+			$keys[] = $this->root . ':recovered:v2:' . $token;
+		}
+		return $keys;
+	}
+
+	private function retire_marker( string $option, ?string $value ): void {
+		global $wpdb;
+		if ( null === $value ) {
+			return;
 		}
 		// If a new failure raced with us, leave it pending and bypass Redis for this request.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		$removed = $wpdb->delete( $table, array( 'option_name' => $this->recovery_option, 'option_value' => $token ) );
-		if ( 0 === $removed ) {
-			// Another worker may already have acknowledged this exact marker.
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
-			if ( null === $pending && ! $wpdb->last_error ) {
-				return;
-			}
+		$removed = $wpdb->delete( $wpdb->base_prefix . 'options', array( 'option_name' => $option, 'option_value' => $value ) );
+		if ( 0 === $removed && null === $this->read_marker( $option ) ) {
+			return;
 		}
 		if ( 1 !== $removed ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
+	}
+
+	private function claim_marker( string $marker, string $claimed ): ?string {
+		global $wpdb;
+		if ( $marker === $claimed ) {
+			return $claimed;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$updated = $wpdb->update( $wpdb->base_prefix . 'options', array( 'option_value' => $claimed ), array( 'option_name' => $this->claim_option(), 'option_value' => $marker ) );
+		if ( 1 === $updated ) {
+			return $claimed;
+		}
+		$current = $this->read_marker( $this->claim_option() );
+		if ( null === $current ) {
+			return null;
+		}
+		if ( $current !== $claimed ) {
+			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
+		return $claimed;
 	}
 
 	private function connect() {
@@ -148,6 +236,17 @@ final class Orchard_Object_Store {
 		}
 		$this->recover( $client );
 		$this->redis  = $client;
+	}
+
+	public function signature( string $scope, string $key, string $payload ): ?string {
+		if ( null === $this->signing_key ) {
+			return null;
+		}
+		$message = '';
+		foreach ( array( (string) $this->root, $scope, $key, $payload ) as $part ) {
+			$message .= pack( 'N', strlen( $part ) ) . $part;
+		}
+		return hash_hmac( 'sha256', $message, $this->signing_key, true );
 	}
 
 	// Bind uninstall permission to the endpoint, database and namespace used by the installer.

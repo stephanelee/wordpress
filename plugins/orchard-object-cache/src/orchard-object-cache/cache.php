@@ -58,7 +58,24 @@ final class Orchard_Object_Cache {
 	}
 
 	// The NUL prefix cannot start a legacy PHP-serialized value.
-	private function encode( array $entry ): string {
+	private function encode( array $entry, string $scope, $key ): string {
+		$wire = $this->encode_payload( $entry );
+		$mac  = $this->store->signature( $scope, (string) $key, $wire );
+		return null === $mac ? $wire : "\x00OCS1" . $mac . $wire;
+	}
+
+	private function verified_payload( string $wire, string $scope, $key ): ?string {
+		$marked  = str_starts_with( $wire, "\x00OCS1" );
+		$signed  = $marked && strlen( $wire ) >= 37;
+		$payload = $signed ? substr( $wire, 37 ) : $wire;
+		$mac     = $this->store->signature( $scope, (string) $key, $payload );
+		if ( null === $mac ) {
+			return $marked ? null : $wire;
+		}
+		return $signed && hash_equals( $mac, substr( $wire, 5, 32 ) ) ? $payload : null;
+	}
+
+	private function encode_payload( array $entry ): string {
 		$plain = serialize( $entry );
 		$size  = strlen( $plain );
 		if ( ! $this->compress || $size < 1024 || $size > 8388608 ) {
@@ -74,7 +91,11 @@ final class Orchard_Object_Cache {
 		return $wire;
 	}
 
-	private function decode( string $wire ): ?array {
+	private function decode( string $wire, string $scope, $key ): ?array {
+		$wire = $this->verified_payload( $wire, $scope, $key );
+		if ( null === $wire ) {
+			return null;
+		}
 		if ( str_starts_with( $wire, "\x00OCZ1" ) ) {
 			$wire = function_exists( 'gzuncompress' ) ? @gzuncompress( substr( $wire, 5 ), 8388608 ) : false;
 			if ( false === $wire ) {
@@ -93,7 +114,7 @@ final class Orchard_Object_Cache {
 	}
 
 	private function read_entry( $scope, $key, string $wire ): ?array {
-		$entry = $this->decode( $wire );
+		$entry = $this->decode( $wire, $scope, $key );
 		if ( null === $entry ) {
 			$this->store->run( 'discard', $scope, array( $key, $wire ) );
 		}
@@ -404,7 +425,7 @@ final class Orchard_Object_Cache {
 				$entry = array( \is_object( $value ) ? clone $value : $value, $until );
 				if ( $persistent ) {
 					try {
-						$encoded = $this->encode( $entry );
+						$encoded = $this->encode( $entry, $scope, $key );
 					} catch ( \Throwable $e ) {
 						continue;
 					}
@@ -473,7 +494,7 @@ final class Orchard_Object_Cache {
 		$entry = array( \is_object( $data ) ? clone $data : $data, $until );
 		if ( ! isset( $this->volatile[ $group ] ) ) {
 			try {
-				$raw = $this->encode( $entry );
+				$raw = $this->encode( $entry, $scope, $key );
 			} catch ( \Throwable $error ) {
 				return false;
 			}
@@ -559,7 +580,7 @@ final class Orchard_Object_Cache {
 			}
 			$entry[0] = \max( 0, ( is_numeric( $entry[0] ) ? $entry[0] : 0 ) + $offset );
 			if ( $raw !== null ) {
-				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry ), $entry[1] ) );
+				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry, $scope, $key ), $entry[1] ) );
 				if ( $reply === null ) {
 					if ( $this->store->may_have_applied() ) {
 						$this->store->mark_unconfirmed();

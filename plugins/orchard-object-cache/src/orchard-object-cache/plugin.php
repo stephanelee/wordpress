@@ -85,6 +85,27 @@ final class Orchard_Object_Plugin {
 		}
 	}
 
+	public static function remove_recorded_namespace( ?Orchard_Object_Store $store = null ): string {
+		$target = get_site_option( 'orchard_object_cache_uninstall_target' );
+		if ( ! $target ) {
+			return 'none';
+		}
+		$store   = $store ?? make_store();
+		$current = $store->target_id();
+		if ( '' === $current ) {
+			return 'unavailable';
+		}
+		if ( $current !== $target ) {
+			delete_site_option( 'orchard_object_cache_uninstall_target' );
+			return 'changed';
+		}
+		if ( ! $store->remove_namespace() ) {
+			return 'failed';
+		}
+		delete_site_option( 'orchard_object_cache_uninstall_target' );
+		return 'removed';
+	}
+
 	public static function disable() {
 		wp_clear_scheduled_hook( 'orchard_object_cache_sweep' );
 		if ( ! self::owns() ) {
@@ -130,6 +151,7 @@ final class Orchard_Object_Plugin {
 			'Redis socket write failed.' => __( 'Redis socket write failed.', 'orchard-object-cache' ),
 			'TLS connection failed. Check the hostname, CA and port.' => __( 'TLS connection failed. Check the hostname, CA and port.', 'orchard-object-cache' ),
 			'The Redis write/read/delete check failed.' => __( 'The Redis write/read/delete check failed.', 'orchard-object-cache' ),
+			'Invalid Redis signing key. Set signing_key to a non-empty string or remove it.' => __( 'Invalid Redis signing key. Set signing_key to a non-empty string or remove it.', 'orchard-object-cache' ),
 			'Redis rejected the cache script because the endpoint is a Redis Cluster or a proxy that requires declared keys. Use a standalone Redis server.' => __( 'Redis rejected the cache script because the endpoint is a Redis Cluster or a proxy that requires declared keys. Use a standalone Redis server.', 'orchard-object-cache' ),
 			default => $error,
 		};
