@@ -195,6 +195,37 @@ orchard_test_expect( orchard_test_epoch() === $epoch && get_option( 'orchard_pag
 	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $unrelated ) ), 'Profile edit queued a full or unrelated purge' );
 remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
 
+// Metadata on posts that can't appear publicly leaves the cache alone. Public metadata
+// keeps its serial out of autoload and doesn't re-queue unrelated recent pages.
+global $wpdb;
+$draft = orchard_test_post( 'post', 'draft' );
+$serial = get_option( 'orchard_pc_meta_serial' );
+$epoch = orchard_test_epoch();
+update_post_meta( $draft, '_price', '9.00' );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) === $serial && orchard_test_epoch() === $epoch &&
+	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', get_permalink( $draft ) ) ), 'Draft metadata invalidated public pages' );
+wp_delete_post( $draft, true );
+$enable_preload = static function ( $settings ) { $settings['preload'] = 1; $settings['recent_warm'] = 1; return $settings; };
+add_filter( 'option_orchard_page_cache_settings', $enable_preload );
+$recent_url = home_url( '/recent-landing/' );
+update_option( 'orchard_pc_recent', array( $recent_url => time() ), true );
+update_post_meta( $article, '_price', '4.25' );
+remove_filter( 'option_orchard_page_cache_settings', $enable_preload );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) !== $serial, 'Public metadata left the serial unchanged' );
+orchard_test_expect( in_array( $wpdb->get_var( "SELECT autoload FROM $wpdb->options WHERE option_name = 'orchard_pc_meta_serial'" ), array( 'no', 'off' ), true ), 'Metadata serial is autoloaded' );
+orchard_test_expect( ! orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $recent_url ) ), 'Metadata change re-queued an unrelated recent page' );
+orchard_test_expect( (bool) orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $url ) ), 'Metadata change did not warm its post' );
+delete_option( 'orchard_pc_recent' );
+
+// A purge queued for another URL doesn't hold back this URL's edge header.
+$context = array( 'url' => $url, 'epoch' => orchard_test_epoch(), 'rev' => orchard_page_cache_revision( $url ) );
+$wpdb->delete( $wpdb->prefix . 'orchard_pc_index', array( 'option_name' => orchard_page_cache_job_name( 'purge', $url ) ) );
+update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted', '' ), false );
+orchard_page_cache_queue( 'purge', $unrelated );
+orchard_test_expect( orchard_page_cache_context_current( $context, true ), 'An unrelated purge blocked edge caching' );
+orchard_page_cache_queue( 'purge', $url );
+orchard_test_expect( ! orchard_page_cache_context_current( $context, true ), 'A pending purge for this URL allowed edge caching' );
+
 global $wpdb;
 $option_count = static function () use ( $wpdb ) {
 	return (int) $wpdb->get_var( "SELECT COUNT(*) FROM $wpdb->options" );
