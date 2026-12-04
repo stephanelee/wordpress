@@ -60,7 +60,7 @@ try {
 } finally {
     wp_delete_post($parent, true);
 }
-$config = Orchard\ObjectCache\settings();
+$config = ['read_connection' => true] + Orchard\ObjectCache\settings();
 $prefix = bin2hex(random_bytes(12));
 $client = static function ($namespace, $settings = null) use ($config) {
     return new Cache(new Store($settings ?? $config, $namespace), true, 1);
@@ -523,14 +523,28 @@ $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
 $saved_target = get_site_option('orchard_object_cache_uninstall_target');
+$neighbor = new Cache(Orchard\ObjectCache\make_store(), true, 1);
 try {
-    update_site_option('orchard_object_cache_uninstall_target', 'target-from-an-older-configuration');
-    $remember = new ReflectionMethod(Plugin::class, 'remember_current_namespace');
+    $neighbor->set('opening-hours', 'neighbor data', 'neighbor', 600);
+    update_site_option('orchard_object_cache_uninstall_target', 'target-of-the-namespace-this-installation-used');
+    $remember = new ReflectionMethod(Plugin::class, 'remember_namespace');
     if (PHP_VERSION_ID < 80100) { $remember->setAccessible(true); }
     $remember->invoke(null);
-    $check(Orchard\ObjectCache\make_store()->target_id(), get_site_option('orchard_object_cache_uninstall_target'));
+    $check('target-of-the-namespace-this-installation-used', get_site_option('orchard_object_cache_uninstall_target'));
+    $check('changed', Plugin::remove_recorded_namespace());
+    $check('neighbor data', $neighbor->get('opening-hours', 'neighbor', true));
+    $check(false, get_site_option('orchard_object_cache_uninstall_target'));
 } finally {
+    $neighbor->delete('opening-hours', 'neighbor');
     false === $saved_target ? delete_site_option('orchard_object_cache_uninstall_target') : update_site_option('orchard_object_cache_uninstall_target', $saved_target);
 }
+$socket_property = new ReflectionProperty(Store::class, 'socket');
+if (PHP_VERSION_ID < 80100) { $socket_property->setAccessible(true); }
+$single_connection_store = new Store(Orchard\ObjectCache\settings(), $prefix);
+$single_connection = new Cache($single_connection_store, true, 1);
+$single_connection->set_multiple(array_fill(0, 20, 'value'), 'one-connection', 60);
+$single_connection->flush_runtime();
+for ($i = 0; $i < 20; ++$i) { $check('value', $single_connection->get($i, 'one-connection', true)); }
+$check(null, $socket_property->getValue($single_connection_store));
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
