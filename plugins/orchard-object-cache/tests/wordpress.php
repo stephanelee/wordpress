@@ -1,5 +1,5 @@
 <?php
-// wp eval-file /path/to/tests/wordpress.php on a disposable site with Orchard active.
+// wp eval-file /path/to/tests/wordpress.php on a disposable site with Orchard Object Cache active.
 use Orchard\ObjectCache\Cache;
 use Orchard\ObjectCache\Store;
 use Orchard\ObjectCache\Plugin;
@@ -31,7 +31,7 @@ try {
 }
 
 // Core compares the proposed save to the latest regular revision, including legacy revision names.
-$parent = wp_insert_post(['post_type'=>'post', 'post_status'=>'publish', 'post_title'=>'Orchard revision test'], true);
+$parent = wp_insert_post(['post_type'=>'post', 'post_status'=>'publish', 'post_title'=>'Orchard Object Cache revision test'], true);
 $check(false, is_wp_error($parent));
 try {
     $regular = _wp_put_post_revision($parent);

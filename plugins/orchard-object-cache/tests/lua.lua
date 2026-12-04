@@ -306,7 +306,7 @@ end
 for i=start_cleanup+1,#commands do assert(commands[i][1] ~= "HGETALL") end
 for _, key in ipairs(keep) do equal("value",db[key]) end
 for _, key in ipairs(remove) do equal(nil,db[key]) end
-equal("Orchard flush inventory expired",script().err)
+equal("Orchard Object Cache flush inventory expired",script().err)
 ARGV[2] = old; equal("0",script()[1])
 sweepPage = {}; equal("0",script()[1])
 -- Exercise the absolute-deadline paths, including the documented older ACL.

@@ -1,7 +1,7 @@
 <?php
 /**
  * Orchard Object Cache drop-in for wp-content/object-cache.php.
- * Description: Loads the Orchard persistent object cache during WordPress bootstrap.
+ * Description: Loads Orchard Object Cache during WordPress bootstrap.
  */
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;

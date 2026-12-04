@@ -98,7 +98,7 @@ function orchard_object_cache_flush_form() {
 	if ( 'done' === $status ) {
 		echo '<div class="notice notice-success"><p>' . esc_html__( 'Object cache flushed.', 'orchard-object-cache' ) . '</p></div>';
 	} elseif ( 'failed' === $status ) {
-		echo '<div class="notice notice-error"><p>' . esc_html__( 'Orchard could not flush the object cache. Check the drop-in and Redis connection.', 'orchard-object-cache' ) . '</p></div>';
+		echo '<div class="notice notice-error"><p>' . esc_html__( 'Orchard Object Cache could not flush cached objects. Check the drop-in and Redis connection.', 'orchard-object-cache' ) . '</p></div>';
 	}
 	if ( ! Plugin::active() ) {
 		return;

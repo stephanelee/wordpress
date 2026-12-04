@@ -12,7 +12,7 @@ We recommend Cloudflare CDN with Orchard Page Cache to serve public assets and e
 
 Requires single-site WordPress 6.5+ and PHP 7.4+.
 
-1. [Download Orchard Page Cache 1.2.13 (ZIP)](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-page-cache/releases/orchard-page-cache-1.2.13.zip).
+1. [Download Orchard Page Cache 1.2.18 (ZIP)](plugins/orchard-page-cache/releases/orchard-page-cache-1.2.18.zip).
 2. In WordPress, open **Plugins → Add Plugin → Upload Plugin**, select the ZIP, click **Install Now**, then **Activate Plugin**.
 3. Open **Settings → Orchard Page Cache** to configure caching and check Cloudflare status.
 
@@ -28,6 +28,6 @@ Request the same public page twice directly from the origin, using a normal GET 
 
 Orchard Object Cache stores WordPress objects in Redis between requests. It supports URL-aware prefetching, optional compression, and hourly performance metrics and site-wide Redis memory usage in Settings.
 
-Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+, and a standalone Redis 6.0+ server. Configure the Redis connection before activating the plugin.
+Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+, and a standalone Redis 6.0+ server. Orchard Object Cache connects to `127.0.0.1:6379`, database `0`, by default. Set `ORCHARD_REDIS` if your host uses different connection details.
 
-[Download Orchard Object Cache 1.3.13 (ZIP)](https://github.com/stephanelee/wordpress/raw/refs/heads/main/plugins/orchard-object-cache/releases/orchard-object-cache-1.3.13.zip) · [Installation and settings guide](plugins/orchard-object-cache/src/orchard-object-cache/docs/operations.md)
+[Download Orchard Object Cache 1.3.15 (ZIP)](plugins/orchard-object-cache/releases/orchard-object-cache-1.3.15.zip) · [Installation and settings guide](plugins/orchard-object-cache/src/orchard-object-cache/docs/operations.md)

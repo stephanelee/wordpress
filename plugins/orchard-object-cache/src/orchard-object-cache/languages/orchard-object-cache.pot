@@ -9,14 +9,14 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "POT-Creation-Date: 2026-12-04T00:42:31+00:00\n"
-"Project-Id-Version: Orchard Object Cache 1.3.14\n"
+"Project-Id-Version: Orchard Object Cache 1.3.15\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/orchard-object-cache\n"
 "X-Domain: orchard-object-cache\n"
 "X-Generator: WP-CLI 3.0.1\n"
 
 #. Plugin Name of the plugin
 #: orchard-object-cache.php:3
-#: plugin.php:191
+#: plugin.php:196
 #: settings.php:51
 #: settings.php:56
 #: settings.php:68
@@ -39,251 +39,251 @@ msgstr ""
 msgid "Cache hits: %1$s · Misses: %2$s"
 msgstr ""
 
-#: plugin.php:29
-msgid "Another object-cache.php drop-in is installed. Disable it using its own plugin before activating Orchard."
-msgstr ""
-
-#: plugin.php:32
-msgid "File modifications are disabled. Install the Orchard object-cache.php drop-in using your deployment process."
+#: plugin.php:34
+msgid "Another object-cache.php drop-in is installed. Disable it using its own plugin before activating Orchard Object Cache."
 msgstr ""
 
 #: plugin.php:37
-msgid "Orchard could not enable persistent caching."
+msgid "File modifications are disabled. Install the object-cache.php drop-in for Orchard Object Cache using your deployment process."
 msgstr ""
 
-#: plugin.php:50
-msgid "Could not install the Orchard drop-in. Check wp-content permissions and hard-link support."
+#: plugin.php:42
+msgid "Orchard Object Cache could not enable persistent caching."
 msgstr ""
 
-#: plugin.php:59
-msgid "File modifications are disabled. Remove the Orchard object-cache.php drop-in using your deployment process."
+#: plugin.php:55
+msgid "Could not install the Orchard Object Cache drop-in. Check wp-content permissions and hard-link support."
 msgstr ""
 
-#: plugin.php:63
-msgid "Could not remove the Orchard drop-in. Check wp-content permissions."
+#: plugin.php:64
+msgid "File modifications are disabled. Remove the object-cache.php drop-in for Orchard Object Cache using your deployment process."
 msgstr ""
 
-#: plugin.php:128
-msgid "Incomplete Redis reply."
-msgstr ""
-
-#: plugin.php:129
-msgid "Invalid Redis bulk header."
-msgstr ""
-
-#: plugin.php:130
-msgid "Invalid Redis bulk reply."
-msgstr ""
-
-#: plugin.php:131
-msgid "Invalid Redis bulk terminator."
-msgstr ""
-
-#: plugin.php:132
-msgid "Invalid Redis connection settings."
+#: plugin.php:68
+msgid "Could not remove the Orchard Object Cache drop-in. Check wp-content permissions."
 msgstr ""
 
 #: plugin.php:133
-msgid "PhpRedis is unavailable."
+msgid "Incomplete Redis reply."
 msgstr ""
 
 #: plugin.php:134
-msgid "Redis authentication failed."
+msgid "Invalid Redis bulk header."
 msgstr ""
 
 #: plugin.php:135
-msgid "Redis authentication failed. Check the ACL user and password."
+msgid "Invalid Redis bulk reply."
 msgstr ""
 
 #: plugin.php:136
-msgid "Redis command failed. Check connectivity, ACLs and memory."
+msgid "Invalid Redis bulk terminator."
 msgstr ""
 
 #: plugin.php:137
-msgid "Redis command failed. Check endpoint, ACLs and memory."
+msgid "Invalid Redis connection settings."
 msgstr ""
 
 #: plugin.php:138
-msgid "Redis command was not acknowledged."
+msgid "PhpRedis is unavailable."
 msgstr ""
 
 #: plugin.php:139
-msgid "Redis configuration error."
+msgid "Redis authentication failed."
 msgstr ""
 
 #: plugin.php:140
-msgid "Redis connection failed."
+msgid "Redis authentication failed. Check the ACL user and password."
 msgstr ""
 
 #: plugin.php:141
-msgid "Redis connection failed. Check the host and port."
+msgid "Redis command failed. Check connectivity, ACLs and memory."
 msgstr ""
 
 #: plugin.php:142
-msgid "Redis contents unavailable. Check the connection and viewer ACL permissions."
+msgid "Redis command failed. Check endpoint, ACLs and memory."
 msgstr ""
 
 #: plugin.php:143
-msgid "Redis database selection failed."
+msgid "Redis command was not acknowledged."
 msgstr ""
 
 #: plugin.php:144
-msgid "Redis socket write failed."
+msgid "Redis configuration error."
 msgstr ""
 
 #: plugin.php:145
-msgid "TLS connection failed. Check the hostname, CA and port."
+msgid "Redis connection failed."
 msgstr ""
 
 #: plugin.php:146
-msgid "The Redis write/read/delete check failed."
+msgid "Redis connection failed. Check the host and port."
 msgstr ""
 
 #: plugin.php:147
+msgid "Redis contents unavailable. Check the connection and viewer ACL permissions."
+msgstr ""
+
+#: plugin.php:148
+msgid "Redis database selection failed."
+msgstr ""
+
+#: plugin.php:149
+msgid "Redis socket write failed."
+msgstr ""
+
+#: plugin.php:150
+msgid "TLS connection failed. Check the hostname, CA and port."
+msgstr ""
+
+#: plugin.php:151
+msgid "The Redis write/read/delete check failed."
+msgstr ""
+
+#: plugin.php:152
 msgid "This key belongs to another cache namespace."
 msgstr ""
 
-#: plugin.php:154
+#: plugin.php:159
 #: settings.php:62
 #: settings.php:177
 msgid "Status"
 msgstr ""
 
-#: plugin.php:155
+#: plugin.php:160
 #: settings.php:132
 msgid "Requests"
 msgstr ""
 
-#: plugin.php:156
+#: plugin.php:161
 msgid "URL prefetch hits"
 msgstr ""
 
-#: plugin.php:157
+#: plugin.php:162
 msgid "Objects prefetched by URL"
 msgstr ""
 
-#: plugin.php:158
+#: plugin.php:163
 msgid "Compressed encodings"
 msgstr ""
 
-#: plugin.php:159
+#: plugin.php:164
 msgid "Encoded bytes saved"
 msgstr ""
 
-#: plugin.php:160
+#: plugin.php:165
 msgid "Local hits"
 msgstr ""
 
-#: plugin.php:161
+#: plugin.php:166
 msgid "Redis hits"
 msgstr ""
 
-#: plugin.php:162
+#: plugin.php:167
 msgid "Misses"
 msgstr ""
 
-#: plugin.php:163
+#: plugin.php:168
 msgid "Prefetched objects"
 msgstr ""
 
-#: plugin.php:164
+#: plugin.php:169
 msgid "Read-ahead hits"
 msgstr ""
 
-#: plugin.php:165
+#: plugin.php:170
 msgid "Redis calls"
 msgstr ""
 
-#: plugin.php:166
+#: plugin.php:171
 msgid "Redis time (µs)"
 msgstr ""
 
-#: plugin.php:167
+#: plugin.php:172
 #: settings.php:136
 msgid "Requests ≥20 ms in Redis"
 msgstr ""
 
-#: plugin.php:168
+#: plugin.php:173
 msgid "Front end requests"
 msgstr ""
 
-#: plugin.php:169
+#: plugin.php:174
 msgid "Front end Redis time (µs)"
 msgstr ""
 
-#: plugin.php:170
+#: plugin.php:175
 msgid "Admin requests"
 msgstr ""
 
-#: plugin.php:171
+#: plugin.php:176
 msgid "Admin Redis time (µs)"
 msgstr ""
 
-#: plugin.php:172
+#: plugin.php:177
 msgid "AJAX requests"
 msgstr ""
 
-#: plugin.php:173
+#: plugin.php:178
 msgid "AJAX Redis time (µs)"
 msgstr ""
 
-#: plugin.php:174
+#: plugin.php:179
 msgid "Cron requests"
 msgstr ""
 
-#: plugin.php:175
+#: plugin.php:180
 msgid "Cron Redis time (µs)"
 msgstr ""
 
-#: plugin.php:176
+#: plugin.php:181
 msgid "WP-CLI requests"
 msgstr ""
 
-#: plugin.php:177
+#: plugin.php:182
 msgid "WP-CLI Redis time (µs)"
 msgstr ""
 
-#: plugin.php:178
+#: plugin.php:183
 msgid "REST API requests"
 msgstr ""
 
-#: plugin.php:179
+#: plugin.php:184
 msgid "REST API Redis time (µs)"
 msgstr ""
 
-#: plugin.php:186
-msgid "The Orchard object-cache.php drop-in is inactive."
+#: plugin.php:191
+msgid "The object-cache.php drop-in for Orchard Object Cache is inactive."
 msgstr ""
 
-#: plugin.php:201
-msgid "Orchard can write, read and delete persistent objects"
+#: plugin.php:206
+msgid "Orchard Object Cache can write, read and delete persistent objects"
 msgstr ""
 
-#: plugin.php:204
+#: plugin.php:209
 msgid "Performance"
 msgstr ""
 
-#: plugin.php:207
+#: plugin.php:212
 msgid "The Redis round trip succeeded."
 msgstr ""
 
-#: plugin.php:215
+#: plugin.php:220
 msgid "Redis analytics unavailable"
 msgstr ""
 
-#: plugin.php:222
+#: plugin.php:227
 msgid "Orchard Object Cache (current UTC hour)"
 msgstr ""
 
-#: plugin.php:294
-msgid "Orchard Redis write/read/delete check passed."
+#: plugin.php:299
+msgid "Orchard Object Cache passed the Redis write/read/delete check."
 msgstr ""
 
-#: plugin.php:300
-msgid "Orchard drop-in is inactive."
+#: plugin.php:305
+msgid "Orchard Object Cache drop-in is inactive."
 msgstr ""
 
-#: plugin.php:304
+#: plugin.php:309
 msgid "Redis analytics unavailable. Run wp orchard-cache health."
 msgstr ""
 
@@ -310,7 +310,7 @@ msgid "Object cache flushed."
 msgstr ""
 
 #: settings.php:101
-msgid "Orchard could not flush the object cache. Check the drop-in and Redis connection."
+msgid "Orchard Object Cache could not flush cached objects. Check the drop-in and Redis connection."
 msgstr ""
 
 #: settings.php:109

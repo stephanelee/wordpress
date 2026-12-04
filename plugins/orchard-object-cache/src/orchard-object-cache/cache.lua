@@ -37,7 +37,7 @@ end
 if op == 'collect' or op == 'protect' or op == 'sweep' then
     local scratch = root .. ':cleanup:' .. (ARGV[5] or '')
     if scope == '' and redis.call('EXPIRE', scratch, 86400) == 0 then
-        return redis.error_reply('Orchard flush inventory expired')
+        return redis.error_reply('Orchard Object Cache flush inventory expired')
     end
     if op == 'protect' then
         local page = redis.call('HSCAN', root, ARGV[4], 'COUNT', 128)

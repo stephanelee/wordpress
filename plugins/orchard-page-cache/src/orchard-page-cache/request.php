@@ -1,7 +1,7 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-const ORCHARD_CACHE_RELEASE = '1.2.17';
+const ORCHARD_CACHE_RELEASE = '1.2.18';
 
 // Only these exact names may share a public page. Functional parameters keep their usual behavior.
 const ORCHARD_CAMPAIGN_NAMES = array(

@@ -1,9 +1,10 @@
 === Orchard Page Cache ===
+Contributors: orchardp
 Tags: page cache, performance, cdn
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.17
+Stable tag: 1.2.18
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -23,9 +24,12 @@ Cloudflare HTML caching is optional and disabled by default. To enable it, confi
 
 == Installation ==
 
+For production sites, we recommend a currently supported PHP release, preferably PHP 8.4 or newer.
+
 1. Disable other full-page cache plugins.
-2. Activate Orchard Page Cache. On servers that ignore .htaccess, deny HTTP access to the cache directory or set ORCHARD_CACHE_DIR to a private path outside the web root. See the included docs/operations.md for configuration and verification.
-3. Open Settings > Orchard Page Cache to configure warming, exclusions and optional integrations.
+2. On servers that ignore .htaccess, deny HTTP access to the cache directory or set ORCHARD_CACHE_DIR to a private path outside the web root before activation. See the included docs/operations.md for configuration and verification.
+3. Activate Orchard Page Cache.
+4. Open Settings > Orchard Page Cache to configure warming, exclusions and optional integrations.
 
 = How do I connect Cloudflare? =
 
@@ -45,6 +49,9 @@ Open the site's private `wp-config.php`. Paste these two lines inside its existi
 In WordPress, open Settings > Orchard Page Cache. Enable **Enable Cloudflare HTML headers and purge on changes**. Select **Manage Orchard Cloudflare cache and campaign rules** only if the token has the rule permissions above. Save the settings. Under Cloudflare CDN, select **Check Cloudflare now**. A `CF-Cache-Status: HIT` confirms that Cloudflare served the public homepage from cache.
 
 == Changelog ==
+
+= 1.2.18 =
+* Include Cloudflare token setup instructions and contributor credit in the directory listing.
 
 = 1.2.17 =
 * Consolidate the release history in readme.txt.

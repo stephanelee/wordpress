@@ -6,7 +6,7 @@ local function owned(key)
     return key == root or key:sub(1, #root + 1) == root .. ':'
 end
 if hash ~= '' and not owned(hash) then
-    return redis.error_reply('Invalid Orchard hash')
+    return redis.error_reply('Invalid Orchard Object Cache hash')
 end
 if hash ~= '' and redis.call('TYPE', hash).ok ~= 'hash' then
     return {'0', 0, {}}
@@ -42,7 +42,7 @@ for batch = 1, 8 do
             end
         end
         if kind then
-            -- Orchard's hash names are short. Only send a clickable name when complete.
+            -- Orchard Object Cache's hash names are short. Only send a clickable name when complete.
             local target = (kind == 'hash' and #name <= 512) and name or ''
             local label = #name > 512 and (name:sub(1,512) .. '…') or name
             rows[#rows + 1] = {label, kind, (value or ''):sub(1, preview), (size or 0) > preview and 1 or 0, target}

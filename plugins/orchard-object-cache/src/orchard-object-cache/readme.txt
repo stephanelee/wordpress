@@ -3,7 +3,7 @@ Contributors: orchardp
 Tags: object cache, redis, performance
 Requires at least: 6.1
 Tested up to: 7.1
-Stable tag: 1.3.14
+Stable tag: 1.3.15
 Requires PHP: 8.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -12,21 +12,24 @@ Keep WordPress objects in Redis across requests, flush individual cache groups, 
 
 == Description ==
 
-Orchard uses the WordPress object-cache API to store reusable objects in a standalone Redis instance that you operate or select. It supports multisite, expiring objects, bulk reads and writes, and optional TLS. The settings page shows cache usage and lets an authorized administrator inspect or flush this installation's cache.
+Orchard Object Cache uses the WordPress object-cache API to store reusable objects in a standalone Redis instance that you operate or select. It supports multisite, expiring objects, bulk reads and writes, and optional TLS. The settings page shows cache usage and lets an authorized administrator inspect or flush this installation's cache.
 
 = Data and privacy =
 
 Activation tests the configured Redis connection, clears this installation's cache namespace, and installs a loader at wp-content/object-cache.php. By default Redis is on the same machine at 127.0.0.1:6379. If you configure a hosted endpoint, WordPress cache keys and values go to that provider. They may include personal or private site data supplied by WordPress, themes, or plugins. Restrict access to trusted applications and use TLS for remote connections. Your provider's terms and retention policies apply.
 
-Orchard sends no telemetry to its developers. Aggregate cache metrics are stored in your Redis instance for 25 hours. Turn them off under Settings → Orchard Object Cache. URL prefetch stores a digest of an eligible public request path and the cache key names used by the page for up to one day. Requests with cookies, authentication, or query strings are excluded. Set `url_prefetch` to false in ORCHARD_REDIS to turn off this feature.
+Orchard Object Cache sends no telemetry to its developers. Aggregate cache metrics are stored in your Redis instance for 25 hours. Turn them off under Settings → Orchard Object Cache. URL prefetch stores a digest of an eligible public request path and the cache key names used by the page for up to one day. Requests with cookies, authentication, or query strings are excluded. Set `url_prefetch` to false in ORCHARD_REDIS to turn off this feature.
 
 == Installation ==
 
-1. Enable the PhpRedis extension (5.3 or later) for PHP and WP-CLI. Provide a writable, standalone Redis server (6.0 or later).
-2. Configure ORCHARD_REDIS in wp-config.php before WordPress loads. For a shared Redis database, use a distinct prefix for each independent installation. The bundled docs/operations.md includes connection, TLS, ACL, and managed-deployment examples.
-3. Disable any existing persistent object cache through its own plugin. WordPress loads one object-cache.php drop-in per installation.
-4. Activate Orchard Object Cache. On multisite, network activate it. Automatic installation requires permission to write and create a hard link in wp-content. For a managed webroot, deploy the bundled drop-in.php as wp-content/object-cache.php.
-5. Open Tools → Site Health or run `wp orchard-cache health` in a fresh process to check the connection.
+Your host needs a writable standalone Redis server (6.0 or later) and the PhpRedis extension (5.3 or later) enabled for WordPress. If you use WP-CLI, enable PhpRedis for command-line PHP too.
+
+1. Check your Redis connection details. If WordPress can reach Redis at `127.0.0.1:6379` on database `0` without a password or TLS, skip configuration. For a different host, port, database, or security setting, define `ORCHARD_REDIS` in `wp-config.php` before WordPress loads.
+2. If another persistent object cache is active, use that plugin to remove its `object-cache.php` drop-in.
+3. Install and activate Orchard Object Cache from **Plugins**. On multisite, choose **Network Activate**.
+4. Open **Tools → Site Health → Status** to verify the Redis connection, or run `wp orchard-cache health`.
+
+If production and staging share Redis and have the same WordPress path, database name, and table prefix, set a different `prefix` for each installation before activation. For connection examples or hosts that restrict writing or creating hard links in `wp-content`, see the bundled `docs/operations.md`.
 
 == Frequently Asked Questions ==
 
@@ -39,6 +42,9 @@ The current request can still read unexpired values it already holds. Persistent
 Orchard Object Cache stores values requested through the WordPress object-cache API. It can be used alongside a separate full-page cache.
 
 == Changelog ==
+
+= 1.3.15 =
+* Clarified when Redis connection settings are needed during installation.
 
 = 1.3.14 =
 * Made the admin screens, diagnostics, and cache-size display translatable. Added privacy policy guide text and removal of the analytics preference on uninstall.
