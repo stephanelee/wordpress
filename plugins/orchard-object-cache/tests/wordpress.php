@@ -326,6 +326,7 @@ $check(false, $redis->hExists($legacy_hash, 'short'));
 $check(true, $a->delete('counter', 'big-cohort'));
 $check(300000, strlen($b->get('big', 'big-cohort', true)));
 $check(true, $b->flush_group('big-cohort'));
+$check(true, $b->sweep_pending());
 $check(0, $redis->exists($legacy_hash, $root.':'.$new_id.':fresh'));
 $redis->hSet($root, 'b1:old-mixed', '+'.$legacy_id);
 $redis->hSet($legacy_hash, 'big', serialize(['authoritative',0]));
@@ -343,7 +344,7 @@ $check('before',$b->get('existing','upgrade',true));
 $check(true,$b->replace('existing','after','upgrade',45));
 $check(['existing'=>'after','absent'=>false],$a->get_multiple(['existing','absent'],'upgrade',true));
 $check($token,$redis->hGet($root,'b1:upgrade'));
-$b->flush_group('upgrade'); $a->set('existing','new','upgrade');
+$b->flush_group('upgrade'); $check(true, $b->sweep_pending()); $a->set('existing','new','upgrade');
 $check('new',$b->get('existing','upgrade',true));
 $check(0, $redis->exists($root . ':' . $token . ':existing'));
 $check(false,$token === $redis->hGet($root,'b1:upgrade'));
@@ -386,7 +387,68 @@ $check('1',$redis->hGet($history,'requests')); $check('keep',$redis->get($unknow
 // A full flush also collects old storage if a previous flush already removed the directory.
 $fixture->run('flush');
 $redis->setex($oldKeys[0], 60, 'retired');
-$check(true, $a->flush()); $check(0, $redis->exists($oldKeys[0]));
+$check(true, $a->flush()); $check(1, $redis->exists($oldKeys[0]));
+$check(true, $a->sweep_pending()); $check(0, $redis->exists($oldKeys[0]));
+foreach ($oldKeys as $oldKey) { $redis->setex($oldKey, 60, 'retired'); }
+$check(true, $a->flush());
+$pending_key = $root . ':pending-sweeps';
+$check(1, $redis->lLen($pending_key));
+$batches = 0;
+do {
+    $b->set('active-' . $batches, 'current', 'resumable', 60);
+    $finished = $client($prefix)->sweep_pending(0.0);
+    ++$batches;
+    if (1 === $batches) {
+        $check(false, $finished);
+        $check(1, $redis->lLen($pending_key));
+        $check(1, $redis->hLen($root . ':sweep-progress'));
+    }
+} while (false === $finished && $batches < 100000);
+$check(true, $finished);
+$check(0, $redis->exists(...$oldKeys));
+$check(0, $redis->lLen($pending_key));
+$check(0, $redis->exists($root . ':sweep-progress'));
+for ($i = 0; $i < $batches; ++$i) { $check('current', $a->get('active-' . $i, 'resumable', true)); }
+foreach ($oldKeys as $oldKey) { $redis->setex($oldKey, 60, 'retired'); }
+$check(true, $a->flush());
+$check(true, $a->flush());
+$check(2, $redis->lLen($pending_key));
+$oldest = $redis->lIndex($pending_key, 0);
+$redis->unlink($root . ':cleanup:' . explode('|', $oldest, 2)[1]);
+$b->set('after-expiry', 'current', 'resumable', 60);
+$check(true, $client($prefix)->sweep_pending());
+$check(0, $redis->exists(...$oldKeys));
+$check(0, $redis->lLen($pending_key));
+$check('current', $a->get('after-expiry', 'resumable', true));
+$check(true, $a->flush());
+$late_entry = $redis->lIndex($pending_key, 0);
+$late_scratch = $root . ':cleanup:' . explode('|', $late_entry, 2)[1];
+$advancing = $client($prefix);
+do {
+    $check(false, $advancing->sweep_pending(0.0) === null);
+} while ($redis->lLen($pending_key) && (int) $redis->hGet($root . ':sweep-progress', $late_entry) < 2);
+$candidates = $redis->hLen($late_scratch);
+$late_store = new Store($config, $prefix);
+$late_worker = new Cache($late_store, true, 1);
+$late_worker->get('warm-up', 'resumable', true);
+$check(true, \Closure::bind(fn() => $this->sweep_page($late_entry, ''), $late_store, $late_store)());
+$check($candidates, $redis->hLen($late_scratch));
+$check(true, $client($prefix)->sweep_pending());
+$check(0, $redis->lLen($pending_key));
+$handoff_store = new Store($config, $prefix);
+$handoff_cache = new Cache($handoff_store, true, 1);
+$handoff_cache->set('grouped', 'value', 'handoff', 60);
+$handoff_job = bin2hex(random_bytes(16));
+$check(false, null === $handoff_store->run('flush', '', [$handoff_job]));
+$check(['|' . $handoff_job], $redis->lRange($pending_key, 0, -1));
+$handoff_cache->set_multiple(array_fill(0, 130, 'large'), 'handoff', 60);
+$handoff_cache->set('grouped', 'value', 'handoff', 60);
+$handoff_scope = \Closure::bind(fn() => $this->scope('handoff'), $handoff_cache, $handoff_cache)();
+$retired_group = $handoff_store->run('flush_group', $handoff_scope)[0];
+$check(true, is_string($retired_group));
+$check(['|' . $handoff_job, $retired_group . '|'], $redis->lRange($pending_key, 0, -1));
+$check(true, $client($prefix)->sweep_pending());
+$check(0, $redis->lLen($pending_key));
 $redis->unlink($history,$unknown);
 
 // Exercise two independent workers after the secondary socket is warm.
@@ -402,6 +464,7 @@ $check(false,$b->get(0,'scattered',true));
 $a->set_multiple($large, 'scattered',60); $b->get(0,'scattered',true);
 $staleGen = $redis->hGet($root, 'b1:scattered');
 $check(true, $a->flush_group('scattered'));
+$check(true, $a->sweep_pending());
 $check(0,$redis->exists($root.':'.$staleGen.':0', $root.':sample:'.$staleGen));
 $check(true,$b->set(55,'after group flush','scattered',2));
 $check('after group flush',$a->get(55,'scattered',true));
@@ -522,7 +585,169 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
+if (!Orchard\ObjectCache\uses_custom_prefix(Orchard\ObjectCache\settings())) {
+    $bootstrap_queries = 0;
+    $count_bootstrap = static function ($sql) use (&$bootstrap_queries) {
+        if (strpos($sql, 'orchard_object_cache_recovery_auto') !== false || strpos($sql, "'siteurl'") !== false) {
+            ++$bootstrap_queries;
+        }
+        return $sql;
+    };
+    add_filter('query', $count_bootstrap);
+    try {
+        $booted = new Cache(Orchard\ObjectCache\make_store(), true, 1);
+        $booted->get('anything', 'bootstrap-queries', true);
+    } finally {
+        remove_filter('query', $count_bootstrap);
+    }
+    $check(1, $bootstrap_queries);
+    $check('', $booted->health());
+}
 global $wpdb;
+$auto_marker = 'orchard_object_cache_recovery_auto';
+$auto_marker_value = static function () use ($wpdb, $auto_marker) {
+    return $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $auto_marker));
+};
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $auto_marker]);
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $auto_marker . '_claim']);
+$auto_writer = new Cache(Orchard\ObjectCache\make_store(), true, 1);
+$auto_writer->set('price', 'old', 'bootstrap-race', 600);
+$check('old', $auto_writer->get('price', 'bootstrap-race', true));
+$late_reader = new Cache(Orchard\ObjectCache\make_store(), true, 1);
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $auto_marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+$check(false, $late_reader->get('price', 'bootstrap-race', true));
+$check(null, $auto_marker_value());
+$auto_writer->set('price', 'old', 'bootstrap-race', 600);
+$identified_store = Orchard\ObjectCache\make_store();
+$check(true, '' !== $identified_store->target_id());
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $auto_marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+$check(false, (new Cache($identified_store, true, 1))->get('price', 'bootstrap-race', true));
+$check(null, $auto_marker_value());
+$identity_lookups = 0;
+$counted_identity = static function () use (&$identity_lookups) {
+    ++$identity_lookups;
+    return Orchard\ObjectCache\automatic_identity();
+};
+$rejected = new Cache(new Store(['password' => 'not-the-configured-password'] + $config, $counted_identity, true), true, 1);
+$check(false, $rejected->get('price', 'bootstrap-race', true));
+$check(0, $identity_lookups);
+$accepted = new Cache(new Store($config, $counted_identity, true), true, 1);
+$check(0, $identity_lookups);
+$accepted->get('price', 'bootstrap-race', true);
+$check(1, $identity_lookups);
+$auto_writer->set('price', 'old', 'bootstrap-race', 600);
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $auto_marker . '_claim', 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+$check(false, (new Cache(Orchard\ObjectCache\make_store(), true, 1))->get('price', 'bootstrap-race', true));
+$check(null, $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $auto_marker . '_claim')));
+$check(null, $auto_marker_value());
+$signed_automatic = static function () use ($config) {
+    return new Cache(new Store(['signing_key' => 'fixture-signing-key'] + $config, static function () {
+        return Orchard\ObjectCache\automatic_identity();
+    }, true), true, 1);
+};
+$signed_automatic()->set('first', 'written before any read', 'bootstrap-signed', 600);
+$check('written before any read', $signed_automatic()->get('first', 'bootstrap-signed', true));
+$signing_store = new Store(['signing_key' => 'fixture-signing-key'] + $config, static fn() => Orchard\ObjectCache\automatic_identity(), true);
+$signing_store->signature('bootstrap-signed', 'first', 'payload');
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $auto_marker . '_claim', 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+$check(false, (new Cache($signing_store, true, 1))->get('first', 'bootstrap-signed', true));
+global $wpdb;
+$recovered_prefix = $prefix . '-recovered';
+$recovered_root = 'orchard:v1:' . hash('sha256', $recovered_prefix);
+$recovered_marker = 'orchard_object_cache_recovery_' . hash('sha256', $recovered_prefix);
+$retired_key = $recovered_root . ':' . bin2hex(random_bytes(16)) . ':left-behind';
+$redis->setex($retired_key, 600, 'stale');
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $recovered_marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+$recovering_client = $client($recovered_prefix);
+$check(false, $recovering_client->get('anything', 'recovered', true));
+$check(1, $redis->lLen($recovered_root . ':pending-sweeps'));
+$check(1, $redis->exists($retired_key));
+$check(true, $recovering_client->sweep_pending());
+$check(0, $redis->exists($retired_key));
+$check(0, $redis->lLen($recovered_root . ':pending-sweeps'));
+$redis->setex($recovered_root . ':pending-sweeps', 60, 'invalid list');
+$check(null, $client($recovered_prefix)->sweep_pending());
+$redis->unlink($recovered_root . ':pending-sweeps');
+
+$interrupted_key = $recovered_root . ':' . bin2hex(random_bytes(16)) . ':left-behind';
+$redis->setex($interrupted_key, 600, 'stale');
+$interrupted_token = bin2hex(random_bytes(16));
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $recovered_marker, 'option_value' => $interrupted_token, 'autoload' => 'no']);
+$handoff = new ReflectionMethod(Store::class, 'invalidate_and_queue_cleanup');
+if (PHP_VERSION_ID < 80100) { $handoff->setAccessible(true); }
+$check(1, $handoff->invoke(new Store($config, $recovered_prefix), $redis, [$recovered_root . ':recovered:v2:' . $interrupted_token]));
+$check(1, $redis->lLen($recovered_root . ':pending-sweeps'));
+$retry_client = $client($recovered_prefix);
+$check(false, $retry_client->get('anything', 'recovered', true));
+$check(null, $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $recovered_marker)));
+$check(1, $redis->lLen($recovered_root . ':pending-sweeps'));
+$check(true, $retry_client->sweep_pending());
+$check(0, $redis->exists($interrupted_key));
+$recovered_row = static function (string $name) use ($wpdb) {
+    return $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $name));
+};
+$concurrent_key = $recovered_root . ':' . bin2hex(random_bytes(16)) . ':left-behind';
+$redis->setex($concurrent_key, 600, 'stale');
+$concurrent_token = bin2hex(random_bytes(16));
+foreach ([$recovered_marker, $recovered_marker . '_claim'] as $row) {
+    $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $row, 'option_value' => $concurrent_token, 'autoload' => 'no']);
+}
+$second_recovered = false;
+$second_recovery = static function ($sql) use (&$second_recovered, $recovered_marker, $retry_client, $client, $recovered_prefix) {
+    if (!$second_recovered && stripos(ltrim($sql), 'DELETE') === 0 && strpos($sql, "'" . $recovered_marker . "_claim'") !== false) {
+        $second_recovered = true;
+        $client($recovered_prefix)->get('anything', 'recovered', true);
+        $retry_client->set('lock', 'held by a new owner', 'recovered', 600);
+    }
+    return $sql;
+};
+add_filter('query', $second_recovery);
+try {
+    $client($recovered_prefix)->get('anything', 'recovered', true);
+} finally {
+    remove_filter('query', $second_recovery);
+}
+$check(true, $second_recovered);
+$check(1, $redis->lLen($recovered_root . ':pending-sweeps'));
+$check(null, $recovered_row($recovered_marker));
+$check(null, $recovered_row($recovered_marker . '_claim'));
+$check('held by a new owner', $client($recovered_prefix)->get('lock', 'recovered', true));
+$check(true, $retry_client->sweep_pending());
+$check(0, $redis->exists($concurrent_key));
+$check('held by a new owner', $client($recovered_prefix)->get('lock', 'recovered', true));
+
+$sweep_logger = new class {
+    public $lines = [];
+    public function info($message) { $this->lines[] = ['info', $message]; }
+    public function success($message) { $this->lines[] = ['success', $message]; }
+    public function warning($message) { $this->lines[] = ['warning', $message]; }
+    public function error($message) { $this->lines[] = ['error', $message]; }
+    public function error_multi_line($lines) {}
+    public function debug($message, $group = false) {}
+};
+$previous_logger = WP_CLI::get_logger();
+WP_CLI::set_logger($sweep_logger);
+try {
+    Plugin::report_sweep(false);
+} finally {
+    WP_CLI::set_logger($previous_logger);
+}
+$check([], array_filter($sweep_logger->lines, static function ($line) { return 'success' === $line[0]; }));
+$check('warning', $sweep_logger->lines[0][0] ?? '');
+
+$forgotten_root = 'orchard:v1:' . hash('sha256', $prefix . '-forgotten');
+$redis->setex($forgotten_root . ':' . bin2hex(random_bytes(16)) . ':old', 600, 'old');
+$redis->hSet($forgotten_root, 'b1:old', bin2hex(random_bytes(16)));
+$current_store = new Store($config, static fn() => [$prefix, null, null], true);
+$check(false, $current_store->remove_other_namespace('orchard:v1:' . hash('sha256', $prefix)));
+$check(false, $current_store->remove_other_namespace('not-a-namespace'));
+$check(true, $current_store->remove_other_namespace($forgotten_root));
+$check(0, $redis->exists($forgotten_root));
+$check([], $redis->keys($forgotten_root . ':*'));
+$redis->setex($forgotten_root . ':fixture', 60, 'old');
+$lazy_old_store = new Store($config, static fn() => [$prefix . '-forgotten', null, null], true);
+$check(true, $lazy_old_store->remove_namespace());
+$check(0, $redis->exists($forgotten_root . ':fixture'));
 $outage_prefix = $prefix . '-outage';
 $marker = 'orchard_object_cache_recovery_' . hash('sha256', $outage_prefix);
 $claim_marker = $marker . '_claim';

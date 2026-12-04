@@ -72,6 +72,19 @@ final class Orchard_Object_Plugin {
 		}
 	}
 
+	public static function schedule_sweep() {
+		if ( ! wp_next_scheduled( 'orchard_object_cache_sweep' ) ) {
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', 'orchard_object_cache_sweep' );
+		}
+	}
+
+	public static function sweep_flushed() {
+		$cache = self::active();
+		if ( $cache ) {
+			$cache->sweep_pending();
+		}
+	}
+
 	public static function remove_recorded_namespace( ?Orchard_Object_Store $store = null ): string {
 		$target = get_site_option( 'orchard_object_cache_uninstall_target' );
 		if ( ! $target ) {
@@ -94,6 +107,7 @@ final class Orchard_Object_Plugin {
 	}
 
 	public static function disable() {
+		wp_clear_scheduled_hook( 'orchard_object_cache_sweep' );
 		if ( ! self::owns() ) {
 			return;
 		}
@@ -302,6 +316,32 @@ final class Orchard_Object_Plugin {
 			\WP_CLI::error( $error );
 		}
 		\WP_CLI::success( __( 'Orchard Object Cache passed the Redis write/read/delete check.', 'orchard-object-cache' ) );
+	}
+
+	public static function cli_sweep() {
+		$cache = self::active();
+		if ( ! $cache ) {
+			\WP_CLI::error( __( 'Orchard Object Cache drop-in is inactive.', 'orchard-object-cache' ) );
+		}
+		self::report_sweep( $cache->sweep_pending( 3600.0 ) );
+	}
+
+	public static function report_sweep( ?bool $finished ) {
+		if ( null === $finished ) {
+			\WP_CLI::error( __( 'Redis cleanup stopped. Run wp orchard-cache health.', 'orchard-object-cache' ) );
+		}
+		if ( false === $finished ) {
+			\WP_CLI::warning( __( 'Redis cleanup reached its time limit with jobs still queued. Run wp orchard-cache sweep again to continue.', 'orchard-object-cache' ) );
+			return;
+		}
+		\WP_CLI::success( __( 'Queued Redis cleanup finished.', 'orchard-object-cache' ) );
+	}
+
+	public static function cli_remove_namespace( $args ) {
+		if ( ! make_store()->remove_other_namespace( (string) ( $args[0] ?? '' ) ) ) {
+			\WP_CLI::error( __( 'Give an old namespace key such as orchard:v1:<64 hex digits>, not the current one, and check Redis SCAN and UNLINK permissions.', 'orchard-object-cache' ) );
+		}
+		\WP_CLI::success( __( 'Removed the old namespace from Redis.', 'orchard-object-cache' ) );
 	}
 
 	public static function cli_stats() {

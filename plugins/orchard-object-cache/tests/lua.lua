@@ -75,6 +75,8 @@ local function dispatch(cmd, key, ...)
         if deny_absolute_expiry then return {err="NOPERM"} end
         deadlines[key] = a[1]; return 1
     end
+    if cmd == "LREM" then return 1 end
+    if cmd == "RPUSH" then return 1 end
     if cmd == "EXPIRE" then if not db[key] then return 0 end; deadlines[key] = a[1]; return 1 end
     if cmd == "HINCRBY" then
         db[key] = db[key] or {}; db[key][a[1]] = (db[key][a[1]] or 0) + a[2]; return db[key][a[1]]
@@ -125,6 +127,11 @@ local after_delete = run("prime","one",64)
 equal(4,#after_delete); equal("new",after_delete[2]); equal("z",after_delete[3])
 local deleted = run("delete","new","absent"); equal(1,deleted[1]); equal(0,deleted[2])
 run("flush_group"); equal(false,run("get","one")[1])
+local function queued_entry()
+    for i = #commands,1,-1 do if commands[i][1] == "RPUSH" then return commands[i][3] end end
+end
+run("set",60,"grouped","v"); local retired_generation = run("flush_group")[1]
+equal(retired_generation .. "|",queued_entry())
 run("set",60,"one","fresh"); run("flush"); equal(false,run("get","one")[1])
 run("record","requests",1); run("record","requests",2)
 equal("EXPIRE",commands[#commands][1]); equal(90000,commands[#commands][3])
@@ -288,6 +295,7 @@ equal(-1,run("cas","a","two","late",99)[1])
 run("flush_group")
 local old, live, mixed_id, growing = string.rep("a",32), string.rep("b",32), string.rep("c",32), string.rep("d",32)
 run("flush","job")
+equal("|job",queued_entry())
 db.namespace = {group=live, hashed="~"..old, mixed="+"..mixed_id, growing="!"..growing}
 local new_base, new_overlay = string.rep("e",32),string.rep("f",32)
 db.namespace.new_mixed = "+~"..new_base..":"..new_overlay
@@ -309,6 +317,22 @@ for _, key in ipairs(remove) do equal(nil,db[key]) end
 equal("Orchard Object Cache flush inventory expired",script().err)
 ARGV[2] = old; equal("0",script()[1])
 sweepPage = {}; equal("0",script()[1])
+local progress = "namespace:sweep-progress"
+local function queued(phase, cursor, expected, step, next_step)
+    KEYS={"namespace"}; ARGV={phase,"","",cursor,"queued","entry",expected,step,next_step}
+    return script()[1]
+end
+db[progress] = {entry="0|0"}
+equal("stale",queued("collect","0","1|0","1","2"))
+equal("restarted",queued("collect","0","0|0","1","2"))
+equal("1",db["namespace:cleanup:queued"].pending); equal("0|0",db[progress].entry)
+sweepPage = nil
+equal("42",queued("collect","0","0|0","1","2")); equal("1|42",db[progress].entry)
+equal("0",queued("collect","42","1|42","1","2")); equal("2|0",db[progress].entry)
+sweepPage = {}
+equal("0",queued("sweep","0","2|0","3","done"))
+equal("LREM",commands[#commands-1][1]); equal("namespace:pending-sweeps",commands[#commands-1][2])
+equal(nil,db[progress]); equal(nil,db["namespace:cleanup:queued"])
 -- Exercise the absolute-deadline paths, including the documented older ACL.
 run("flush_group")
 redis.REDIS_VERSION_NUM = 0x070402
