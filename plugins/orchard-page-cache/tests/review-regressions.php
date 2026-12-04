@@ -389,4 +389,21 @@ orchard_test_expect( 0 === $left, "Pruning left $left old-epoch rows" );
 orchard_test_expect( 'keep' === orchard_page_cache_index_get( $current ), 'Pruning removed a current-epoch row' );
 $wpdb->delete( $index, array( 'option_name' => $current ) );
 
+$retained = array();
+for ( $i = 0; $i < 260; ++$i ) {
+	$retained[] = sprintf( 'orchard_pc_fixture_kept_%03d', $i );
+	add_option( end( $retained ), 'owned', '', false );
+}
+$discarded = array( 'orchard_pc_fixture_late_a', 'orchard_pc_fixture_zz_last' );
+foreach ( $discarded as $name ) {
+	add_option( $name, 'remove', '', false );
+}
+orchard_test_expect( true === orchard_page_cache_delete_options( array( 'orchard_pc_fixture_' ), $retained ), 'Option cleanup stopped early' );
+orchard_test_expect( false === get_option( 'orchard_pc_fixture_late_a' ) && false === get_option( 'orchard_pc_fixture_zz_last' ),
+	'Option cleanup stalled behind 250 retained ownership records' );
+orchard_test_expect( 'owned' === get_option( 'orchard_pc_fixture_kept_259' ), 'Option cleanup removed a retained record' );
+foreach ( $retained as $name ) {
+	delete_option( $name );
+}
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

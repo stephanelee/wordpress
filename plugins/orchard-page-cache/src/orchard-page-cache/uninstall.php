@@ -9,18 +9,4 @@ global $wpdb;
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Only the plugin-owned URL index.
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}orchard_pc_index" );
 
-// Ownership records can now be discarded along with the remaining options.
-( static function ( $kept ) {
-	global $wpdb;
-	$settings = $wpdb->esc_like( 'orchard_page_cache_' ) . '%';
-	$metadata = $wpdb->esc_like( 'orchard_pc_' ) . '%';
-	do {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Enumerate owned keys in bounded batches during uninstall.
-		$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM $wpdb->options WHERE option_name LIKE %s OR option_name LIKE %s LIMIT 250", $settings, $metadata ) );
-		foreach ( array_diff( $names, $kept ) as $name ) {
-			if ( ! delete_option( $name ) ) {
-				return;
-			}
-		}
-	} while ( count( $names ) === 250 );
-} )( $orchard_page_cache_kept );
+orchard_page_cache_delete_options( array( 'orchard_page_cache_', 'orchard_pc_' ), $orchard_page_cache_kept );

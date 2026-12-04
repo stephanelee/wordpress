@@ -387,3 +387,23 @@ function orchard_page_cache_rule_status( $message ) {
 	update_option( 'orchard_pc_rules_status', $message, false );
 	return $message;
 }
+
+function orchard_page_cache_delete_options( array $prefixes, array $kept ) {
+	global $wpdb;
+	$like  = implode( ' OR ', array_fill( 0, count( $prefixes ), 'option_name LIKE %s' ) );
+	$args  = array_map( static function ( $prefix ) use ( $wpdb ) {
+		return $wpdb->esc_like( $prefix ) . '%';
+	}, $prefixes );
+	$after = '';
+	do {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Enumerate owned keys in bounded batches during uninstall.
+		$names = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM $wpdb->options WHERE ($like) AND option_name > %s ORDER BY option_name LIMIT 250", array_merge( $args, array( $after ) ) ) );
+		foreach ( array_diff( $names, $kept ) as $name ) {
+			if ( ! delete_option( $name ) ) {
+				return false;
+			}
+		}
+		$after = $names ? end( $names ) : $after;
+	} while ( count( $names ) === 250 );
+	return true;
+}
