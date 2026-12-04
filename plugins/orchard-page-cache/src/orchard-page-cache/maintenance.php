@@ -16,7 +16,7 @@ function orchard_page_cache_edge_pending() {
 
 function orchard_page_cache_request_purge() {
 	orchard_page_cache_schedule_purge( 15 );
-	if ( ! has_action( 'shutdown', 'orchard_page_cache_purge_edge' ) ) {
+	if ( ( ( is_admin() && ! wp_doing_ajax() ) || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) && ! has_action( 'shutdown', 'orchard_page_cache_purge_edge' ) ) {
 		add_action( 'shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX );
 	}
 }

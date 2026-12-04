@@ -84,7 +84,7 @@ msgid "No purge pending."
 msgstr ""
 
 #: cloudflare-status.php:77
-msgid "Orchard checks the public homepage hourly using an anonymous request. A Cloudflare HIT confirms edge caching for that page."
+msgid "The hourly check requests the homepage without cookies. The managed Cloudflare rule sends requests with cookies to WordPress, where the origin cookie allowlist applies."
 msgstr ""
 
 #: cloudflare-status.php:78

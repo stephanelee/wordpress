@@ -101,10 +101,12 @@ with tempfile.TemporaryDirectory() as work:
     fixtures = [
         ('<input name="auth" value="abcde12345">', 'BYPASS'),
         ('<script>const t = "1234567890";</script>', 'BYPASS'),
+        ('<script type="application/ld+json">{"telephone":"4165551234","ts":1733312345}</script><p data-timestamp="1733312345">Published</p>', 'MISS'),
         ('<?php echo wp_create_nonce("fixture"); ?>', 'BYPASS'),
         ('<p>Call 4165551234</p><a href="tel:4165551234">Call</a>', 'MISS'),
     ]
     for snippet, state in fixtures:
+        wp("orchard_page_cache_content_changed();")
         Path(work, 'template.php').write_text(template.replace('<img', snippet + '<img'))
         headers, body = response(script, 'normal')
         assert headers['X-Orchard-Cache'] == state, (snippet, headers)
@@ -115,6 +117,13 @@ with tempfile.TemporaryDirectory() as work:
         '<img', '<?php for ($i = 0; $i < 600; ++$i) { get_post_meta(1, "fixture_field_$i", true); } ?><img'))
     headers, body = response(script, 'normal')
     assert headers['X-Orchard-Cache'] == 'MISS', headers
+    wp("orchard_page_cache_content_changed();")
+    Path(work, 'template.php').write_text(template.replace('<img', (
+        '<?php $id = (int)get_option("page_on_front") ?: 1; '
+        'echo esc_html(get_post_meta($id, "late_fixture", true)); '
+        'update_post_meta($id, "late_fixture", wp_generate_uuid4()); ?><img')))
+    headers, _ = response(script, 'normal')
+    assert headers['X-Orchard-Cache'] == 'BYPASS', 'A metadata write during rendering escaped the batched check'
     fixture = wp('echo wp_insert_post(array("post_title" => "Meta fixture", "post_status" => "publish"));')
     other = wp('echo wp_insert_post(array("post_title" => "Other meta fixture", "post_status" => "publish"));')
     wp(f'for ($i = 0; $i <= 10; ++$i) {{ update_post_meta({fixture}, "fixture_field_$i", "value-old"); }}')
@@ -158,6 +167,17 @@ with tempfile.TemporaryDirectory() as work:
                       {"HTTP_X_FORWARDED_PORT": "8443"}, {"HTTP_X_FORWARDED_PORT": "443, 8443"}):
         headers, _ = response(script, "early", extra=forwarded)
         assert headers["X-Orchard-Cache"] != "EARLY-HIT", (forwarded, headers)
+    diagnostics = bootstrap.replace("header( 'Vary: Accept-Encoding' );", "header( 'Vary: accept-encoding' ); header('X-Request-Id: ' . uniqid()); header('Server-Timing: app;dur=' . hrtime(true));")
+    Path(work, 'index.php').write_text(diagnostics)
+    first, _ = response(script, 'normal')
+    second, _ = response(script, 'normal')
+    assert second['X-Orchard-Cache'] == 'HIT' and second['X-Request-Id'] != first['X-Request-Id']
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: accept-encoding'))
+    for case, expected in (('normal', 'HIT'), ('early', 'EARLY-HIT')):
+        headers, _ = response(script, case, extra={'HTTP_CACHE_CONTROL': 'max-age=0', 'HTTP_PRAGMA': 'no-cache'})
+        assert headers['X-Orchard-Cache'] == expected
+        headers, _ = response(script, case, extra={'HTTP_CACHE_CONTROL': 'no-store'})
+        assert headers['X-Orchard-Cache'] == 'BYPASS'
     for signal in ("HTTP_DNT", "HTTP_SEC_GPC"):
         headers, _ = response(script, "early", extra={signal: "1"})
         assert headers["X-Orchard-Cache"] != "EARLY-HIT" and headers["X-Fixture-Consent"] == "declined", (signal, headers)
@@ -198,6 +218,12 @@ with tempfile.TemporaryDirectory() as work:
         assert headers["X-Orchard-Cache"] != "EARLY-HIT" and b"<p>locale:fr_FR</p>" in body, ('French visitor got another language', headers, body[:300])
     headers, body = response(script, "early", extra=english)
     assert b"<p>locale:en_US</p>" in body, (headers, body[:300])
+    wp('orchard_page_cache_content_changed();')
+    fixed_locale = bootstrap.replace("add_filter( 'pre_option_home'", "add_filter('orchard_page_cache_url_locale', static function () { return 'fr_FR'; });\nadd_filter( 'pre_option_home'")
+    Path(work, 'index.php').write_text(fixed_locale)
+    response(script, "early", extra=french)
+    headers, body = response(script, "early", extra=french)
+    assert headers['X-Orchard-Cache'] == 'EARLY-HIT' and b'<p>locale:fr_FR</p>' in body
     record = wp('echo wp_insert_post(array("post_type" => "orchard_internal", "post_title" => "Featured record", "post_status" => "publish"));')
     os.environ["ORCHARD_RECORD"] = record
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: Accept-ENCODING'))

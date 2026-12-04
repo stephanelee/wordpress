@@ -82,6 +82,6 @@ function orchard_page_cache_cdn_panel() {
 	<p><?php echo $credentials ? esc_html__( 'API credentials configured.', 'orchard-page-cache' ) : esc_html__( 'API credentials missing.', 'orchard-page-cache' ); ?>
 	<?php echo orchard_page_cache_edge_pending() ? esc_html__( 'Purge pending.', 'orchard-page-cache' ) : esc_html__( 'No purge pending.', 'orchard-page-cache' ); ?>
 	<?php echo esc_html( orchard_page_cache_status_text( get_option( 'orchard_page_cache_edge_error', '' ) ) ); ?></p>
-	<p><?php esc_html_e( 'Orchard checks the public homepage hourly using an anonymous request. A Cloudflare HIT confirms edge caching for that page.', 'orchard-page-cache' ); ?></p>
+	<p><?php esc_html_e( 'The hourly check requests the homepage without cookies. The managed Cloudflare rule sends requests with cookies to WordPress, where the origin cookie allowlist applies.', 'orchard-page-cache' ); ?></p>
 	<?php orchard_page_cache_admin_form( 'orchard_page_cache_check_cdn', __( 'Check Cloudflare now', 'orchard-page-cache' ) );
 }
