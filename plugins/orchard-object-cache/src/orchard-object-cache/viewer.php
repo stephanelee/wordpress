@@ -1,6 +1,10 @@
 <?php
 /** Read-only Redis browser for the installation administrator. */
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 function orchard_object_cache_browse_button( $label, $cursor = '0', $offset = 0, $hash = '' ) {
 	echo '<form method="post" action="' . esc_url( orchard_object_cache_settings_url() ) . '">';
 	echo '<input type="hidden" name="orchard_browse_nonce" value="' . esc_attr( wp_create_nonce( 'orchard_browse_redis' ) ) . '">';
@@ -27,9 +31,9 @@ function orchard_object_cache_redis_viewer() {
 		return;
 	}
 	check_admin_referer( 'orchard_browse_redis', 'orchard_browse_nonce' );
-	$cursor  = $_POST['orchard_cursor'];
-	$offset  = $_POST['orchard_offset'] ?? '0';
-	$encoded = $_POST['orchard_hash'] ?? '';
+	$cursor  = wp_unslash( $_POST['orchard_cursor'] );
+	$offset  = isset( $_POST['orchard_offset'] ) ? wp_unslash( $_POST['orchard_offset'] ) : '0';
+	$encoded = isset( $_POST['orchard_hash'] ) ? wp_unslash( $_POST['orchard_hash'] ) : '';
 	$hash    = is_string( $encoded ) && strlen( $encoded ) <= 684 ? base64_decode( $encoded, true ) : false;
 	if ( ! is_string( $cursor ) || ! preg_match( '/^\d{1,20}$/D', $cursor ) ||
 		! is_string( $offset ) || ! preg_match( '/^\d{1,10}$/D', $offset ) || false === $hash ) {

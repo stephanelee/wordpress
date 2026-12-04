@@ -5,6 +5,10 @@
 
 use Orchard\ObjectCache\Plugin;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 require_once __DIR__ . '/viewer.php';
 
 function orchard_object_cache_settings_url() {
@@ -16,7 +20,7 @@ function orchard_object_cache_size_ajax() {
 		wp_send_json_error( null, 403 );
 	}
 	check_ajax_referer( 'orchard_object_cache_size' );
-	$cursor = $_POST['cursor'] ?? '';
+	$cursor = isset( $_POST['cursor'] ) ? wp_unslash( $_POST['cursor'] ) : '';
 	if ( ! is_string( $cursor ) || ! preg_match( '/^[0-9]{1,20}$/D', $cursor ) ) {
 		wp_send_json_error( null, 400 );
 	}
@@ -38,7 +42,7 @@ function orchard_object_cache_size_ajax() {
 
 function orchard_object_cache_plugin_links( $links ) {
 	if ( current_user_can( 'manage_options' ) ) {
-		$links = array( 'settings' => '<a href="' . esc_url( orchard_object_cache_settings_url() ) . '">' . esc_html__( 'Settings' ) . '</a>' ) + $links;
+		$links = array( 'settings' => '<a href="' . esc_url( orchard_object_cache_settings_url() ) . '">' . esc_html__( 'Settings', 'orchard-object-cache' ) . '</a>' ) + $links;
 	}
 	return $links;
 }
@@ -55,8 +59,8 @@ function orchard_object_cache_dashboard_widget() {
 
 function orchard_object_cache_dashboard_status() {
 	$issue = Plugin::issue();
-	echo '<p><strong>' . esc_html__( 'Status' ) . '</strong> &middot; ' . esc_html( $issue ?: __( 'Connected', 'orchard-object-cache' ) ) . '</p>';
-	echo '<p><a href="' . esc_url( orchard_object_cache_settings_url() ) . '">' . esc_html__( 'Settings' ) . '</a></p>';
+	echo '<p><strong>' . esc_html__( 'Status', 'orchard-object-cache' ) . '</strong> &middot; ' . esc_html( $issue ?: __( 'Connected', 'orchard-object-cache' ) ) . '</p>';
+	echo '<p><a href="' . esc_url( orchard_object_cache_settings_url() ) . '">' . esc_html__( 'Settings', 'orchard-object-cache' ) . '</a></p>';
 }
 
 function orchard_object_cache_register_settings() {
@@ -79,7 +83,10 @@ function orchard_object_cache_flush_form() {
 	if ( ! orchard_object_cache_can_flush() ) {
 		return;
 	}
-	$status = $_GET['orchard_flush'] ?? '';
+	$status = isset( $_GET['orchard_flush'] ) ? sanitize_key( wp_unslash( $_GET['orchard_flush'] ) ) : '';
+	if ( $status && ( ! isset( $_GET['orchard_notice_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['orchard_notice_nonce'] ) ), 'orchard_flush_notice_' . $status ) ) ) {
+		$status = '';
+	}
 	if ( 'done' === $status ) {
 		echo '<div class="notice notice-success"><p>Object cache flushed.</p></div>';
 	} elseif ( 'failed' === $status ) {
@@ -96,13 +103,18 @@ function orchard_object_cache_flush_form() {
 }
 
 function orchard_object_cache_handle_flush() {
-	if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! orchard_object_cache_can_flush() ) {
+	if ( ! isset( $_SERVER['REQUEST_METHOD'] ) || 'POST' !== sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) || ! orchard_object_cache_can_flush() ) {
 		wp_die( 'You cannot perform this cache action.', '', array( 'response' => 403 ) );
 	}
 	check_admin_referer( 'orchard_object_cache_flush' );
 	$cache  = Plugin::active();
 	$status = $cache && $cache->flush() ? 'done' : 'failed';
-	wp_safe_redirect( add_query_arg( 'orchard_flush', $status, orchard_object_cache_settings_url() ), 303 );
+	$url = add_query_arg(
+		array( 'orchard_flush' => $status, 'orchard_notice_nonce' => wp_create_nonce( 'orchard_flush_notice_' . $status ) ),
+		orchard_object_cache_settings_url()
+	);
+	wp_safe_redirect( $url, 303 );
+	exit;
 }
 
 function orchard_object_cache_hourly_table( $cache ) {
