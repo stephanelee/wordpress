@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orchard Object Cache
  * Description: Persistent WordPress object caching with PhpRedis, URL-aware prefetch, optional compression and hourly analytics.
- * Version: 1.3.16
+ * Version: 1.3.17
  * Requires at least: 6.1
  * Requires PHP: 8.0
  * Network: true
@@ -23,10 +23,13 @@ require_once __DIR__ . '/settings.php';
 
 add_action( 'admin_post_orchard_object_cache_flush', 'orchard_object_cache_handle_flush' );
 add_action( 'wp_ajax_orchard_object_cache_size', 'orchard_object_cache_size_ajax' );
-add_action( 'admin_menu', 'orchard_object_cache_menu' );
+add_action( is_multisite() ? 'network_admin_menu' : 'admin_menu', 'orchard_object_cache_menu' );
+if ( is_multisite() ) {
+	add_action( 'admin_menu', 'orchard_object_cache_site_analytics_menu' );
+}
 add_action( 'admin_init', 'orchard_object_cache_register_settings' );
 add_action( 'admin_init', 'orchard_object_cache_privacy_content' );
-add_action( 'wp_dashboard_setup', 'orchard_object_cache_dashboard_widget' );
+add_action( is_multisite() ? 'wp_network_dashboard_setup' : 'wp_dashboard_setup', 'orchard_object_cache_dashboard_widget' );
 add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), 'orchard_object_cache_plugin_links' );
 add_filter( 'network_admin_plugin_action_links_' . plugin_basename( __FILE__ ), 'orchard_object_cache_plugin_links' );
 register_activation_hook( __FILE__, array( Plugin::class, 'enable' ) );

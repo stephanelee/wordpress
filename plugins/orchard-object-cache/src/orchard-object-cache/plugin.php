@@ -67,8 +67,12 @@ final class Orchard_Object_Plugin {
 
 	private static function remember_namespace() {
 		$store = make_store();
-		if ( $store->target_id() !== '' ) {
-			add_site_option( 'orchard_object_cache_uninstall_target', $store->target_id() );
+		$target = $store->target_id();
+		if ( '' !== $target ) {
+			add_site_option( 'orchard_object_cache_uninstall_target', $target );
+			if ( get_site_option( 'orchard_object_cache_uninstall_target' ) === $target ) {
+				update_site_option( 'orchard_object_cache_uninstall_root', $store->namespace_key() );
+			}
 		}
 	}
 
@@ -99,7 +103,7 @@ final class Orchard_Object_Plugin {
 			delete_site_option( 'orchard_object_cache_uninstall_target' );
 			return 'changed';
 		}
-		if ( ! $store->remove_namespace() ) {
+		if ( ! $store->retire_namespace() ) {
 			return 'failed';
 		}
 		delete_site_option( 'orchard_object_cache_uninstall_target' );
@@ -234,6 +238,9 @@ final class Orchard_Object_Plugin {
 	}
 
 	public static function debug_info( $info ) {
+		if ( is_multisite() && ! current_user_can( 'manage_network_options' ) ) {
+			return $info;
+		}
 		if ( $cache = self::active() ) {
 			$fields = array();
 			foreach ( $cache->hourly() ?? array( 'status' => __( 'Redis analytics unavailable', 'orchard-object-cache' ) ) as $key => $value ) {
