@@ -104,7 +104,12 @@ final class Orchard_Object_Cache {
 		if ( \is_int( $key ) || ( \is_string( $key ) && \trim( $key ) !== '' ) ) {
 			return true;
 		}
-		_doing_it_wrong( 'WP_Object_Cache', 'Cache keys must be integers or non-empty strings.', '6.1.0' );
+		// Translation files can themselves use the object cache during bootstrap.
+		_doing_it_wrong(
+			'WP_Object_Cache',
+			did_action( 'init' ) ? esc_html__( 'Cache keys must be integers or non-empty strings.', 'orchard-object-cache' ) : 'Cache keys must be integers or non-empty strings.',
+			'6.1.0'
+		);
 		return false;
 	}
 
@@ -623,7 +628,12 @@ final class Orchard_Object_Cache {
 	}
 
 	public function stats() {
-		echo '<p>Cache hits: ' . (int) $this->cache_hits . ' &middot; Misses: ' . (int) $this->cache_misses . '</p>';
+		if ( ! did_action( 'init' ) ) {
+			echo '<p>Cache hits: ' . (int) $this->cache_hits . ' &middot; Misses: ' . (int) $this->cache_misses . '</p>';
+			return;
+		}
+		/* translators: 1: Number of cache hits, 2: Number of cache misses. */
+		echo '<p>' . esc_html( sprintf( __( 'Cache hits: %1$s · Misses: %2$s', 'orchard-object-cache' ), number_format_i18n( $this->cache_hits ), number_format_i18n( $this->cache_misses ) ) ) . '</p>';
 	}
 
 	public function history(): array {

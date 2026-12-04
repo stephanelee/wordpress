@@ -1,5 +1,11 @@
 # Orchard Object Cache changelog
 
+## 1.3.14
+
+- Made admin, dashboard, Site Health, CLI, and JavaScript messages translatable and included a translation template.
+- Validated request paths and Redis viewer inputs at the point of use. Used WordPress post queries for the save-time revision comparison.
+- Added Redis data-handling text to the Privacy Policy Guide and removed the per-site analytics preference on uninstall.
+
 ## 1.3.13
 
 - Added the WordPress.org readme and documented Redis data handling.

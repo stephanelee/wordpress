@@ -16,6 +16,50 @@ $check = static function ($want, $got) use (&$checks) {
 };
 $check(true, wp_using_ext_object_cache());
 $check('good', Plugin::site_health()['status']);
+// A language pack can translate human-readable metrics and diagnostics while machine keys remain stable.
+$translate = static fn($translated, $original) => match ($original) {
+    'Redis hits' => 'Accès Redis',
+    'Redis connection failed.' => 'Échec de connexion Redis.',
+    default => $translated,
+};
+add_filter('gettext_orchard-object-cache', $translate, 10, 2);
+try {
+    $check('Accès Redis', Plugin::metric_label('redis_hits'));
+    $check('Échec de connexion Redis.', Plugin::error_message('Redis connection failed.'));
+} finally {
+    remove_filter('gettext_orchard-object-cache', $translate);
+}
+
+// Core compares the proposed save to the latest regular revision, including legacy revision names.
+$parent = wp_insert_post(['post_type'=>'post', 'post_status'=>'publish', 'post_title'=>'Orchard revision test'], true);
+$check(false, is_wp_error($parent));
+try {
+    $regular = _wp_put_post_revision($parent);
+    wp_update_post(['ID'=>$regular, 'post_name'=>"legacy-$parent-revision"]);
+    for ($i=0; $i<12; ++$i) {
+        _wp_put_post_revision($parent, true);
+    }
+    $history = array_keys(wp_get_post_revisions($parent));
+    $check(true, count($history) >= 13);
+    $selected = [];
+    $observe = static function ($query) use ($parent, &$selected) {
+        if ($parent === $query->get('post_parent') && 'revision' === $query->get('post_type') && $query->get('post__in')) {
+            $selected = $query->get('post__in');
+        }
+    };
+    add_action('pre_get_posts', $observe, PHP_INT_MAX);
+    try {
+        wp_save_post_revision($parent);
+    } finally {
+        remove_action('pre_get_posts', $observe, PHP_INT_MAX);
+    }
+    $check([$regular], $selected);
+    $check($history, array_keys(wp_get_post_revisions($parent)));
+    wp_update_post(['ID'=>$parent, 'post_title'=>'Changed title']);
+    $check(count($history) + 1, count(wp_get_post_revisions($parent)));
+} finally {
+    wp_delete_post($parent, true);
+}
 $config = Orchard\ObjectCache\settings();
 $prefix = bin2hex(random_bytes(12));
 $client = static function ($namespace, $settings = null) use ($config) {
