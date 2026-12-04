@@ -527,8 +527,39 @@ $unconfirmed_add_prefix = $prefix . '-unconfirmed-add';
 $unconfirmed_add_marker = 'orchard_object_cache_recovery_' . hash('sha256', $unconfirmed_add_prefix);
 $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $unconfirmed_add_marker]);
 $unreachable = new Cache(new Store(['host' => '127.0.0.1', 'port' => 1, 'timeout' => 0.1, 'tls' => false] + $config, $unconfirmed_add_prefix), true, 1);
+$recorded = static function () use ($wpdb, $unconfirmed_add_marker) {
+    return is_string($wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $unconfirmed_add_marker)));
+};
 $check(false, $unreachable->add('lock', 1, 'unconfirmed'));
-$check(true, is_string($wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $unconfirmed_add_marker))));
+$check(false, $recorded());
+$check(false, $unreachable->add('lock', 1, 'unconfirmed'));
+$check(false, $unreachable->incr('counter', 1, 'unconfirmed'));
+$check(false, $recorded());
+$fail_on = static function (string $op) use ($config, $unconfirmed_add_prefix) {
+    $store = new Store($config, $unconfirmed_add_prefix);
+    \Closure::bind(function () use ($op) {
+        $this->connect();
+        $this->redis = new class($this->redis, $op) {
+            public function __construct(private $redis, private string $op) {}
+            public function evalSha($sha, $params, $keys) {
+                if ($params[1] === $this->op) {
+                    throw new RedisException('read error on connection');
+                }
+                return $this->redis->evalSha($sha, $params, $keys);
+            }
+            public function __call($name, $args) {
+                return $this->redis->$name(...$args);
+            }
+        };
+    }, $store, get_class($store))();
+    return new Cache($store, true, 1);
+};
+$check(false, $fail_on('add')->add('lock', 1, 'unconfirmed'));
+$check(true, $recorded());
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $unconfirmed_add_marker]);
+$client($unconfirmed_add_prefix)->set('counter', 5, 'unconfirmed');
+$check(false, $fail_on('cas')->incr('counter', 1, 'unconfirmed'));
+$check(true, $recorded());
 $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $unconfirmed_add_marker]);
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");

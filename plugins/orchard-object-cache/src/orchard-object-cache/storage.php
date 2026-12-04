@@ -16,6 +16,7 @@ final class Orchard_Object_Store {
 	private $strings = array();
 	private $singles = 0;
 	private $stage   = '';
+	private $dispatched = false;
 	// The release test checks this against cache.lua. Redis normally has the script.
 	private const SCRIPT_SHA = '62b30d39cf0df5cab0b1373c568f7a04549ae88e';
 	private $generations = array();
@@ -231,7 +232,12 @@ final class Orchard_Object_Store {
 	}
 
 	// A null result opens the circuit for this request. Never retry an ambiguous write.
+	public function may_have_applied(): bool {
+		return $this->dispatched;
+	}
+
 	public function run( string $op, string $scope = '', array $args = array() ): ?array {
+		$this->dispatched = false;
 		if ( $this->error !== '' ) {
 			return null;
 		}
@@ -293,6 +299,7 @@ final class Orchard_Object_Store {
 			$generation = ( $op === 'set' || $op === 'add' || $op === 'replace' ) ? bin2hex( random_bytes( 16 ) ) : '';
 			$params     = array_merge( array( $root, $op, $scope, $generation ), $args );
 			++$this->calls;
+			$this->dispatched = true;
 			try {
 				$reply = $this->redis->evalSha( self::SCRIPT_SHA, $params, 1 );
 				$error = $reply === false ? $this->redis->getLastError() : null;
