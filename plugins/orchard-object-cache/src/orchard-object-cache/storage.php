@@ -35,6 +35,7 @@ final class Orchard_Object_Store {
 			'username'   => '',
 			'log'        => false,
 			'read_ahead' => true,
+			'read_connection' => false,
 		);
 		$this->recovery_option = $automatic ? 'orchard_object_cache_recovery_auto' : 'orchard_object_cache_recovery_' . hash( 'sha256', (string) $namespace );
 		if ( null === $namespace ) {
@@ -184,6 +185,9 @@ final class Orchard_Object_Store {
 	}
 
 	private function use_socket(): bool {
+		if ( ! $this->config['read_connection'] ) {
+			return false;
+		}
 		// Keep short requests on the existing PhpRedis connection.
 		if ( ++$this->singles === 8 ) {
 			try {
