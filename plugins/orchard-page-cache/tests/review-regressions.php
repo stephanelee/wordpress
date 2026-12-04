@@ -244,4 +244,20 @@ try {
 	delete_option( $option );
 }
 
+// A drop-in that can't be removed is reported to the caller instead of stopping deactivation.
+$dropin = WP_CONTENT_DIR . '/advanced-cache.php';
+$early_before = (bool) get_option( 'orchard_pc_dropin_hash' );
+orchard_page_cache_sync_early( true );
+try {
+	add_filter( 'file_mod_allowed', $deny, 10, 2 );
+	$failed = orchard_page_cache_remove_integrations();
+	orchard_test_expect( isset( $failed[ $dropin ] ) && 'orchard_pc_dropin_hash' === $failed[ $dropin ], 'A stuck drop-in was not reported' );
+	orchard_test_expect( false !== strpos( orchard_page_cache_cleanup_warning( $failed ), $dropin ), 'The cleanup warning did not name the stuck file' );
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	orchard_test_expect( ! isset( orchard_page_cache_remove_integrations()[ $dropin ] ) && ! file_exists( $dropin ), 'The drop-in was not removed once allowed' );
+} finally {
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	orchard_page_cache_sync_early( $early_before );
+}
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );
