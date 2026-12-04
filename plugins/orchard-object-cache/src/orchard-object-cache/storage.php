@@ -76,9 +76,13 @@ final class Orchard_Object_Store {
 			return;
 		}
 		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
-		$script = "if redis.call('EXISTS', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1]); redis.call('SET', KEYS[2], '1', 'EX', 86400) end return 1";
-		if ( 1 !== $client->eval( $script, array( $this->root, $this->root . ':recovered:' . $token ), 2 ) ) {
+		$script = "if redis.call('EXISTS', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1]); redis.call('SET', KEYS[2], '1', 'EX', 86400) return 2 end return 1";
+		$result = $client->eval( $script, array( $this->root, $this->root . ':recovered:' . $token ), 2 );
+		if ( 1 !== $result && 2 !== $result ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
+		}
+		if ( 2 === $result ) {
+			$this->queue_full_cleanup( $client );
 		}
 		// If a new failure raced with us, leave it pending and bypass Redis for this request.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
@@ -151,18 +155,29 @@ final class Orchard_Object_Store {
 	}
 
 	public function remove_namespace(): bool {
+		return $this->remove_root( $this->root );
+	}
+
+	public function remove_other_namespace( string $root ): bool {
+		if ( ! preg_match( '/^orchard:v1:[0-9a-f]{64}$/D', $root ) || $root === $this->root ) {
+			return false;
+		}
+		return $this->remove_root( $root );
+	}
+
+	private function remove_root( string $root ): bool {
 		if ( '' !== $this->error ) {
 			return false;
 		}
 		try {
 			$this->connect();
-			if ( false === $this->redis->unlink( $this->root ) ) {
+			if ( false === $this->redis->unlink( $root ) ) {
 				return false;
 			}
 			$cursor = '0';
 			do {
 				// rawCommand distinguishes an empty scan page from a Redis error.
-				$page = $this->redis->rawCommand( 'SCAN', $cursor, 'MATCH', $this->root . ':*', 'COUNT', 256 );
+				$page = $this->redis->rawCommand( 'SCAN', $cursor, 'MATCH', $root . ':*', 'COUNT', 256 );
 				if ( ! is_array( $page ) || count( $page ) !== 2 || ! is_array( $page[1] ) ) {
 					return false;
 				}
@@ -239,13 +254,22 @@ final class Orchard_Object_Store {
 		return $this->root . ':pending-sweeps';
 	}
 
-	private function queue_sweep( string $generation, string $job ): void {
+	private function queue_sweep( string $generation, string $job, $client = null ): void {
+		$client = $client ?? $this->redis;
 		try {
-			$this->redis->rPush( $this->pending_sweeps(), $generation . '|' . $job );
-			$this->redis->expire( $this->pending_sweeps(), 86400 );
+			$client->rPush( $this->pending_sweeps(), $generation . '|' . $job );
+			$client->expire( $this->pending_sweeps(), 86400 );
 		} catch ( Throwable $e ) {
 			$this->fail( $e );
 		}
+	}
+
+	private function queue_full_cleanup( $client ): void {
+		$job       = bin2hex( random_bytes( 16 ) );
+		$inventory = $this->root . ':cleanup:' . $job;
+		$client->hSet( $inventory, 'pending', '1' );
+		$client->expire( $inventory, 86400 );
+		$this->queue_sweep( '', $job, $client );
 	}
 
 	private function sweep( string $generation, string $job ): bool {

@@ -42,4 +42,6 @@ add_action( 'orchard_object_cache_sweep', array( Plugin::class, 'sweep_flushed' 
 if ( defined( 'WP_CLI' ) && WP_CLI ) {
 	WP_CLI::add_command( 'orchard-cache health', array( Plugin::class, 'cli_health' ) );
 	WP_CLI::add_command( 'orchard-cache stats', array( Plugin::class, 'cli_stats' ) );
+	WP_CLI::add_command( 'orchard-cache sweep', array( Plugin::class, 'cli_sweep' ) );
+	WP_CLI::add_command( 'orchard-cache remove-namespace', array( Plugin::class, 'cli_remove_namespace' ) );
 }

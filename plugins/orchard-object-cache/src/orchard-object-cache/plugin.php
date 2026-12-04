@@ -279,6 +279,24 @@ final class Orchard_Object_Plugin {
 		\WP_CLI::success( __( 'Orchard Object Cache passed the Redis write/read/delete check.', 'orchard-object-cache' ) );
 	}
 
+	public static function cli_sweep() {
+		$cache = self::active();
+		if ( ! $cache ) {
+			\WP_CLI::error( __( 'Orchard Object Cache drop-in is inactive.', 'orchard-object-cache' ) );
+		}
+		if ( ! $cache->sweep_pending( 3600.0 ) ) {
+			\WP_CLI::error( __( 'Redis cleanup stopped. Run wp orchard-cache health.', 'orchard-object-cache' ) );
+		}
+		\WP_CLI::success( __( 'Queued Redis cleanup finished.', 'orchard-object-cache' ) );
+	}
+
+	public static function cli_remove_namespace( $args ) {
+		if ( ! make_store()->remove_other_namespace( (string) ( $args[0] ?? '' ) ) ) {
+			\WP_CLI::error( __( 'Give an old namespace key such as orchard:v1:<64 hex digits>, not the current one, and check Redis SCAN and UNLINK permissions.', 'orchard-object-cache' ) );
+		}
+		\WP_CLI::success( __( 'Removed the old namespace from Redis.', 'orchard-object-cache' ) );
+	}
+
 	public static function cli_stats() {
 		$cache = self::active();
 		if ( ! $cache ) {
