@@ -243,7 +243,7 @@ function orchard_page_cache_save() {
 	if ( $config['edge'] && ! orchard_page_cache_credentials() ) {
 		wp_die( esc_html__( 'Set the Cloudflare zone and API token constants before enabling this integration.', 'orchard-page-cache' ), '', array( 'response' => 400 ) );
 	}
-	update_option( 'orchard_page_cache_settings', $config, false );
+	update_option( 'orchard_page_cache_settings', $config, true );
 	orchard_page_cache_admin_done();
 }
 
@@ -277,7 +277,7 @@ function orchard_page_cache_apply_profile() {
 	$protected = array( 'comment_*', 'woocommerce_*', 'wordpress*', 'xf_*', 'edd_*', 'jetpack*', 'yith_wcwl_session_*',
 		'yith_wrvp_*', 'wpsc_*', 'ecwid*', 'ec_*', 'bookly*' );
 	$config['cookie_exclusions'] = implode( "\n", array_unique( array_merge( orchard_page_cache_lines( $config['cookie_exclusions'] ), $protected ) ) );
-	update_option( 'orchard_page_cache_settings', $config, false );
+	update_option( 'orchard_page_cache_settings', $config, true );
 }
 
 function orchard_page_cache_profile() {

@@ -41,7 +41,7 @@ Multisite global groups share values across blogs. Other groups have separate bl
 
 Allow EVALSHA, EVAL, GET, GETRANGE, MGET, SET, SCAN, HSCAN, HGET, HMGET, HSET, HDEL, HGETALL, HINCRBY, HLEN, HKEYS, HSTRLEN, PTTL, TIME, EXISTS, UNLINK and EXPIRE on the Orchard Object Cache namespace. PEXPIREAT lets Redis versions before 7.4 keep a batch in one shared-expiry hash. With a restricted ACL Orchard Object Cache can store those entries as expiring strings. Redis 7.4+ also uses HEXISTS, HEXPIRE, HPEXPIRETIME and HPEXPIREAT. Allow AUTH and SELECT as required by the connection. Restrict Redis write access to trusted applications because WordPress cache values can contain serialized PHP objects.
 
-Deactivation removes the owned loader. Uninstall removes the recorded Redis namespace, including retired objects and analytics. Keep the activation-time Redis settings available until deletion finishes. If Redis is unavailable or the configured target differs, restore access to the recorded target and retry. A legacy installation deactivated before it recorded its namespace requires manual cleanup of that former namespace.
+Deactivation removes the owned loader. Uninstall unlinks the recorded generation directory in Redis in one operation. Retired keys expire according to their existing TTLs. To remove them sooner, use `wp orchard-cache remove-namespace` from an installation pointing at the former Redis database with a different active namespace. If the target changed, uninstall leaves the old namespace in place and reports its recorded key in WP-CLI or the PHP error log when available. When upgrading to 1.3.17, deploy the PHP files and Lua script together on every worker.
 
 ### Upgrading
 
@@ -55,7 +55,7 @@ Version 1.2 reads cache entries created by 1.0 and 1.1. When upgrading an instal
 
 ## Prefetching
 
-Orchard Object Cache learns individual and bulk object reads during the main WordPress query and theme rendering on anonymous pages. When a path is revisited, the plugin fetches the groups in its saved plan in one Redis request and decodes each value when WordPress uses it. The plan stores key names and a path digest for up to one day. Each installation has at most 4,096 plan slots. A plan tracks up to 64 keys across posts, post metadata, terms, term metadata, options, post and term query results, and the built-in category, tag and post-format relationships. A route with at least three distinct observed keys can batch them across groups. Speculative reads share a 64 KiB wire budget with ordinary read-ahead.
+Orchard Object Cache learns individual and bulk object reads during the main WordPress query and theme rendering on anonymous pages. When a path is revisited, the plugin fetches the groups in its saved plan in one Redis request and decodes each value when WordPress uses it. The plan stores key names and a path digest for up to one day. Each installation has at most 4,096 plan slots with up to four paths per slot. A plan tracks up to 64 keys across posts, post metadata, terms, term metadata, options, post and term query results, and the built-in category, tag and post-format relationships. A route with at least three distinct observed keys can batch them across groups. Speculative reads share a 64 KiB wire budget with ordinary read-ahead.
 
 Requests with cookies, authentication, or query strings are skipped. The optimizer checks eligibility at `pre_get_posts` for the main query and again at `template_include`. It saves a plan only when the request reaches an eligible theme template. Disable it with `'url_prefetch' => false`, or use the `orchard_object_cache_prefetch_url` filter (boolean, request path) to enable it for specific hot paths.
 
@@ -102,3 +102,5 @@ Settings shows a 24-hour UTC table with hit rates, Redis calls and milliseconds 
 - Orchard Object Cache connects to a standalone writable Redis endpoint through PhpRedis.
 - Redis Cluster and proxies that require every key to be declared to a script, such as some managed Redis gateways, are not supported. The cache script derives key names from the installation root while it runs, so those endpoints reject it with cross-slot or undeclared-key errors. Site Health and `wp orchard-cache health` then report that the endpoint is a Redis Cluster or a key-checking proxy.
 
+
+On multisite, installation-wide connection details, measurements and traffic totals are available under **Network Admin → Settings → Orchard Object Cache**. Site administrators can change their site’s analytics preference under Settings.
