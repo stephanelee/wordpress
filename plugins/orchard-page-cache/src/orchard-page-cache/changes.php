@@ -275,13 +275,15 @@ function orchard_page_cache_post_meta( $meta, $id, $key ) {
 			orchard_page_cache_content_changed();
 			return;
 		}
+		$readers = array( 'meta/' . $id . '/' . strtolower( $key ), 'meta/' . $id . '/' );
 		if ( ! is_post_publicly_viewable( $post ) && ! Orchard_Page_Changes::shared_content( $post ) ) {
+			orchard_page_cache_invalidate_urls( array(), array(), false, $readers, false );
 			return;
 		}
 		// A query can gain or lose a post even if its previous result was empty.
 		update_option( 'orchard_pc_meta_serial', wp_generate_uuid4(), false );
 		$urls = '' === $post->post_password && is_post_publicly_viewable( $post ) ? array( get_permalink( $post ) ) : array();
-		$dependencies = array( 'meta/' . $id . '/' . strtolower( $key ), 'meta/' . $id . '/', 'meta-query/' . strtolower( $key ), 'meta-query/' );
+		$dependencies = array_merge( $readers, array( 'meta-query/' . strtolower( $key ), 'meta-query/' ) );
 		orchard_page_cache_invalidate_urls( $urls, $urls, false, $dependencies, false );
 	}
 }

@@ -203,6 +203,17 @@ update_post_meta( $draft, '_price', '9.00' );
 orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) === $serial && orchard_test_epoch() === $epoch &&
 	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', get_permalink( $draft ) ) ), 'Draft metadata invalidated public pages' );
 wp_delete_post( $draft, true );
+register_post_type( 'orchard_internal', array( 'public' => false ) );
+$internal = orchard_test_post( 'orchard_internal' );
+$hours_page = home_url( '/opening-hours/' );
+orchard_page_cache_register_dependency( orchard_test_epoch(), 'meta/' . $internal . '/', $hours_page );
+$hours_revision = orchard_page_cache_revision( $hours_page );
+$serial = get_option( 'orchard_pc_meta_serial' );
+update_post_meta( $internal, 'opening_hours', '9:00-17:00' );
+orchard_test_expect( orchard_page_cache_revision( $hours_page ) !== $hours_revision, 'Internal post metadata left its public reader cached' );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) === $serial && orchard_test_epoch() === $epoch &&
+	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', get_permalink( $internal ) ) ), 'Internal post metadata invalidated beyond its readers' );
+wp_delete_post( $internal, true );
 $enable_preload = static function ( $settings ) { $settings['preload'] = 1; $settings['recent_warm'] = 1; return $settings; };
 add_filter( 'option_orchard_page_cache_settings', $enable_preload );
 $recent_url = home_url( '/recent-landing/' );
