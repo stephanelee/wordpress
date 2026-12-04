@@ -49,7 +49,7 @@ function orchard_page_cache_last_purge_job_id() {
 	global $wpdb;
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Snapshot the queued URL purges by escaped prefix.
 	$id = $wpdb->get_var( $wpdb->prepare( "SELECT MAX(option_id) FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%' ) );
-	return $wpdb->last_error ? 0 : (int) $id;
+	return $wpdb->last_error ? null : $id;
 }
 
 function orchard_page_cache_request_full_purge() {
@@ -63,7 +63,7 @@ function orchard_page_cache_request_full_purge() {
 function orchard_page_cache_drop_purge_jobs_through( $last_id ) {
 	global $wpdb;
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Remove only the URL purges that existed before the full purge was requested.
-	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s AND option_id <= %d", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%', $last_id ) );
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s AND option_id <= CAST(%s AS DECIMAL(20,0))", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%', $last_id ) );
 }
 
 function orchard_page_cache_job_count( $kind ) {
