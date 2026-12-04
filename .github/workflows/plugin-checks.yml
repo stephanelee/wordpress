@@ -1,0 +1,126 @@
+name: Orchard plugin checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  standards:
+    name: WordPress coding standards and Lua tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - run: composer lint
+      - name: Test the Redis Lua script
+        working-directory: plugins/orchard-object-cache
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          lua5.1 tests/lua.lua
+
+  integration:
+    name: ${{ matrix.plugin }} on PHP ${{ matrix.php }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: [orchard-object-cache, orchard-page-cache]
+        php: ['8.3', '8.6']
+        include:
+          - plugin: orchard-object-cache
+            php: '8.0'
+          - plugin: orchard-page-cache
+            php: '7.4'
+    services:
+      database:
+        image: mariadb:10.11
+        env:
+          MARIADB_DATABASE: wordpress
+          MARIADB_USER: orchard
+          MARIADB_PASSWORD: disposable
+          MARIADB_RANDOM_ROOT_PASSWORD: 'yes'
+        ports: ['3306/tcp']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=15
+      redis:
+        image: ${{ matrix.plugin == 'orchard-object-cache' && 'redis:7.4' || '' }}
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd="redis-cli ping" --health-interval=5s
+          --health-timeout=3s --health-retries=10
+    env:
+      PLUGIN: ${{ matrix.plugin }}
+      PHP_SERIES: ${{ matrix.php }}
+      ORCHARD_TEST_SITE: disposable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mysqli, mbstring, dom, redis, pcntl
+          tools: wp-cli
+          coverage: none
+      - name: Check PHP syntax
+        run: find "plugins/$PLUGIN/src" -name '*.php' -print0 | xargs -0 -n 1 php -l
+      - name: Install matching PHP CGI
+        if: matrix.plugin == 'orchard-page-cache'
+        run: |
+          if [[ ! -x "/usr/bin/php-cgi$PHP_SERIES" ]]; then
+            sudo add-apt-repository --yes ppa:ondrej/php
+            sudo apt-get install -y "php${PHP_SERIES}-cgi"
+          fi
+          mkdir -p "$RUNNER_TEMP/orchard-bin"
+          ln -s "/usr/bin/php-cgi$PHP_SERIES" "$RUNNER_TEMP/orchard-bin/php-cgi"
+          echo "$RUNNER_TEMP/orchard-bin" >> "$GITHUB_PATH"
+      - name: Install disposable WordPress and activate plugin
+        env:
+          DB_PORT: ${{ job.services.database.ports[3306] }}
+        run: bash .github/scripts/install-test-site.sh
+      - name: Check WordPress.org directory requirements
+        if: matrix.php == '8.3'
+        run: bash .github/scripts/check-directory.sh
+      - name: Exercise Redis caching, races and outage recovery
+        if: matrix.plugin == 'orchard-object-cache'
+        env:
+          ORCHARD_TEST_PAUSE_REDIS: '1'
+        run: |
+          php -r 'exit(extension_loaded("redis") && function_exists("pcntl_fork") ? 0 : 1);'
+          wp --path="$WP_SITE" orchard-cache health
+          wp --path="$WP_SITE" eval-file "$GITHUB_WORKSPACE/plugins/$PLUGIN/tests/wordpress.php"
+      - name: Exercise invalidation, Cloudflare cleanup and page delivery
+        if: matrix.plugin == 'orchard-page-cache'
+        run: |
+          php-cgi -v | grep -F "PHP $PHP_SERIES."
+          tests="$GITHUB_WORKSPACE/plugins/$PLUGIN/tests"
+          wp --path="$WP_SITE" eval-file "$tests/review-regressions.php"
+          wp --path="$WP_SITE" eval-file "$tests/campaign-rules.php"
+          python3 "$tests/delivery-regressions.py" "$WP_SITE"
+          python3 "$tests/freshness.py" "$WP_SITE"
+
+  required:
+    name: Orchard CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    needs: [standards, integration]
+    if: always()
+    steps:
+      - name: Require every plugin check to pass
+        env:
+          STANDARDS: ${{ needs.standards.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+        run: test "$STANDARDS" = success && test "$INTEGRATION" = success

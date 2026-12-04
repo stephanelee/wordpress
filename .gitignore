@@ -5,3 +5,5 @@
 /plugins/orchard-page-cache/tests/*
 !/plugins/orchard-page-cache/tests/review-regressions.php
 !/plugins/orchard-page-cache/tests/delivery-regressions.py
+
+/vendor/
