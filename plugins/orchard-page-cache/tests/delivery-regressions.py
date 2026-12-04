@@ -22,6 +22,9 @@ if ( getenv( 'ORCHARD_CASE' ) === 'baseline' ) {
 }
 add_filter( 'pre_option_home', static function () { return 'https://orchard.invalid'; } );
 add_filter( 'pre_http_request', static function () { return new WP_Error( 'offline' ); } );
+if ( getenv( 'ORCHARD_LOCALE' ) ) {
+    add_filter( 'locale', static function () { return getenv( 'ORCHARD_LOCALE' ); } );
+}
 add_filter( 'pre_option_orchard_page_cache_settings', static function () {
     if ( getenv( 'ORCHARD_CASE' ) === 'profile' ) { return false; }
     return array(
@@ -51,12 +54,12 @@ require getenv( 'ORCHARD_WP' ) . '/wp-blog-header.php';
 template = '<html><head><title>Fixture</title></head><body><img src="/apple.png"></html>'
 
 
-def response(script, case, uri="/"):
+def response(script, case, uri="/", extra=None):
     env = dict(os.environ, REDIRECT_STATUS="200", REQUEST_METHOD="GET", REQUEST_URI=uri, QUERY_STRING=uri.partition("?")[2],
                SCRIPT_NAME="/index.php", SCRIPT_FILENAME=str(script), DOCUMENT_ROOT=str(site),
                HTTP_HOST="orchard.invalid", SERVER_NAME="orchard.invalid", SERVER_PORT="443",
                HTTPS="on", HTTP_ACCEPT="text/html", HTTP_USER_AGENT=ua, SERVER_PROTOCOL="HTTP/1.1",
-               ORCHARD_WP=str(site), ORCHARD_CASE=case)
+               ORCHARD_WP=str(site), ORCHARD_CASE=case, **(extra or {}))
     result = subprocess.run(["php-cgi"], env=env, stdout=subprocess.PIPE, check=True)
     headers, body = result.stdout.split(b"\r\n\r\n", 1)
     return BytesParser().parsebytes(headers), body
@@ -99,4 +102,12 @@ with tempfile.TemporaryDirectory() as work:
     Path(work, 'template.php').write_text('<html><head></head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
     headers, body = response(script, 'profile')
     assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
+    # Once a URL renders in another locale, it leaves the early cache, which keys by URL only.
+    Path(work, 'template.php').write_text(template)
+    headers, _ = response(script, "early")
+    assert headers["X-Orchard-Cache"] == "EARLY-HIT", headers
+    response(script, "normal", extra={"ORCHARD_LOCALE": "fr_FR"})
+    for _ in range(2):
+        headers, _ = response(script, "early")
+        assert headers["X-Orchard-Cache"] in ("MISS", "HIT"), headers
 print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag and maintenance status.")
