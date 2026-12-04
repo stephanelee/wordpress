@@ -45,6 +45,7 @@ jobs:
         include:
           - plugin: orchard-object-cache
             php: '8.0'
+            redis: '6.2'
           - plugin: orchard-page-cache
             php: '7.4'
     services:
@@ -60,7 +61,7 @@ jobs:
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
           --health-interval=5s --health-timeout=5s --health-retries=15
       redis:
-        image: ${{ matrix.plugin == 'orchard-object-cache' && 'redis:7.4' || '' }}
+        image: ${{ matrix.plugin == 'orchard-object-cache' && format('redis:{0}', matrix.redis || '7.4') || '' }}
         ports: ['6379:6379']
         options: >-
           --health-cmd="redis-cli ping" --health-interval=5s
@@ -104,6 +105,12 @@ jobs:
           php -r 'exit(extension_loaded("redis") && function_exists("pcntl_fork") ? 0 : 1);'
           wp --path="$WP_SITE" orchard-cache health
           wp --path="$WP_SITE" eval-file "$GITHUB_WORKSPACE/plugins/$PLUGIN/tests/wordpress.php"
+      - name: Check multisite administrator access
+        if: matrix.plugin == 'orchard-object-cache' && matrix.php == '8.3'
+        run: |
+          wp --path="$WP_SITE" core multisite-convert
+          wp --path="$WP_SITE" plugin activate orchard-object-cache --network
+          wp --path="$WP_SITE" eval-file "$GITHUB_WORKSPACE/plugins/$PLUGIN/tests/network-admin.php"
       - name: Exercise invalidation, Cloudflare cleanup and page delivery
         if: matrix.plugin == 'orchard-page-cache'
         run: |

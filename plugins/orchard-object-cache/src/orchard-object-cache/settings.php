@@ -11,7 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 
 function orchard_object_cache_settings_url() {
-	return admin_url( 'options-general.php?page=orchard-object-cache' );
+	return is_multisite() ? network_admin_url( 'settings.php?page=orchard-object-cache' ) : admin_url( 'options-general.php?page=orchard-object-cache' );
 }
 
 function orchard_object_cache_size_ajax() {
@@ -40,18 +40,28 @@ function orchard_object_cache_size_ajax() {
 }
 
 function orchard_object_cache_plugin_links( $links ) {
-	if ( current_user_can( 'manage_options' ) ) {
+	if ( orchard_object_cache_can_flush() ) {
 		$links = array( 'settings' => '<a href="' . esc_url( orchard_object_cache_settings_url() ) . '">' . esc_html__( 'Settings', 'orchard-object-cache' ) . '</a>' ) + $links;
 	}
 	return $links;
 }
 
 function orchard_object_cache_menu() {
-	add_options_page( __( 'Orchard Object Cache', 'orchard-object-cache' ), __( 'Orchard Object Cache', 'orchard-object-cache' ), 'manage_options', 'orchard-object-cache', 'orchard_object_cache_settings_page' );
+	add_submenu_page( is_multisite() ? 'settings.php' : 'options-general.php', __( 'Orchard Object Cache', 'orchard-object-cache' ),
+		__( 'Orchard Object Cache', 'orchard-object-cache' ), is_multisite() ? 'manage_network_options' : 'manage_options',
+		'orchard-object-cache', 'orchard_object_cache_settings_page' );
+}
+
+function orchard_object_cache_site_analytics_menu() {
+	add_options_page( __( 'Orchard Object Cache', 'orchard-object-cache' ), __( 'Orchard Object Cache', 'orchard-object-cache' ), 'manage_options', 'orchard-object-cache-analytics', static function () {
+		echo '<div class="wrap"><h1>' . esc_html__( 'Orchard Object Cache', 'orchard-object-cache' ) . '</h1>';
+		orchard_object_cache_analytics_settings( Orchard\ObjectCache\settings() );
+		echo '</div>';
+	} );
 }
 
 function orchard_object_cache_dashboard_widget() {
-	if ( current_user_can( 'manage_options' ) ) {
+	if ( orchard_object_cache_can_flush() ) {
 		wp_add_dashboard_widget( 'orchard_object_cache_status', __( 'Orchard Object Cache', 'orchard-object-cache' ), 'orchard_object_cache_dashboard_status' );
 	}
 }
@@ -199,7 +209,9 @@ function orchard_object_cache_settings_page() {
 	echo '</dl>';
 	orchard_object_cache_flush_form();
 	echo '<h2>' . esc_html__( 'Analytics', 'orchard-object-cache' ) . '</h2>';
-	orchard_object_cache_analytics_settings( $config );
+	if ( ! is_multisite() ) {
+		orchard_object_cache_analytics_settings( $config );
+	}
 	if ( $cache && '' === $issue ) {
 		echo '<h3>' . esc_html__( 'Current UTC hour', 'orchard-object-cache' ) . '</h3><dl>';
 		foreach ( $cache->hourly() ?? array() as $metric => $value ) {

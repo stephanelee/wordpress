@@ -15,14 +15,25 @@ if ( $orchard_cache ) {
 }
 $orchard_namespace = \Orchard\ObjectCache\Plugin::remove_recorded_namespace();
 if ( 'failed' === $orchard_namespace ) {
-	wp_die( esc_html__( 'Orchard Object Cache could not remove its Redis data. Restore the Redis configuration used at activation and its SCAN and UNLINK permissions, then retry deletion.', 'orchard-object-cache' ) );
+	wp_die( esc_html__( 'Orchard Object Cache could not remove its Redis data. Restore the Redis configuration used at activation and its UNLINK permission, then retry deletion.', 'orchard-object-cache' ) );
 }
 if ( 'unavailable' === $orchard_namespace ) {
 	wp_die( esc_html__( 'Orchard Object Cache could not read its installation identity, so it cannot tell whether its Redis data is still where it was recorded. Check database access, then retry deletion.', 'orchard-object-cache' ) );
 }
-if ( 'changed' === $orchard_namespace && defined( 'WP_CLI' ) && WP_CLI ) {
-	\WP_CLI::warning( __( 'The Redis configuration changed since Orchard Object Cache last used it, so its data under the previous configuration was left in place. Cached values there expire within 7 days, but the namespace index has no expiry. Remove the old orchard:v1: keys on that Redis server if you no longer need them.', 'orchard-object-cache' ) );
+if ( 'changed' === $orchard_namespace ) {
+	$orchard_root = get_site_option( 'orchard_object_cache_uninstall_root', '' );
+	$orchard_message = __( 'Orchard Object Cache left its former Redis namespace on the previously configured server.', 'orchard-object-cache' );
+	if ( is_string( $orchard_root ) && preg_match( '/^orchard:v1:[0-9a-f]{64}$/D', $orchard_root ) ) {
+		$orchard_message .= ' ' . $orchard_root;
+	}
+	if ( defined( 'WP_CLI' ) && WP_CLI ) {
+		\WP_CLI::warning( $orchard_message );
+	} else {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- An uninstalled plugin cannot register a future admin notice.
+		error_log( $orchard_message );
+	}
 }
+delete_site_option( 'orchard_object_cache_uninstall_root' );
 
 global $wpdb;
 // These bootstrap records are shared across blogs and are always read directly from SQL.

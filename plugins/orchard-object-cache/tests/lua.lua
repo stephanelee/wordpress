@@ -8,7 +8,7 @@ local function equal(want, got)
     assertions = assertions + 1
     assert(want == got, tostring(want) .. " != " .. tostring(got))
 end
-local sweepPage, measured_size, deny_absolute_expiry
+local sweepPage, measured_size, deny_absolute_expiry, pending_tail
 local clock_us = "0"
 local deadlines, fieldDeadlines = {}, {}
 local function dispatch(cmd, key, ...)
@@ -76,6 +76,7 @@ local function dispatch(cmd, key, ...)
         deadlines[key] = a[1]; return 1
     end
     if cmd == "LREM" then return 1 end
+    if cmd == "LRANGE" then return {pending_tail} end
     if cmd == "RPUSH" then return 1 end
     if cmd == "EXPIRE" then if not db[key] then return 0 end; deadlines[key] = a[1]; return 1 end
     if cmd == "HINCRBY" then
@@ -296,6 +297,10 @@ run("flush_group")
 local old, live, mixed_id, growing = string.rep("a",32), string.rep("b",32), string.rep("c",32), string.rep("d",32)
 run("flush","job")
 equal("|job",queued_entry())
+pending_tail = "|job"
+run("flush","coalesced")
+equal("|job",queued_entry())
+pending_tail = nil
 db.namespace = {group=live, hashed="~"..old, mixed="+"..mixed_id, growing="!"..growing}
 local new_base, new_overlay = string.rep("e",32),string.rep("f",32)
 db.namespace.new_mixed = "+~"..new_base..":"..new_overlay

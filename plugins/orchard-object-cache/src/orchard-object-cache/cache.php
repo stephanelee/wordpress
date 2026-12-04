@@ -321,7 +321,13 @@ final class Orchard_Object_Cache {
 		}
 		// A fixed number of slots bounds metadata even on sites with millions of URLs.
 		$slot = hexdec( substr( $id, 0, 3 ) );
-		$plan = $this->get( $slot, 'orchard-url-plans' );
+		$plans = $this->get( $slot, 'orchard-url-plans' );
+		// Read single-plan slots written by previous releases.
+		if ( isset( $plans['id'] ) ) {
+			$plans = array( $plans['id'] => $plans );
+		}
+		$plans = is_array( $plans ) ? $plans : array();
+		$plan = $plans[ $id ] ?? null;
 		if ( is_array( $plan ) && ( $plan['id'] ?? '' ) === $id ) {
 			$args = array( $this->ahead_budget );
 			$remaining = 64;
@@ -356,7 +362,7 @@ final class Orchard_Object_Cache {
 				}
 			}
 		}
-		$this->route = array( 'slot' => $slot, 'id' => $id, 'blog' => $this->blog_prefix, 'previous' => $plan, 'rendering' => $rendering );
+		$this->route = array( 'slot' => $slot, 'id' => $id, 'blog' => $this->blog_prefix, 'plans' => $plans, 'rendering' => $rendering );
 	}
 
 	private function learn_key( $group, $key ) {
@@ -376,10 +382,17 @@ final class Orchard_Object_Cache {
 		$this->route = null;
 		// All groups share the same replay, including groups with only one key.
 		if ( $route['rendering'] && $route['blog'] === $this->blog_prefix && $this->learned_count >= 3 ) {
-			$keys = array_map( 'array_values', $this->learned );
-			$previous = $route['previous'];
-			if ( ( $previous['id'] ?? '' ) !== $route['id'] || $previous['keys'] !== $keys || time() - $previous['saved'] > 3600 ) {
-				$this->set( $route['slot'], array( 'id' => $route['id'], 'keys' => $keys, 'saved' => time() ), 'orchard-url-plans', 86400 );
+			ksort( $this->learned, SORT_STRING );
+			$keys = array_map( static function ( $group ) {
+				ksort( $group, SORT_STRING );
+				return array_values( $group );
+			}, $this->learned );
+			$plans = $route['plans'];
+			$previous = $plans[ $route['id'] ] ?? null;
+			if ( ! $previous || $previous['keys'] !== $keys || time() - $previous['saved'] > 3600 ) {
+				unset( $plans[ $route['id'] ] );
+				$plans[ $route['id'] ] = array( 'id' => $route['id'], 'keys' => $keys, 'saved' => time() );
+				$this->set( $route['slot'], array_slice( $plans, -4, null, true ), 'orchard-url-plans', 86400 );
 			}
 		}
 		$this->learned = array();

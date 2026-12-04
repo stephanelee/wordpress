@@ -3,7 +3,7 @@ Contributors: orchardp
 Tags: object cache, redis, performance
 Requires at least: 6.1
 Tested up to: 7.1
-Stable tag: 1.3.16
+Stable tag: 1.3.17
 Requires PHP: 8.0
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -46,6 +46,10 @@ No. Orchard Object Cache needs a standalone Redis server. Redis Cluster and prox
 Orchard Object Cache stores values requested through the WordPress object-cache API. It can be used alongside a separate full-page cache.
 
 == Changelog ==
+
+= 1.3.17 =
+* Measure cache size on demand, retire the generation directory on uninstall, and combine pending full flushes.
+* Reduce URL prefetch plan churn and restrict installation-wide metrics to network administrators on multisite.
 
 = 1.3.16 =
 * Check the install folder before activation and remove the recorded Redis namespace at uninstall.
