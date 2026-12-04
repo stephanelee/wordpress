@@ -19,8 +19,9 @@ final class Orchard_Object_Store {
 	// The release test checks this against cache.lua. Redis normally has the script.
 	private const SCRIPT_SHA = '62b30d39cf0df5cab0b1373c568f7a04549ae88e';
 	private $generations = array();
-	private $marked      = false;
+	private $token;
 	private $unrecorded  = false;
+	private $finishing   = false;
 	public $error        = '';
 	public $calls        = 0;
 	public $micros       = 0;
@@ -51,44 +52,55 @@ final class Orchard_Object_Store {
 		$this->recovery_option = null;
 	}
 
-	// Record the first unconfirmed write right away. Later failures in the same request
-	// only set a flag, and finish_unconfirmed() records one more token at shutdown.
-	// An outage then costs at most two database writes per request instead of one per
-	// cache write, and a recovery that runs mid-request still sees a token issued
-	// after this request's last failed write.
+	// Each failed write must leave a token that a later recovery will see. While the
+	// token this request last recorded is still pending, no recovery has run since,
+	// so that token already covers the new failure: check it with a lock-free read
+	// instead of rewriting the shared row. Skipped failures get one more token at
+	// shutdown, which also covers a recovery that was between its Redis step and
+	// its token delete when the read ran.
 	public function mark_unconfirmed(): void {
+		global $wpdb;
 		if ( null === $this->recovery_option ) {
 			return;
 		}
-		if ( $this->marked ) {
-			$this->unrecorded = true;
-			return;
+		if ( null !== $this->token ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Bypass the object cache for the shared recovery marker.
+			$pending = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
+			if ( ! $wpdb->last_error && $pending === $this->token ) {
+				$this->unrecorded = true;
+				return;
+			}
 		}
-		$this->marked = true;
-		register_shutdown_function( array( $this, 'finish_unconfirmed' ) );
 		$this->record_unconfirmed();
 	}
 
 	public function finish_unconfirmed(): void {
-		if ( ! $this->unrecorded || null === $this->recovery_option ) {
-			return;
+		if ( $this->unrecorded && null !== $this->recovery_option ) {
+			$this->record_unconfirmed();
 		}
-		$this->unrecorded = false;
-		$this->record_unconfirmed();
 	}
 
 	// Use SQL directly: the option API itself calls the object cache.
 	private function record_unconfirmed(): void {
 		global $wpdb;
+		if ( ! $this->finishing ) {
+			$this->finishing = true;
+			register_shutdown_function( array( $this, 'finish_unconfirmed' ) );
+		}
 		// A fresh token for each record prevents a concurrent recovery from acknowledging a later write.
+		$token = bin2hex( random_bytes( 16 ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$recorded = $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option,
-			'option_value' => bin2hex( random_bytes( 16 ) ), 'autoload' => 'no' ) );
+			'option_value' => $token, 'autoload' => 'no' ) );
 		if ( false === $recorded ) {
-			// Retry once at shutdown in case the database recovers during the request.
+			// Retry at the next failure or at shutdown, in case the database recovers.
+			$this->token      = null;
 			$this->unrecorded = true;
 			$this->fail( new Orchard_Object_Store_Failure( 'Cache recovery could not be recorded. Flush the object cache after database access is restored.' ) );
+			return;
 		}
+		$this->token      = $token;
+		$this->unrecorded = false;
 	}
 
 	private function recover( $client ): void {

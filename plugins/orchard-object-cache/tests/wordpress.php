@@ -522,8 +522,8 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
-// An outage records the recovery marker once right away and at most once more at
-// shutdown, not once per failed cache write.
+// An outage rewrites the shared recovery marker only when no token from this request
+// is still pending, plus once at shutdown, instead of once per failed cache write.
 global $wpdb;
 $outage_prefix = $prefix . '-outage';
 $marker = 'orchard_object_cache_recovery_' . hash('sha256', $outage_prefix);
@@ -545,11 +545,20 @@ try {
     $offline->set_multiple(['x' => 1, 'y' => 2], 'outage');
     $offline->replace('x', 3, 'outage');
     $check(1, $marker_writes);
+    // A recovery in another worker consumes the token. The next failure records a new one.
+    $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
+    $offline->set('after-recovery', 1, 'outage');
+    $check(2, $marker_writes);
     $check(true, null !== $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $marker)));
+    // Nothing was skipped since that record, so shutdown has nothing to add.
     $offline_store->finish_unconfirmed();
     $check(2, $marker_writes);
-    $offline_store->finish_unconfirmed();
+    $offline->delete('skipped', 'outage');
     $check(2, $marker_writes);
+    $offline_store->finish_unconfirmed();
+    $check(3, $marker_writes);
+    $offline_store->finish_unconfirmed();
+    $check(3, $marker_writes);
 } finally {
     remove_filter('query', $count_marker);
     $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
