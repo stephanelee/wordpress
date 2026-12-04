@@ -546,6 +546,7 @@ $auto_marker_value = static function () use ($wpdb, $auto_marker) {
     return $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $auto_marker));
 };
 $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $auto_marker]);
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $auto_marker . '_claim']);
 $auto_writer = new Cache(Orchard\ObjectCache\make_store(), true, 1);
 $auto_writer->set('price', 'old', 'bootstrap-race', 600);
 $check('old', $auto_writer->get('price', 'bootstrap-race', true));
@@ -571,6 +572,18 @@ $accepted = new Cache(new Store($config, $counted_identity, true), true, 1);
 $check(0, $identity_lookups);
 $accepted->get('price', 'bootstrap-race', true);
 $check(1, $identity_lookups);
+$auto_writer->set('price', 'old', 'bootstrap-race', 600);
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $auto_marker . '_claim', 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+$check(false, (new Cache(Orchard\ObjectCache\make_store(), true, 1))->get('price', 'bootstrap-race', true));
+$check(null, $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $auto_marker . '_claim')));
+$check(null, $auto_marker_value());
+$signed_automatic = static function () use ($config) {
+    return new Cache(new Store(['signing_key' => 'fixture-signing-key'] + $config, static function () {
+        return Orchard\ObjectCache\automatic_identity();
+    }, true), true, 1);
+};
+$signed_automatic()->set('first', 'written before any read', 'bootstrap-signed', 600);
+$check('written before any read', $signed_automatic()->get('first', 'bootstrap-signed', true));
 global $wpdb;
 $outage_prefix = $prefix . '-outage';
 $marker = 'orchard_object_cache_recovery_' . hash('sha256', $outage_prefix);
@@ -748,6 +761,50 @@ $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $legacy_marker,
 $check(false, $client($legacy_prefix)->get('hours', 'legacy', true));
 $check(null, $option_value($legacy_marker));
 $redis->unlink($legacy_root . ':recovered:' . $legacy_token);
+$signed_prefix = $prefix . '-signed';
+$signed_writer = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
+$signed_reader = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
+$other_key_reader = $client($signed_prefix, ['signing_key' => 'another-key'] + $config);
+$unsigned_client = $client($signed_prefix);
+$signed_writer->set('page', ['title' => 'signed'], 'signing', 60);
+$check(['title' => 'signed'], $signed_reader->get('page', 'signing', true));
+$check(false, $unsigned_client->get('page', 'signing', true));
+$signed_writer->set('page', ['title' => 'signed again'], 'signing', 60);
+$check(false, $other_key_reader->get('page', 'signing', true));
+$unsigned_client->set('injected', new ArrayObject(['planted']), 'signing', 60);
+$check(false, $signed_reader->get('injected', 'signing', true));
+$codec = static function (Cache $cache) {
+    return [
+        \Closure::bind(fn(array $entry, string $scope, $key) => $this->encode($entry, $scope, $key), $cache, $cache),
+        \Closure::bind(fn(string $wire, string $scope, $key) => $this->decode($wire, $scope, $key), $cache, $cache),
+    ];
+};
+[$sign, $verify] = $codec($signed_writer);
+$wire = $sign(['value', 0], '1:signing', 'page');
+$check(['value', 0], $verify($wire, '1:signing', 'page'));
+$check(null, $verify($wire, '1:signing', 'other-page'));
+$check(null, $verify($wire, '1:other-group', 'page'));
+$check(null, $verify($wire, 'g:signing', 'page'));
+[, $neighbor_verify] = $codec($client($signed_prefix . '-neighbor', ['signing_key' => 'fixture-signing-key'] + $config));
+$check(null, $neighbor_verify($wire, '1:signing', 'page'));
+$check(null, $verify($sign(['value', 0], '1:sign', 'ingpage'), '1:signing', 'page'));
+$check(['value', 0], $verify($sign(['value', 0], '1:signing', 12), '1:signing', '12'));
+foreach ([false, '', ['secret'], 0] as $invalid_key) {
+    $invalid_store = new Store(['signing_key' => $invalid_key] + $config, $signed_prefix);
+    $check('Invalid Redis signing key. Set signing_key to a non-empty string or remove it.', $invalid_store->error);
+    $invalid_client = new Cache($invalid_store, true, 1);
+    $check(false, $invalid_client->get('injected', 'signing', true));
+    $check(false, $invalid_client->health() === '');
+}
+$vector_store = new Store(['signing_key' => 'fixture-signing-key'] + $config, 'signing-vector');
+$check('2dc21677afb46de0f13a7eaf629962baa6445e499c0f59be6f602d17ce0cf543', bin2hex($vector_store->signature('1:signing', 'page', 'payload')));
+global $wpdb;
+$misconfigured_recovery = 'orchard_object_cache_recovery_' . hash('sha256', $signed_prefix);
+$recorded_recovery = static fn() => $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $misconfigured_recovery));
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery]);
+(new Cache(new Store(['signing_key' => ''] + $config, $signed_prefix), true, 1))->set('page', 'changed while misconfigured', 'signing', 60);
+$check(true, is_string($recorded_recovery()) && '' !== $recorded_recovery());
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery]);
 $active_cache = Plugin::active();
 $calls_before_status = $active_cache->metrics()['redis_calls'];
 $check('', Plugin::current_issue());

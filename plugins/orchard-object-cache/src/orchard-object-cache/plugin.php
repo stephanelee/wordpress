@@ -116,6 +116,7 @@ final class Orchard_Object_Plugin {
 			'Redis socket write failed.' => __( 'Redis socket write failed.', 'orchard-object-cache' ),
 			'TLS connection failed. Check the hostname, CA and port.' => __( 'TLS connection failed. Check the hostname, CA and port.', 'orchard-object-cache' ),
 			'The Redis write/read/delete check failed.' => __( 'The Redis write/read/delete check failed.', 'orchard-object-cache' ),
+			'Invalid Redis signing key. Set signing_key to a non-empty string or remove it.' => __( 'Invalid Redis signing key. Set signing_key to a non-empty string or remove it.', 'orchard-object-cache' ),
 			'Redis rejected the cache script because the endpoint is a Redis Cluster or a proxy that requires declared keys. Use a standalone Redis server.' => __( 'Redis rejected the cache script because the endpoint is a Redis Cluster or a proxy that requires declared keys. Use a standalone Redis server.', 'orchard-object-cache' ),
 			default => $error,
 		};
