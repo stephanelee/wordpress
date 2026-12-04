@@ -253,13 +253,18 @@ $first_url = get_permalink( $written[0] );
 $last_url = get_permalink( $written[50] );
 $first_rev = orchard_page_cache_revision( $first_url );
 $last_rev = orchard_page_cache_revision( $last_url );
+$second_last_url = get_permalink( $written[49] );
+$second_last_rev = orchard_page_cache_revision( $second_last_url );
 orchard_page_cache_author_changed( $writer );
-$next = array( (int) $writer, '', 2 );
-orchard_test_expect( $first_rev !== orchard_page_cache_revision( $first_url ) && $last_rev === orchard_page_cache_revision( $last_url ), 'The first author batch did not stop at 50 posts' );
-orchard_test_expect( false !== wp_next_scheduled( 'orchard_page_cache_author_batch', $next ), 'The next author batch was not scheduled' );
+$next = array( (int) $writer, '', $written[49] );
+orchard_test_expect( $first_rev !== orchard_page_cache_revision( $first_url ) && $second_last_rev !== orchard_page_cache_revision( $second_last_url ) &&
+	$last_rev === orchard_page_cache_revision( $last_url ), 'The first author batch did not stop at 50 posts' );
+orchard_test_expect( false !== wp_next_scheduled( 'orchard_page_cache_author_batch', $next ), 'The next author batch was not scheduled after the highest processed post' );
+wp_update_post( array( 'ID' => $written[3], 'post_status' => 'draft' ) );
+$last_rev = orchard_page_cache_revision( $last_url );
 do_action_ref_array( 'orchard_page_cache_author_batch', $next );
-orchard_test_expect( $last_rev !== orchard_page_cache_revision( $last_url ), 'The queued author batch did not refresh the remaining post' );
-orchard_test_expect( false === wp_next_scheduled( 'orchard_page_cache_author_batch', array( (int) $writer, '', 3 ) ), 'An empty author batch scheduled another' );
+orchard_test_expect( $last_rev !== orchard_page_cache_revision( $last_url ), 'A post skipped when an earlier post left the author batch' );
+orchard_test_expect( false === wp_next_scheduled( 'orchard_page_cache_author_batch', array( (int) $writer, '', $written[50] ) ), 'A short author batch scheduled another' );
 wp_unschedule_hook( 'orchard_page_cache_author_batch' );
 foreach ( $written as $post_id ) {
 	wp_delete_post( $post_id, true );
