@@ -388,9 +388,6 @@ final class Orchard_Page_Delivery {
 		}
 		$tags = new WP_HTML_Tag_Processor( $html );
 		while ( $tags->next_token() ) {
-			if ( '#comment' === $tags->get_token_type() ) {
-				continue;
-			}
 			if ( '#text' === $tags->get_token_type() ) {
 				// A bare decimal number in visible text is commonly a phone or order number.
 				if ( preg_match( '/(?<![a-zA-Z0-9])(?=[0-9]{0,9}[a-f])[a-f0-9]{10}(?![a-zA-Z0-9])/', $tags->get_modifiable_text() ) ) {
