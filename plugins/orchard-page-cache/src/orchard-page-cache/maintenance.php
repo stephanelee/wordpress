@@ -137,6 +137,9 @@ function orchard_page_cache_prune_metadata() {
 			$range->first, $range->last, $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1, 'orchard_page_cache_epoch'
 		) );
 	} while ( $deleted && microtime( true ) < $until );
+	if ( false !== get_option( 'orchard_pc_recent' ) ) {
+		delete_option( 'orchard_pc_recent' );
+	}
 	// Old option-backed rows are redundant after migration. Delete bounded batches with cache invalidation.
 	if ( get_option( 'orchard_pc_index_version' ) === '1' && ! get_option( 'orchard_pc_legacy_pruned' ) ) {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery

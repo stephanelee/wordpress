@@ -306,21 +306,45 @@ function orchard_page_cache_recent( $url ) {
 	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
 		return;
 	}
-	$recent = (array) get_option( 'orchard_pc_recent', array() );
-	if ( isset( $recent[ $url ] ) && $recent[ $url ] + 600 > time() ) {
+	$slot = orchard_page_cache_recent_slots()[ hexdec( substr( hash( 'sha256', $url ), 0, 6 ) ) % 64 ];
+	$seen = (int) substr( (string) orchard_page_cache_index_get( $slot ), 0, 10 );
+	if ( $seen + 600 > time() ) {
 		return;
 	}
-	$recent[ $url ] = time();
-	arsort( $recent );
-	update_option( 'orchard_pc_recent', array_slice( $recent, 0, 24, true ), true );
+	orchard_page_cache_index_set( $slot, sprintf( '%010d', time() ) . '|' . $url );
+}
+
+function orchard_page_cache_recent_slots() {
+	$slots = array();
+	for ( $i = 0; $i < 64; ++$i ) {
+		$slots[] = 'orchard_pc_recent_slot_' . $i;
+	}
+	return $slots;
+}
+
+function orchard_page_cache_recent_urls( $limit = 24 ) {
+	global $wpdb;
+	$slots = orchard_page_cache_recent_slots();
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Read the fixed set of plugin-owned visit slots by their unique names.
+	$values = (array) $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (" . implode( ',', array_fill( 0, count( $slots ), '%s' ) ) . ')', $slots ) );
+	$cutoff = sprintf( '%010d', time() - DAY_IN_SECONDS );
+	$values = array_filter( $values, static function ( $value ) use ( $cutoff ) {
+		return strcmp( substr( $value, 0, 10 ), $cutoff ) >= 0;
+	} );
+	rsort( $values, SORT_STRING );
+	$urls = array();
+	foreach ( array_slice( $values, 0, $limit ) as $value ) {
+		$urls[] = substr( $value, 11 );
+	}
+	return $urls;
 }
 
 function orchard_page_cache_warm_recent() {
 	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
 		return;
 	}
-	foreach ( (array) get_option( 'orchard_pc_recent', array() ) as $url => $visited ) {
-		if ( $visited > time() - DAY_IN_SECONDS && orchard_page_cache_url( $url ) ) {
+	foreach ( orchard_page_cache_recent_urls() as $url ) {
+		if ( orchard_page_cache_url( $url ) ) {
 			orchard_page_cache_queue( 'warm', $url );
 		}
 	}
