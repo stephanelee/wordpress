@@ -57,8 +57,7 @@ function orchard_object_cache_dashboard_widget() {
 }
 
 function orchard_object_cache_dashboard_status() {
-	$issue = Plugin::issue();
-	echo '<p><strong>' . esc_html__( 'Status', 'orchard-object-cache' ) . '</strong> &middot; ' . esc_html( $issue ?: __( 'Connected', 'orchard-object-cache' ) ) . '</p>';
+	echo '<p><strong>' . esc_html__( 'Status', 'orchard-object-cache' ) . '</strong> &middot; ' . esc_html( Plugin::current_status() ) . '</p>';
 	echo '<p><a href="' . esc_url( orchard_object_cache_settings_url() ) . '">' . esc_html__( 'Settings', 'orchard-object-cache' ) . '</a></p>';
 }
 
@@ -170,10 +169,10 @@ function orchard_object_cache_hourly_table( $cache ) {
 function orchard_object_cache_settings_page() {
 	$config = Orchard\ObjectCache\settings();
 	$cache  = Plugin::active();
-	$issue  = Plugin::issue();
+	$issue  = Plugin::current_issue();
 	echo '<div class="wrap"><h1>' . esc_html__( 'Orchard Object Cache', 'orchard-object-cache' ) . '</h1><h2>' . esc_html__( 'Connection', 'orchard-object-cache' ) . '</h2><dl>';
 	$details = array(
-		__( 'Status', 'orchard-object-cache' )  => $issue ?: __( 'Connected', 'orchard-object-cache' ),
+		__( 'Status', 'orchard-object-cache' )  => Plugin::current_status(),
 		__( 'Drop-in', 'orchard-object-cache' ) => $cache ? __( 'Active', 'orchard-object-cache' ) : __( 'Inactive', 'orchard-object-cache' ),
 		__( 'URL prefetch', 'orchard-object-cache' ) => ( $config['url_prefetch'] ?? true ) ? __( 'Enabled', 'orchard-object-cache' ) : __( 'Disabled', 'orchard-object-cache' ),
 		__( 'Compression', 'orchard-object-cache' ) => ! empty( $config['compression'] ) && function_exists( 'gzcompress' ) ? __( 'zlib (fast)', 'orchard-object-cache' ) : __( 'Off', 'orchard-object-cache' ),
