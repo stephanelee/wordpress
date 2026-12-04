@@ -531,6 +531,8 @@ try {
     if (PHP_VERSION_ID < 80100) { $remember->setAccessible(true); }
     $remember->invoke(null);
     $check('target-of-the-namespace-this-installation-used', get_site_option('orchard_object_cache_uninstall_target'));
+    $check('unavailable', Plugin::remove_recorded_namespace(new Store($config, null)));
+    $check('target-of-the-namespace-this-installation-used', get_site_option('orchard_object_cache_uninstall_target'));
     $check('changed', Plugin::remove_recorded_namespace());
     $check('neighbor data', $neighbor->get('opening-hours', 'neighbor', true));
     $check(false, get_site_option('orchard_object_cache_uninstall_target'));
