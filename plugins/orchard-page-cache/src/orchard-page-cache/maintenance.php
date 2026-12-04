@@ -112,17 +112,27 @@ function orchard_page_cache_purge_edge() {
 function orchard_page_cache_prune_metadata() {
 	global $wpdb;
 	$prefix = 'orchard_pc_v2_';
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Select obsolete metadata against the current epoch in one consistent database read.
-	$rows = $wpdb->get_results( $wpdb->prepare(
-		"SELECT meta.option_name, meta.option_value, 1 AS indexed_row FROM {$wpdb->prefix}orchard_pc_index AS meta
-		JOIN $wpdb->options AS active_epoch ON active_epoch.option_name = %s
-		WHERE meta.option_name LIKE %s AND SUBSTR(meta.option_name, %d, 36) <> active_epoch.option_value
-		ORDER BY meta.option_id LIMIT 250",
-		'orchard_page_cache_epoch', $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1
-	) );
-	foreach ( $rows as $row ) {
-		orchard_page_cache_ack( $row );
-	}
+	$batch = max( 100, (int) apply_filters( 'orchard_page_cache_prune_batch', 2000 ) );
+	$until = microtime( true ) + max( 1, (int) apply_filters( 'orchard_page_cache_prune_seconds', 10 ) );
+	do {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Find the id range of the next batch of obsolete metadata.
+		$range = $wpdb->get_row( $wpdb->prepare(
+			"SELECT MIN(option_id) AS first, MAX(option_id) AS last FROM (SELECT meta.option_id FROM {$wpdb->prefix}orchard_pc_index AS meta
+			JOIN $wpdb->options AS active_epoch ON active_epoch.option_name = %s
+			WHERE meta.option_name LIKE %s AND SUBSTR(meta.option_name, %d, 36) <> active_epoch.option_value
+			ORDER BY meta.option_id LIMIT %d) AS batch",
+			'orchard_page_cache_epoch', $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1, $batch
+		) );
+		if ( ! $range || null === $range->first ) {
+			break;
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Bulk delete of obsolete plugin metadata.
+		$deleted = $wpdb->query( $wpdb->prepare(
+			"DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_id BETWEEN CAST(%s AS DECIMAL(20,0)) AND CAST(%s AS DECIMAL(20,0)) AND option_name LIKE %s
+			AND SUBSTR(option_name, %d, 36) <> (SELECT option_value FROM $wpdb->options WHERE option_name = %s)",
+			$range->first, $range->last, $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1, 'orchard_page_cache_epoch'
+		) );
+	} while ( $deleted && microtime( true ) < $until );
 	if ( false !== get_option( 'orchard_pc_recent' ) ) {
 		delete_option( 'orchard_pc_recent' );
 	}
