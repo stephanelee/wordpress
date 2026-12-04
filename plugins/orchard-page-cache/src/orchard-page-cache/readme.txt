@@ -51,6 +51,7 @@ In WordPress, open Settings > Orchard Page Cache. Enable **Enable Cloudflare HTM
 == Changelog ==
 
 = 1.2.20 =
+* Refresh cached pages after a site-wide post metadata key deletion. Refresh term listings when a new term is created, even before it has any posts.
 * Refresh pages that use term, comment or user metadata. Themes can register options that affect public pages.
 * Preserve Cloudflare rule ownership on uninstall when remote cleanup is incomplete. Queue frontend purges for WP-Cron.
 * Improve cache hits for browser reloads, diagnostic response headers and structured telephone numbers and timestamps. Support URL-based locales and batch dependency indexing.
