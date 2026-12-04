@@ -557,6 +557,15 @@ foreach ([false, '', ['secret'], 0] as $invalid_key) {
     $check(false, $invalid_client->get('injected', 'signing', true));
     $check(false, $invalid_client->health() === '');
 }
+$vector_store = new Store(['signing_key' => 'fixture-signing-key'] + $config, 'signing-vector');
+$check('2dc21677afb46de0f13a7eaf629962baa6445e499c0f59be6f602d17ce0cf543', bin2hex($vector_store->signature('1:signing', 'page', 'payload')));
+global $wpdb;
+$misconfigured_recovery = 'orchard_object_cache_recovery_' . hash('sha256', $signed_prefix);
+$recorded_recovery = static fn() => $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $misconfigured_recovery));
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery]);
+(new Cache(new Store(['signing_key' => ''] + $config, $signed_prefix), true, 1))->set('page', 'changed while misconfigured', 'signing', 60);
+$check(true, is_string($recorded_recovery()) && '' !== $recorded_recovery());
+$wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $misconfigured_recovery]);
 $script_failure = static function (string $redis_error): string {
     return (static function () use ($redis_error) { return self::script_failure_message($redis_error); })->bindTo(null, Store::class)();
 };

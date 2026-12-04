@@ -37,6 +37,7 @@ final class Orchard_Object_Store {
 			'read_ahead' => true,
 			'read_connection' => false,
 		);
+		$this->recovery_option = $automatic ? 'orchard_object_cache_recovery_auto' : 'orchard_object_cache_recovery_' . hash( 'sha256', (string) $namespace );
 		if ( array_key_exists( 'signing_key', $this->config ) ) {
 			if ( ! is_string( $this->config['signing_key'] ) || '' === $this->config['signing_key'] ) {
 				$this->error = 'Invalid Redis signing key. Set signing_key to a non-empty string or remove it.';
@@ -44,7 +45,6 @@ final class Orchard_Object_Store {
 			}
 			$this->signing_key = $this->config['signing_key'];
 		}
-		$this->recovery_option = $automatic ? 'orchard_object_cache_recovery_auto' : 'orchard_object_cache_recovery_' . hash( 'sha256', (string) $namespace );
 		if ( null === $namespace ) {
 			$this->error = 'The cache installation identity is unavailable.';
 			return;
@@ -156,7 +156,7 @@ final class Orchard_Object_Store {
 		}
 		$message = '';
 		foreach ( array( (string) $this->root, $scope, $key, $payload ) as $part ) {
-			$message .= pack( 'J', strlen( $part ) ) . $part;
+			$message .= pack( 'N', strlen( $part ) ) . $part;
 		}
 		return hash_hmac( 'sha256', $message, $this->signing_key, true );
 	}
