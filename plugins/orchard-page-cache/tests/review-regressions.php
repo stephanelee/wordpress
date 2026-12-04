@@ -247,17 +247,41 @@ try {
 $enable_recent = static function ( $settings ) { $settings['recent_warm'] = 1; return $settings; };
 add_filter( 'option_orchard_page_cache_settings', $enable_recent );
 try {
+	global $wpdb;
+	$clear_slots = static function () use ( $wpdb ) {
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_recent_' ) . '%' ) ); // phpcs:ignore
+	};
+	$clear_slots();
 	$visited = home_url( '/recent-fixture/?a=1|b' );
 	orchard_page_cache_recent( $visited );
-	$recent_row = 'orchard_pc_recent_' . hash( 'sha256', $visited );
-	$first = orchard_page_cache_index_get( $recent_row );
+	$slot_values = static function () use ( $wpdb ) {
+		return $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_recent_' ) . '%' ) ); // phpcs:ignore
+	};
+	$first = $slot_values();
 	orchard_page_cache_recent( $visited );
-	orchard_test_expect( false === get_option( 'orchard_pc_recent' ) && $first === orchard_page_cache_index_get( $recent_row ), 'A recent visit wrote an option or was rewritten within 10 minutes' );
-	orchard_test_expect( in_array( $visited, orchard_page_cache_recent_urls(), true ), 'A recent visit is missing from the warm list' );
-	orchard_page_cache_index_set( $recent_row, sprintf( '%010d', time() - 2 * DAY_IN_SECONDS ) . '|' . $visited );
-	orchard_test_expect( ! in_array( $visited, orchard_page_cache_recent_urls(), true ), 'A visit older than a day is still warmed' );
-	orchard_page_cache_prune_metadata();
-	orchard_test_expect( null === orchard_page_cache_index_get( $recent_row ), 'Pruning kept a visit older than a day' );
+	orchard_test_expect( false === get_option( 'orchard_pc_recent' ) && 1 === count( $first ) && $first === $slot_values(), 'A recent visit wrote an option or was rewritten within 10 minutes' );
+	orchard_test_expect( array( $visited ) === orchard_page_cache_recent_urls(), 'A recent visit is missing from the warm list' );
+	$wpdb->update( $wpdb->prefix . 'orchard_pc_index', array( 'option_value' => sprintf( '%010d', time() - 2 * DAY_IN_SECONDS ) . '|' . $visited ),
+		array( 'option_value' => $first[0] ) );
+	orchard_test_expect( array() === orchard_page_cache_recent_urls(), 'A visit older than a day is still warmed' );
+	$clear_slots();
+	for ( $i = 0; $i < 3000; ++$i ) {
+		orchard_page_cache_recent( home_url( '/recent-many/' . $i . '/' ) );
+	}
+	$stored = count( $slot_values() );
+	orchard_test_expect( $stored > 24 && $stored <= 64, "3000 distinct visits stored $stored rows instead of a bounded set" );
+	$reads = array();
+	$capture = static function ( $sql ) use ( &$reads ) {
+		$reads[] = $sql;
+		return $sql;
+	};
+	add_filter( 'query', $capture );
+	$recent_urls = orchard_page_cache_recent_urls();
+	remove_filter( 'query', $capture );
+	orchard_test_expect( 1 === count( $reads ) && false === stripos( $reads[0], 'LIKE' ) && false === stripos( $reads[0], 'ORDER BY' ),
+		'Reading recent visits did more than one bounded lookup' );
+	orchard_test_expect( 24 === count( $recent_urls ) && count( array_unique( $recent_urls ) ) === 24, 'The warm list is not 24 distinct recent URLs' );
+	$clear_slots();
 } finally {
 	remove_filter( 'option_orchard_page_cache_settings', $enable_recent );
 }

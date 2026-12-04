@@ -259,21 +259,34 @@ function orchard_page_cache_recent( $url ) {
 	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
 		return;
 	}
-	$name = 'orchard_pc_recent_' . hash( 'sha256', $url );
-	$seen = (int) substr( (string) orchard_page_cache_index_get( $name ), 0, 10 );
+	$slot = orchard_page_cache_recent_slots()[ hexdec( substr( hash( 'sha256', $url ), 0, 6 ) ) % 64 ];
+	$seen = (int) substr( (string) orchard_page_cache_index_get( $slot ), 0, 10 );
 	if ( $seen + 600 > time() ) {
 		return;
 	}
-	orchard_page_cache_index_set( $name, sprintf( '%010d', time() ) . '|' . $url );
+	orchard_page_cache_index_set( $slot, sprintf( '%010d', time() ) . '|' . $url );
+}
+
+function orchard_page_cache_recent_slots() {
+	$slots = array();
+	for ( $i = 0; $i < 64; ++$i ) {
+		$slots[] = 'orchard_pc_recent_slot_' . $i;
+	}
+	return $slots;
 }
 
 function orchard_page_cache_recent_urls( $limit = 24 ) {
 	global $wpdb;
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read the plugin-owned visit index.
-	$values = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s AND option_value >= %s ORDER BY option_value DESC LIMIT %d",
-		$wpdb->esc_like( 'orchard_pc_recent_' ) . '%', sprintf( '%010d', time() - DAY_IN_SECONDS ), $limit ) );
+	$slots = orchard_page_cache_recent_slots();
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- Read the fixed set of plugin-owned visit slots by their unique names.
+	$values = (array) $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (" . implode( ',', array_fill( 0, count( $slots ), '%s' ) ) . ')', $slots ) );
+	$cutoff = sprintf( '%010d', time() - DAY_IN_SECONDS );
+	$values = array_filter( $values, static function ( $value ) use ( $cutoff ) {
+		return strcmp( substr( $value, 0, 10 ), $cutoff ) >= 0;
+	} );
+	rsort( $values, SORT_STRING );
 	$urls = array();
-	foreach ( (array) $values as $value ) {
+	foreach ( array_slice( $values, 0, $limit ) as $value ) {
 		$urls[] = substr( $value, 11 );
 	}
 	return $urls;
