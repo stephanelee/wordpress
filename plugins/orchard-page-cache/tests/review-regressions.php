@@ -356,6 +356,72 @@ try {
 	delete_option( $option );
 }
 
+$dropin = WP_CONTENT_DIR . '/advanced-cache.php';
+$early_before = (bool) get_option( 'orchard_pc_dropin_hash' );
+orchard_page_cache_sync_early( true );
+try {
+	add_filter( 'file_mod_allowed', $deny, 10, 2 );
+	$failed = orchard_page_cache_remove_integrations();
+	orchard_test_expect( isset( $failed[ $dropin ] ) && 'orchard_pc_dropin_hash' === $failed[ $dropin ], 'A stuck drop-in was not reported' );
+	orchard_test_expect( false !== strpos( orchard_page_cache_cleanup_warning( $failed ), $dropin ), 'The cleanup warning did not name the stuck file' );
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	orchard_test_expect( ! isset( orchard_page_cache_remove_integrations()[ $dropin ] ) && ! file_exists( $dropin ), 'The drop-in was not removed once allowed' );
+} finally {
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	orchard_page_cache_sync_early( $early_before );
+}
+
+$former_uploads = get_temp_dir() . 'orchard-former-uploads-' . wp_generate_uuid4();
+$former_rule = $former_uploads . '/.htaccess';
+$former_option = 'orchard_pc_static_' . hash( 'sha256', $former_uploads );
+wp_mkdir_p( $former_uploads );
+$status_before = get_option( 'orchard_pc_static_status', array() );
+try {
+	orchard_page_cache_managed_file( $former_rule, '# former rule', true, $former_option );
+	update_option( 'orchard_pc_static_status', array( $former_uploads => 'Installed.' ), false );
+	add_filter( 'file_mod_allowed', $deny, 10, 2 );
+	$kept = orchard_page_cache_keep_cleanup_record( orchard_page_cache_remove_integrations() );
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	orchard_test_expect( in_array( $former_option, $kept, true ) && in_array( 'orchard_pc_static_status', $kept, true ), 'Uninstall would discard the record of a stuck rule' );
+	orchard_test_expect( in_array( $former_uploads, orchard_page_cache_previous_static_directories(), true ), 'A reinstall cannot find the former uploads directory' );
+	orchard_test_expect( ! isset( orchard_page_cache_remove_integrations()[ $former_rule ] ) && ! file_exists( $former_rule ), 'A reinstall did not remove the former uploads rule' );
+} finally {
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	wp_delete_file( $former_rule );
+	rmdir( $former_uploads );
+	delete_option( $former_option );
+	update_option( 'orchard_pc_static_status', $status_before, false );
+}
+
+$early_before = (bool) get_option( 'orchard_pc_dropin_hash' );
+orchard_page_cache_sync_early( true );
+$as_ajax = static function () {
+	return true;
+};
+$stop_response = static function () {
+	return static function () {
+		throw new RuntimeException( 'stopped' );
+	};
+};
+add_filter( 'file_mod_allowed', $deny, 10, 2 );
+add_filter( 'wp_doing_ajax', $as_ajax );
+add_filter( 'wp_die_ajax_handler', $stop_response );
+ob_start();
+try {
+	orchard_page_cache_settle_failed_cleanup( 'orchard-page-cache/orchard-page-cache.php', orchard_page_cache_remove_integrations(), false );
+	$stopped = false;
+} catch ( RuntimeException $e ) {
+	$stopped = 'stopped' === $e->getMessage();
+} finally {
+	$reply = json_decode( (string) ob_get_clean(), true );
+	remove_filter( 'file_mod_allowed', $deny, 10 );
+	remove_filter( 'wp_doing_ajax', $as_ajax );
+	remove_filter( 'wp_die_ajax_handler', $stop_response );
+}
+orchard_test_expect( $stopped && false === ( $reply['success'] ?? null ) && false !== strpos( $reply['data']['errorMessage'] ?? '', $dropin ), 'Plugins screen deletion did not report the stuck drop-in' );
+orchard_test_expect( (bool) get_option( 'orchard_pc_dropin_hash' ) && $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->prefix . 'orchard_pc_index' ) ), 'A stopped deletion discarded state needed to retry it' );
+orchard_page_cache_sync_early( $early_before );
+
 $enable_recent = static function ( $settings ) { $settings['recent_warm'] = 1; return $settings; };
 add_filter( 'option_orchard_page_cache_settings', $enable_recent );
 try {
@@ -532,5 +598,22 @@ $left = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $index WHERE
 orchard_test_expect( 0 === $left, "Pruning left $left old-epoch rows" );
 orchard_test_expect( 'keep' === orchard_page_cache_index_get( $current ), 'Pruning removed a current-epoch row' );
 $wpdb->delete( $index, array( 'option_name' => $current ) );
+
+$retained = array();
+for ( $i = 0; $i < 260; ++$i ) {
+	$retained[] = sprintf( 'orchard_pc_fixture_kept_%03d', $i );
+	add_option( end( $retained ), 'owned', '', false );
+}
+$discarded = array( 'orchard_pc_fixture_late_a', 'orchard_pc_fixture_zz_last' );
+foreach ( $discarded as $name ) {
+	add_option( $name, 'remove', '', false );
+}
+orchard_test_expect( true === orchard_page_cache_delete_options( array( 'orchard_pc_fixture_' ), $retained ), 'Option cleanup stopped early' );
+orchard_test_expect( false === get_option( 'orchard_pc_fixture_late_a' ) && false === get_option( 'orchard_pc_fixture_zz_last' ),
+	'Option cleanup stalled behind 250 retained ownership records' );
+orchard_test_expect( 'owned' === get_option( 'orchard_pc_fixture_kept_259' ), 'Option cleanup removed a retained record' );
+foreach ( $retained as $name ) {
+	delete_option( $name );
+}
 
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );
