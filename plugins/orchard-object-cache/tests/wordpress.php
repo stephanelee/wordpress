@@ -553,6 +553,24 @@ $late_reader = new Cache(Orchard\ObjectCache\make_store(), true, 1);
 $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $auto_marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
 $check(false, $late_reader->get('price', 'bootstrap-race', true));
 $check(null, $auto_marker_value());
+$auto_writer->set('price', 'old', 'bootstrap-race', 600);
+$identified_store = Orchard\ObjectCache\make_store();
+$check(true, '' !== $identified_store->target_id());
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $auto_marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+$check(false, (new Cache($identified_store, true, 1))->get('price', 'bootstrap-race', true));
+$check(null, $auto_marker_value());
+$identity_lookups = 0;
+$counted_identity = static function () use (&$identity_lookups) {
+    ++$identity_lookups;
+    return Orchard\ObjectCache\automatic_identity();
+};
+$rejected = new Cache(new Store(['password' => 'not-the-configured-password'] + $config, $counted_identity, true), true, 1);
+$check(false, $rejected->get('price', 'bootstrap-race', true));
+$check(0, $identity_lookups);
+$accepted = new Cache(new Store($config, $counted_identity, true), true, 1);
+$check(0, $identity_lookups);
+$accepted->get('price', 'bootstrap-race', true);
+$check(1, $identity_lookups);
 $script_failure = static function (string $redis_error): string {
     return (static function () use ($redis_error) { return self::script_failure_message($redis_error); })->bindTo(null, Store::class)();
 };

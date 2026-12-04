@@ -71,7 +71,7 @@ final class Orchard_Object_Store {
 		}
 	}
 
-	private function resolve_identity(): void {
+	private function resolve_identity( bool $keep_marker ): void {
 		if ( null === $this->identity ) {
 			return;
 		}
@@ -81,7 +81,7 @@ final class Orchard_Object_Store {
 			throw new Orchard_Object_Store_Failure( 'The cache installation identity is unavailable.' );
 		}
 		$this->root = 'orchard:v1:' . hash( 'sha256', $namespace );
-		if ( false !== $marker ) {
+		if ( $keep_marker && false !== $marker ) {
 			$this->bootstrap_marker = array( $marker );
 		}
 	}
@@ -130,7 +130,6 @@ final class Orchard_Object_Store {
 	}
 
 	private function connect() {
-		$this->resolve_identity();
 		$c = $this->config;
 		if ( ! class_exists( 'Redis' ) ) {
 			throw new Orchard_Object_Store_Failure( 'PhpRedis is unavailable.' );
@@ -171,6 +170,7 @@ final class Orchard_Object_Store {
 		if ( $c['database'] && ! $client->select( (int) $c['database'] ) ) {
 			throw new Orchard_Object_Store_Failure( 'Redis database selection failed.' );
 		}
+		$this->resolve_identity( true );
 		$this->recover( $client );
 		$this->redis  = $client;
 	}
@@ -178,7 +178,7 @@ final class Orchard_Object_Store {
 	// Bind uninstall permission to the endpoint, database and namespace used by the installer.
 	public function target_id(): string {
 		try {
-			$this->resolve_identity();
+			$this->resolve_identity( false );
 		} catch ( Orchard_Object_Store_Failure $e ) {
 			return '';
 		}
