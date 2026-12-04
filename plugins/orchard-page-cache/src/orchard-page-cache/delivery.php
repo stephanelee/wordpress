@@ -17,7 +17,7 @@ final class Orchard_Page_Delivery {
 	private static $uniform_locale = true;
 	private static $object_keys = array();
 	private static $dependency_limit = false;
-	private static $meta_serial;
+	private static $meta_serials = array();
 
 	public static function observe_dependencies() {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
@@ -41,8 +41,22 @@ final class Orchard_Page_Delivery {
 		self::$observed[ $name ] = $metadata;
 		if ( ! $metadata ) {
 			self::$dependencies_registered = orchard_page_cache_register_dependency( self::$context['epoch'], $name, self::$context['url'] );
-		} elseif ( null === self::$meta_serial ) {
-			self::$meta_serial = (string) get_option( 'orchard_pc_meta_serial', '' );
+		} else {
+			self::observe_meta_serial( self::metadata_type( $name ) );
+		}
+	}
+
+	private static function metadata_type( $name ) {
+		if ( 0 === strpos( $name, 'term-list' ) ) {
+			return 'term';
+		}
+		$type = strstr( $name, '/', true );
+		return in_array( $type, array( 'term', 'comment', 'user' ), true ) ? $type : 'post';
+	}
+
+	private static function observe_meta_serial( $type ) {
+		if ( ! isset( self::$meta_serials[ $type ] ) ) {
+			self::$meta_serials[ $type ] = (string) get_option( orchard_page_cache_meta_serial_name( $type ), '' );
 		}
 	}
 
@@ -88,11 +102,17 @@ final class Orchard_Page_Delivery {
 		}
 	}
 
-	// Term ordering can depend on metadata added to the query by a plugin.
 	public static function observe_term_listing( $query ) {
+		if ( ! empty( $query->query_vars['object_ids'] ) ) {
+			return;
+		}
 		$taxonomies = (array) ( $query->query_vars['taxonomy'] ?? array() );
+		$lists_empty_terms = empty( $query->query_vars['hide_empty'] );
 		foreach ( $taxonomies ? $taxonomies : array( '' ) as $taxonomy ) {
 			self::dependency( 'term-list/' . $taxonomy );
+			if ( $lists_empty_terms ) {
+				self::dependency( 'term-list-all/' . $taxonomy );
+			}
 		}
 	}
 
@@ -339,17 +359,32 @@ final class Orchard_Page_Delivery {
 	}
 
 	private static function register_metadata() {
-		if ( null === self::$meta_serial ) {
+		if ( ! self::$meta_serials ) {
 			return true;
 		}
 		if ( ! orchard_page_cache_register_dependencies( self::$context['epoch'], array_keys( self::$observed, true, true ), self::$context['url'] ) ) {
 			return false;
 		}
-		// Once indexed, edits invalidate the URL. Reject an edit between the first read and registration.
+		return self::meta_serials_unchanged();
+	}
+
+	private static function meta_serials_unchanged() {
 		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Compare against the committed serial, bypassing the request-local option cache.
-		$serial = $wpdb->get_var( "SELECT option_value FROM $wpdb->options WHERE option_name='orchard_pc_meta_serial'" );
-		return ! $wpdb->last_error && (string) $serial === self::$meta_serial;
+		$names = array();
+		foreach ( array_keys( self::$meta_serials ) as $type ) {
+			$names[ orchard_page_cache_meta_serial_name( $type ) ] = self::$meta_serials[ $type ];
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Compare against the committed serials, bypassing the request-local option cache.
+		$rows = $wpdb->get_results( "SELECT option_name, option_value FROM $wpdb->options WHERE option_name LIKE 'orchard\\_pc\\_meta\\_serial%'", OBJECT_K );
+		if ( $wpdb->last_error ) {
+			return false;
+		}
+		foreach ( $names as $name => $serial ) {
+			if ( ( isset( $rows[ $name ] ) ? (string) $rows[ $name ]->option_value : '' ) !== $serial ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static function uniform_locale() {

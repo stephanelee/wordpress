@@ -272,8 +272,47 @@ function orchard_page_cache_can_be_listed( $post ) {
 }
 
 function orchard_page_cache_meta_prefix( $type ) {
-	// Existing post dependency names also belong to pages cached before this release.
 	return 'post' === $type ? '' : $type . '/';
+}
+
+function orchard_page_cache_meta_serial_name( $type ) {
+	return 'post' === $type ? 'orchard_pc_meta_serial' : 'orchard_pc_meta_serial_' . $type;
+}
+
+function orchard_page_cache_rotate_meta_serial( $type ) {
+	update_option( orchard_page_cache_meta_serial_name( $type ), wp_generate_uuid4(), false );
+}
+
+function orchard_page_cache_private_meta_key( $type, $key ) {
+	$key = strtolower( (string) $key );
+	if ( 'term' === $type ) {
+		return 0 === strpos( $key, 'product_count_' );
+	}
+	if ( 'user' === $type ) {
+		return in_array( $key, array( 'session_tokens', 'wc_last_active', 'last_update', 'dismissed_wp_pointers', 'community-events-location' ), true ) ||
+			0 === strpos( $key, '_woocommerce_persistent_cart' ) || '-settings' === substr( $key, -9 ) || '-settings-time' === substr( $key, -14 );
+	}
+	return false;
+}
+
+function orchard_page_cache_public_meta_object( $type, $id ) {
+	if ( 'comment' !== $type ) {
+		return true;
+	}
+	$comment = get_comment( $id );
+	return $comment && '1' === (string) $comment->comment_approved && is_post_publicly_viewable( $comment->comment_post_ID );
+}
+
+function orchard_page_cache_object_meta_changed( $type, $id, $key ) {
+	$invalidate = ! orchard_page_cache_private_meta_key( $type, $key ) && ( ! $id || orchard_page_cache_public_meta_object( $type, $id ) );
+	if ( ! apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id, $type ) ) {
+		return;
+	}
+	if ( ! $id ) {
+		orchard_page_cache_content_changed();
+		return;
+	}
+	orchard_page_cache_related_meta( $type, $id, $key );
 }
 
 function orchard_page_cache_related_meta( $type, $id, $key ) {
@@ -293,21 +332,22 @@ function orchard_page_cache_related_meta( $type, $id, $key ) {
 			}
 		}
 	} elseif ( 'comment' === $type ) {
-		$comment = get_comment( $id );
-		if ( $comment && '1' === (string) $comment->comment_approved && is_post_publicly_viewable( $comment->comment_post_ID ) ) {
-			$urls[] = get_permalink( $comment->comment_post_ID );
-		}
+		$urls[] = get_permalink( get_comment( $id )->comment_post_ID );
 	}
-	update_option( 'orchard_pc_meta_serial', wp_generate_uuid4(), false );
+	orchard_page_cache_rotate_meta_serial( $type );
 	orchard_page_cache_invalidate_urls( $urls, $urls, false, $readers, false );
+}
+
+function orchard_page_cache_term_created( $id, $tt_id, $taxonomy ) {
+	orchard_page_cache_rotate_meta_serial( 'term' );
+	orchard_page_cache_invalidate_urls( array(), array(), false, array( 'term-list-all/' . $taxonomy, 'term-list-all/' ), false );
 }
 
 function orchard_page_cache_post_meta( $meta, $id, $key ) {
 	// Sites displaying a live counter can opt it back in. Unknown metadata can affect public HTML.
 	$invalidate = ! in_array( $key, array( '_edit_lock', '_edit_last', 'post_views_count' ), true );
-	if ( apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id ) ) {
+	if ( apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id, 'post' ) ) {
 		if ( ! $id ) {
-			// delete_post_meta_by_key() removes the field across posts without reporting their IDs.
 			orchard_page_cache_content_changed();
 			return;
 		}
@@ -319,7 +359,7 @@ function orchard_page_cache_post_meta( $meta, $id, $key ) {
 			orchard_page_cache_content_changed();
 			return;
 		}
-		update_option( 'orchard_pc_meta_serial', wp_generate_uuid4(), false );
+		orchard_page_cache_rotate_meta_serial( 'post' );
 		$readers = array( 'meta/' . $id . '/' . strtolower( $key ), 'meta/' . $id . '/' );
 		if ( ! orchard_page_cache_can_be_listed( $post ) ) {
 			orchard_page_cache_invalidate_urls( array(), array(), false, $readers, false );
@@ -430,11 +470,7 @@ function orchard_page_cache_register_changes() {
 	add_action( 'add_term_relationship', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
 	add_action( 'delete_term_relationships', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
 	add_action( 'deleted_term_relationships', array( 'Orchard_Page_Changes', 'changed_terms' ), 10, 3 );
-	add_action( 'created_term', static function ( $id, $tt_id, $taxonomy ) {
-		// A listing can include empty terms before any post is assigned to them.
-		update_option( 'orchard_pc_meta_serial', wp_generate_uuid4(), false );
-		orchard_page_cache_invalidate_urls( array(), array(), false, array( 'term-list/' . $taxonomy, 'term-list/' ), false );
-	}, 10, 3 );
+	add_action( 'created_term', 'orchard_page_cache_term_created', 10, 3 );
 	add_action( 'edited_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
 	add_action( 'delete_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
 	foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) {
@@ -455,12 +491,7 @@ function orchard_page_cache_register_changes() {
 		add_action( "{$action}_user_meta", 'orchard_page_cache_author_meta', 10, 3 );
 		foreach ( array( 'term', 'comment', 'user' ) as $type ) {
 			add_action( "{$action}_{$type}_meta", static function ( $meta, $id, $key ) use ( $type ) {
-				if ( ! $id ) {
-					// Core can delete a metadata key across every object in one operation.
-					orchard_page_cache_content_changed();
-					return;
-				}
-				orchard_page_cache_related_meta( $type, $id, $key );
+				orchard_page_cache_object_meta_changed( $type, $id, $key );
 			}, 10, 3 );
 		}
 	}

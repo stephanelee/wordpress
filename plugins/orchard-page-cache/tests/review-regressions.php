@@ -231,6 +231,40 @@ wp_update_user( array( 'ID' => $customer, 'display_name' => 'New public byline' 
 orchard_test_expect( orchard_test_epoch() === $epoch && get_option( 'orchard_page_cache_edge_wanted' ) === $wanted &&
 	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $unrelated ) ), 'Profile edit queued a full or unrelated purge' );
 remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
+$post_serial = get_option( 'orchard_pc_meta_serial' );
+$term_serial = get_option( 'orchard_pc_meta_serial_term' );
+$user_serial = get_option( 'orchard_pc_meta_serial_user' );
+$term_revision = orchard_page_cache_revision( $term_reader );
+$list_epoch = orchard_test_epoch();
+update_term_meta( $cat['term_id'], 'product_count_product_cat', 7 );
+update_user_meta( $customer, 'session_tokens', array( wp_generate_uuid4() => array() ) );
+delete_metadata( 'user', 0, 'session_tokens', '', true );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial_term' ) === $term_serial && get_option( 'orchard_pc_meta_serial_user' ) === $user_serial &&
+	orchard_page_cache_revision( $term_reader ) === $term_revision && orchard_test_epoch() === $list_epoch, 'Private term or user metadata refreshed public pages' );
+update_user_meta( $customer, 'nickname', wp_generate_uuid4() );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial_user' ) !== $user_serial && get_option( 'orchard_pc_meta_serial' ) === $post_serial,
+	'User metadata rotated the post metadata serial' );
+$all_terms_reader = home_url( '/all-categories/' );
+orchard_page_cache_register_dependency( orchard_test_epoch(), 'term-list-all/category', $all_terms_reader );
+$all_terms_revision = orchard_page_cache_revision( $all_terms_reader );
+$term_revision = orchard_page_cache_revision( $term_reader );
+$new_term = wp_insert_term( 'Empty ' . wp_generate_uuid4(), 'category' );
+orchard_test_expect( orchard_page_cache_revision( $all_terms_reader ) !== $all_terms_revision && orchard_page_cache_revision( $term_reader ) === $term_revision,
+	'A new term refreshed the wrong term listings' );
+wp_delete_term( $new_term['term_id'], 'category' );
+$observed = new ReflectionProperty( 'Orchard_Page_Delivery', 'observed' );
+$observed->setAccessible( true );
+$observed_serials = new ReflectionProperty( 'Orchard_Page_Delivery', 'meta_serials' );
+$observed_serials->setAccessible( true );
+$observed->setValue( null, array() );
+$observed_serials->setValue( null, array() );
+Orchard_Page_Delivery::observe_term_listing( (object) array( 'query_vars' => array( 'taxonomy' => array( 'category' ), 'object_ids' => array( $article ), 'hide_empty' => false ) ) );
+orchard_test_expect( array() === $observed->getValue() && array() === $observed_serials->getValue(), 'Post term lookups registered a term listing' );
+Orchard_Page_Delivery::observe_term_listing( (object) array( 'query_vars' => array( 'taxonomy' => array( 'category' ), 'hide_empty' => false ) ) );
+orchard_test_expect( array( 'term-list/category', 'term-list-all/category' ) === array_keys( $observed->getValue() ) && array( 'term' ) === array_keys( $observed_serials->getValue() ),
+	'A listing of empty terms missed its dependencies' );
+$observed->setValue( null, array() );
+$observed_serials->setValue( null, array() );
 
 global $wpdb;
 $draft = orchard_test_post( 'post', 'draft' );
