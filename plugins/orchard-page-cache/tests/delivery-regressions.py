@@ -88,15 +88,11 @@ with tempfile.TemporaryDirectory() as work:
         assert headers['X-Orchard-Cache'] == state, (snippet, headers)
         if state == 'BYPASS':
             assert headers['X-Orchard-Bypass'] == 'token', (snippet, headers)
-    # A page that reads many fields of one post depends on the whole post and is still cached.
-    # Its own Vary spelling keeps it in a separate cache variant of the home page.
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: Accept-encoding'))
     Path(work, 'template.php').write_text(template.replace(
         '<img', '<?php for ($i = 0; $i < 600; ++$i) { get_post_meta(1, "fixture_field_$i", true); } ?><img'))
     headers, body = response(script, 'normal')
     assert headers['X-Orchard-Cache'] == 'MISS', headers
-    # A key first read after the eighth distinct key of a post is covered by the whole-post dependency.
-    # The fixture posts are separate from the page, so only the dependency can refresh it.
     fixture = wp('echo wp_insert_post(array("post_title" => "Meta fixture", "post_status" => "publish"));')
     other = wp('echo wp_insert_post(array("post_title" => "Other meta fixture", "post_status" => "publish"));')
     wp(f'for ($i = 0; $i <= 10; ++$i) {{ update_post_meta({fixture}, "fixture_field_$i", "value-old"); }}')
@@ -114,7 +110,6 @@ with tempfile.TemporaryDirectory() as work:
     wp(f'update_post_meta({fixture}, "fixture_field_10", "value-new");')
     headers, body = response(script, 'normal')
     assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>value-new</p>' in body, (headers, body[:300])
-    # Past the dependency limit the page is bypassed and says why.
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: ACCEPT-ENCODING'))
     Path(work, 'template.php').write_text(template.replace(
         '<img', '<?php for ($i = 1; $i <= 600; ++$i) { get_post_meta(100000 + $i, "fixture_field", true); } ?><img'))

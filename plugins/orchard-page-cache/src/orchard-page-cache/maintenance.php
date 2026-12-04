@@ -109,9 +109,6 @@ function orchard_page_cache_purge_edge() {
 
 // UUID epochs are never reused. Select obsolete rows against the database's current epoch
 // in the same statement, so a concurrent full invalidation cannot retire new metadata.
-// A row from an old epoch is never read again, so it is deleted by id without comparing its value.
-// Each full invalidation can orphan hundreds of thousands of rows, so delete in large batches
-// until the backlog is gone or the run's time budget is spent.
 function orchard_page_cache_prune_metadata() {
 	global $wpdb;
 	$prefix = 'orchard_pc_v2_';
@@ -129,7 +126,6 @@ function orchard_page_cache_prune_metadata() {
 		if ( ! $range || null === $range->first ) {
 			break;
 		}
-		// Check the epoch again in the DELETE itself, so rows of an epoch that became current meanwhile survive.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Bulk delete of obsolete plugin metadata.
 		$deleted = $wpdb->query( $wpdb->prepare(
 			"DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_id BETWEEN CAST(%s AS DECIMAL(20,0)) AND CAST(%s AS DECIMAL(20,0)) AND option_name LIKE %s
