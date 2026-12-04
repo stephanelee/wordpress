@@ -155,6 +155,18 @@ function orchard_page_cache_keep_cleanup_record( $failed ) {
 	return array_merge( array_values( $failed ), array( 'orchard_pc_static_status' ) );
 }
 
+function orchard_page_cache_settle_failed_cleanup( $plugin, $failed, $from_cli ) {
+	if ( ! $failed ) {
+		return array();
+	}
+	$warning = orchard_page_cache_cleanup_warning( $failed );
+	if ( ! $from_cli ) {
+		orchard_page_cache_refuse_deletion( $plugin, $warning );
+	}
+	WP_CLI::warning( $warning );
+	return orchard_page_cache_keep_cleanup_record( $failed );
+}
+
 function orchard_page_cache_refuse_deletion( $plugin, $message ) {
 	if ( wp_doing_ajax() ) {
 		wp_send_json_error( array( 'delete' => 'plugin', 'slug' => dirname( $plugin ), 'plugin' => $plugin,

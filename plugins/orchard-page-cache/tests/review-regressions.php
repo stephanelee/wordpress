@@ -340,13 +340,12 @@ $stop_response = static function () {
 		throw new RuntimeException( 'stopped' );
 	};
 };
-define( 'WP_UNINSTALL_PLUGIN', 'orchard-page-cache/orchard-page-cache.php' );
 add_filter( 'file_mod_allowed', $deny, 10, 2 );
 add_filter( 'wp_doing_ajax', $as_ajax );
 add_filter( 'wp_die_ajax_handler', $stop_response );
 ob_start();
 try {
-	include WP_PLUGIN_DIR . '/orchard-page-cache/uninstall.php';
+	orchard_page_cache_settle_failed_cleanup( 'orchard-page-cache/orchard-page-cache.php', orchard_page_cache_remove_integrations(), false );
 	$stopped = false;
 } catch ( RuntimeException $e ) {
 	$stopped = 'stopped' === $e->getMessage();
