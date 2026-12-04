@@ -388,6 +388,10 @@ final class Orchard_Page_Delivery {
 		}
 		$tags = new WP_HTML_Tag_Processor( $html );
 		while ( $tags->next_token() ) {
+			// A token inside a comment can't reach a form or script.
+			if ( '#comment' === $tags->get_token_type() ) {
+				continue;
+			}
 			if ( '#text' === $tags->get_token_type() ) {
 				// A bare decimal number in visible text is commonly a phone or order number.
 				if ( preg_match( '/(?<![a-zA-Z0-9])(?=[0-9]{0,9}[a-f])[a-f0-9]{10}(?![a-zA-Z0-9])/', $tags->get_modifiable_text() ) ) {
@@ -418,8 +422,11 @@ final class Orchard_Page_Delivery {
 	}
 
 	private static function without_asset_timestamp( $url ) {
+		$uploads = wp_get_upload_dir();
+		// Page builders write generated CSS and JS to uploads with a timestamp version.
 		$roots = array( get_template_directory_uri() => get_template_directory(),
-			get_stylesheet_directory_uri() => get_stylesheet_directory(), plugins_url() => WP_PLUGIN_DIR );
+			get_stylesheet_directory_uri() => get_stylesheet_directory(), plugins_url() => WP_PLUGIN_DIR,
+			$uploads['baseurl'] => $uploads['basedir'] );
 		foreach ( $roots as $base => $dir ) {
 			$prefix = trailingslashit( $base );
 			if ( strpos( $url, $prefix ) !== 0 || ! preg_match( '~^([a-zA-Z0-9_/-]+(?:[.][a-zA-Z0-9_-]+)*[.](?:css|js))[?]ver=([0-9]{10})$~D', substr( $url, strlen( $prefix ) ), $asset ) ) {

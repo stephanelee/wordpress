@@ -216,6 +216,20 @@ $mtime = filemtime( WP_PLUGIN_DIR . '/' . $asset );
 $asset_url = plugins_url( $asset );
 orchard_test_expect( ! $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . $mtime . '"></script>' ), 'Verified plugin timestamp blocked caching' );
 orchard_test_expect( $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . ( $mtime + 1 ) . '"></script>' ), 'Unverified asset token was accepted' );
+// Generated uploads assets carry their file time as the version. Comments can't carry a usable token.
+$uploads = wp_get_upload_dir();
+$generated = 'orchard-test-' . wp_generate_uuid4() . '.css';
+file_put_contents( $uploads['basedir'] . '/' . $generated, 'body{}' );
+try {
+	$generated_mtime = filemtime( $uploads['basedir'] . '/' . $generated );
+	$generated_url = $uploads['baseurl'] . '/' . $generated;
+	orchard_test_expect( ! $tokens->invoke( null, '<link rel="stylesheet" href="' . $generated_url . '?ver=' . $generated_mtime . '">' ), 'Verified uploads timestamp blocked caching' );
+	orchard_test_expect( $tokens->invoke( null, '<link rel="stylesheet" href="' . $generated_url . '?ver=' . ( $generated_mtime + 1 ) . '">' ), 'Unverified uploads token was accepted' );
+} finally {
+	wp_delete_file( $uploads['basedir'] . '/' . $generated );
+}
+orchard_test_expect( ! $tokens->invoke( null, '<p>Ready</p><!-- built 9f86d081e4 at 1733270000 -->' ), 'A comment blocked caching' );
+orchard_test_expect( $tokens->invoke( null, '<!-- note --><script>const t = "9f86d081e4";</script>' ), 'Skipping a comment also skipped the next script' );
 orchard_test_expect( ! orchard_page_cache_public_path( '/shop/checkout/', '' ) && orchard_page_cache_public_path( '/contact/', '' ), 'Origin route protection changed' );
 $rules = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array( 'all_public_routes' => 1 ) ) );
 orchard_test_expect( strpos( $rules['public']['expression'], '/contact' ) !== false, 'Missing additional Cloudflare contact exclusion' );
