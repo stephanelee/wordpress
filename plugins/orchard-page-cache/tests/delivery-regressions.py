@@ -94,7 +94,6 @@ with tempfile.TemporaryDirectory() as work:
         assert headers["Cache-Control"] == "private, max-age=60"
         assert b'data-orchard-src="/apple.png"' in body
         assert body.count(b"video.js") == 1 and body.index(b"video.js") < body.index(b"</html>")
-    # Proxy and privacy headers keep early delivery. An unknown header still falls back to normal delivery.
     proxy = {"HTTP_X_FORWARDED_FOR": "203.0.113.7", "HTTP_X_FORWARDED_PROTO": "https", "HTTP_X_REAL_IP": "203.0.113.7",
              "HTTP_CF_CONNECTING_IP": "203.0.113.7", "HTTP_CF_RAY": "8f0000000000abcd-YYZ", "HTTP_VIA": "1.1 proxy",
              "HTTP_DNT": "1", "HTTP_SEC_GPC": "1"}
