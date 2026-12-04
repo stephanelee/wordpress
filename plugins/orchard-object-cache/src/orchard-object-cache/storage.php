@@ -19,6 +19,8 @@ final class Orchard_Object_Store {
 	// The release test checks this against cache.lua. Redis normally has the script.
 	private const SCRIPT_SHA = '62b30d39cf0df5cab0b1373c568f7a04549ae88e';
 	private $generations = array();
+	private $marked      = false;
+	private $unrecorded  = false;
 	public $error        = '';
 	public $calls        = 0;
 	public $micros       = 0;
@@ -49,17 +51,42 @@ final class Orchard_Object_Store {
 		$this->recovery_option = null;
 	}
 
-	// Use SQL directly: the option API itself calls the object cache.
+	// Record the first unconfirmed write right away. Later failures in the same request
+	// only set a flag, and finish_unconfirmed() records one more token at shutdown.
+	// An outage then costs at most two database writes per request instead of one per
+	// cache write, and a recovery that runs mid-request still sees a token issued
+	// after this request's last failed write.
 	public function mark_unconfirmed(): void {
-		global $wpdb;
 		if ( null === $this->recovery_option ) {
 			return;
 		}
-		// A fresh token for each failure prevents a concurrent recovery from acknowledging a later write.
+		if ( $this->marked ) {
+			$this->unrecorded = true;
+			return;
+		}
+		$this->marked = true;
+		register_shutdown_function( array( $this, 'finish_unconfirmed' ) );
+		$this->record_unconfirmed();
+	}
+
+	public function finish_unconfirmed(): void {
+		if ( ! $this->unrecorded || null === $this->recovery_option ) {
+			return;
+		}
+		$this->unrecorded = false;
+		$this->record_unconfirmed();
+	}
+
+	// Use SQL directly: the option API itself calls the object cache.
+	private function record_unconfirmed(): void {
+		global $wpdb;
+		// A fresh token for each record prevents a concurrent recovery from acknowledging a later write.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$recorded = $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $this->recovery_option,
 			'option_value' => bin2hex( random_bytes( 16 ) ), 'autoload' => 'no' ) );
 		if ( false === $recorded ) {
+			// Retry once at shutdown in case the database recovers during the request.
+			$this->unrecorded = true;
 			$this->fail( new Orchard_Object_Store_Failure( 'Cache recovery could not be recorded. Flush the object cache after database access is restored.' ) );
 		}
 	}

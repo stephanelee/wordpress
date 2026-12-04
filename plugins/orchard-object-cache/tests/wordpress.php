@@ -522,5 +522,37 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
+// An outage records the recovery marker once right away and at most once more at
+// shutdown, not once per failed cache write.
+global $wpdb;
+$outage_prefix = $prefix . '-outage';
+$marker = 'orchard_object_cache_recovery_' . hash('sha256', $outage_prefix);
+$marker_writes = 0;
+$count_marker = static function ($sql) use (&$marker_writes, $marker) {
+    if (stripos(ltrim($sql), 'REPLACE') === 0 && strpos($sql, $marker) !== false) {
+        ++$marker_writes;
+    }
+    return $sql;
+};
+add_filter('query', $count_marker);
+try {
+    $offline_store = new Store(['host' => '127.0.0.1', 'port' => 1, 'timeout' => 0.1, 'tls' => false] + $config, $outage_prefix);
+    $offline = new Cache($offline_store, true, 1);
+    for ($i = 0; $i < 50; ++$i) {
+        $offline->set("key$i", $i, 'outage');
+        $offline->delete("gone$i", 'outage');
+    }
+    $offline->set_multiple(['x' => 1, 'y' => 2], 'outage');
+    $offline->replace('x', 3, 'outage');
+    $check(1, $marker_writes);
+    $check(true, null !== $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $marker)));
+    $offline_store->finish_unconfirmed();
+    $check(2, $marker_writes);
+    $offline_store->finish_unconfirmed();
+    $check(2, $marker_writes);
+} finally {
+    remove_filter('query', $count_marker);
+    $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $marker]);
+}
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
