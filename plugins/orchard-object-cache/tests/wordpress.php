@@ -115,10 +115,14 @@ if (function_exists('pcntl_fork')) {
         throw new RuntimeException('Could not finish forked worker');
     };
     $children = [];
+    // Store initialization reads recovery markers. Each worker needs its own SQL connection.
+    global $wpdb;
+    $wpdb->close();
     for ($w = 0; $w < 4; ++$w) {
         $pid = pcntl_fork();
         if ($pid < 0) { throw new RuntimeException('fork failed'); }
         if ($pid === 0) {
+            if (!$wpdb->db_connect(false)) { $finish_worker(2); }
             $worker = $client($prefix);
             $won = $worker->add('lock', $w);
             for ($n = 0; $n < 50; ++$n) {
@@ -128,6 +132,7 @@ if (function_exists('pcntl_fork')) {
         }
         $children[] = $pid;
     }
+    $check(true, $wpdb->db_connect(false));
     $wins = 0;
     foreach ($children as $pid) {
         pcntl_waitpid($pid, $status);
