@@ -88,6 +88,7 @@ function orchard_page_cache_deactivate() {
 	wp_clear_scheduled_hook( 'orchard_page_cache_maintenance' );
 	wp_clear_scheduled_hook( 'orchard_page_cache_sync_cloudflare_rules' );
 	wp_clear_scheduled_hook( 'orchard_page_cache_purge_edge' );
+	wp_unschedule_hook( 'orchard_page_cache_author_batch' );
 	Orchard_Page_Store::collect( true );
 	if ( orchard_page_cache_full_pending() ) {
 		$warnings[] = __( 'Cloudflare has not confirmed the cache purge.', 'orchard-page-cache' );
