@@ -530,5 +530,39 @@ $check($cluster_message, $script_failure("CROSSSLOT Keys in request don't hash t
 $check($cluster_message, $script_failure('ERR Error running script: Lua script attempted to access a non local key in a cluster node'));
 $check($cluster_message, $script_failure('MOVED 3999 127.0.0.1:6381'));
 $check('Redis command failed. Check endpoint, ACLs and memory.', $script_failure('OOM command not allowed when used memory > maxmemory'));
+$cluster_store = static function (callable $eval_sha, callable $eval) use ($config, $prefix) {
+    $store = new Store($config, $prefix . '-cluster');
+    \Closure::bind(function () use ($eval_sha, $eval) {
+        $this->connect();
+        $this->redis = new class($this->redis, $eval_sha, $eval) {
+            public $last_error = null;
+            public function __construct(private $redis, private $eval_sha, private $eval) {}
+            public function evalSha(...$args) { return ($this->eval_sha)($this); }
+            public function eval(...$args) { return ($this->eval)($this); }
+            public function getLastError() { return $this->last_error; }
+            public function clearLastError() { $this->last_error = null; return true; }
+            public function __call($name, $args) { return $this->redis->$name(...$args); }
+        };
+    }, $store, $store)();
+    return $store;
+};
+$noscript = static function ($redis) { $redis->last_error = 'NOSCRIPT No matching script. Please use EVAL.'; return false; };
+$undeclared = static function () { throw new RedisException("ERR Error running script: Lua script attempted to access a non local key in a cluster node"); };
+$fallback_store = $cluster_store($noscript, $undeclared);
+$check(false, (new Cache($fallback_store, true, 1))->get('anything', 'cluster', true));
+$check($cluster_message, $fallback_store->error);
+$fallback_error_store = $cluster_store($noscript, static function ($redis) { $redis->last_error = "CROSSSLOT Keys in request don't hash to the same slot"; return false; });
+$check(false, (new Cache($fallback_error_store, true, 1))->get('anything', 'cluster', true));
+$check($cluster_message, $fallback_error_store->error);
+$direct_store = $cluster_store($undeclared, static function () { throw new LogicException('The fallback must not run.'); });
+$check(false, (new Cache($direct_store, true, 1))->get('anything', 'cluster', true));
+$check($cluster_message, $direct_store->error);
+$translate_cluster = static fn($translated, $original) => $original === $cluster_message ? 'Utilisez un serveur Redis autonome.' : $translated;
+add_filter('gettext_orchard-object-cache', $translate_cluster, 10, 2);
+try {
+    $check('Utilisez un serveur Redis autonome.', Plugin::error_message($cluster_message));
+} finally {
+    remove_filter('gettext_orchard-object-cache', $translate_cluster);
+}
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
