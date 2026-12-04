@@ -205,7 +205,13 @@ for ( $n = 0; $n < 1100; ++$n ) {
 	orchard_page_cache_queue( 'purge', $bulk_url );
 	orchard_page_cache_index_set( orchard_page_cache_revision_name( $epoch, $bulk_url ), wp_generate_uuid4() );
 }
-orchard_test_expect( $option_count() === $initial_count && orchard_page_cache_job_count( 'purge' ) >= 1100, 'Bulk jobs or revisions spilled into wp_options' );
+orchard_test_expect( $option_count() === $initial_count, 'Bulk jobs or revisions spilled into wp_options' );
+// Past the limit the queue becomes one full purge instead of growing without bound.
+orchard_test_expect( orchard_page_cache_job_count( 'purge' ) < 500 && orchard_page_cache_full_pending(), 'A long purge queue did not become a full purge' );
+$wanted = get_option( 'orchard_page_cache_edge_wanted' );
+orchard_page_cache_queue( 'purge', home_url( '/after-full-purge/' ) );
+orchard_test_expect( get_option( 'orchard_page_cache_edge_wanted' ) === $wanted && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', home_url( '/after-full-purge/' ) ) ), 'A short queue escalated again' );
+update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted' ), false );
 
 $tokens = new ReflectionMethod( 'Orchard_Page_Delivery', 'has_token' );
 if ( PHP_VERSION_ID < 80100 ) {
