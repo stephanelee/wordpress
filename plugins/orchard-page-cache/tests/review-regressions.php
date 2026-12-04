@@ -244,4 +244,26 @@ try {
 	delete_option( $option );
 }
 
+// An author change refreshes the first 50 posts in the request and queues the rest to WP-Cron.
+$writer = wp_insert_user( array( 'user_login' => wp_generate_uuid4(), 'user_pass' => wp_generate_password(), 'role' => 'author' ) );
+$written = array();
+for ( $i = 0; $i < 51; ++$i ) {
+	$written[] = wp_insert_post( array( 'post_title' => "Batch $i", 'post_status' => 'publish', 'post_author' => $writer ) );
+}
+$first_url = get_permalink( $written[0] );
+$last_url = get_permalink( $written[50] );
+$first_rev = orchard_page_cache_revision( $first_url );
+$last_rev = orchard_page_cache_revision( $last_url );
+orchard_page_cache_author_changed( $writer );
+$next = array( (int) $writer, '', 2 );
+orchard_test_expect( $first_rev !== orchard_page_cache_revision( $first_url ) && $last_rev === orchard_page_cache_revision( $last_url ), 'The first author batch did not stop at 50 posts' );
+orchard_test_expect( false !== wp_next_scheduled( 'orchard_page_cache_author_batch', $next ), 'The next author batch was not scheduled' );
+do_action_ref_array( 'orchard_page_cache_author_batch', $next );
+orchard_test_expect( $last_rev !== orchard_page_cache_revision( $last_url ), 'The queued author batch did not refresh the remaining post' );
+orchard_test_expect( false === wp_next_scheduled( 'orchard_page_cache_author_batch', array( (int) $writer, '', 3 ) ), 'An empty author batch scheduled another' );
+wp_unschedule_hook( 'orchard_page_cache_author_batch' );
+foreach ( $written as $post_id ) {
+	wp_delete_post( $post_id, true );
+}
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

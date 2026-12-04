@@ -231,6 +231,44 @@ final class Orchard_Page_Store {
 		closedir( $handle );
 	}
 
+	// Check up to 500 manifests against their current revisions in one query.
+	// Returns the live page hashes and deletes stale manifests.
+	private static function collect_batch( $batch, $epoch ) {
+		global $wpdb;
+		if ( ! $batch ) {
+			return array();
+		}
+		$names = array();
+		foreach ( $batch as $meta ) {
+			$names[] = orchard_page_cache_revision_name( $epoch, $meta['context']['url'] );
+		}
+		$names = array_values( array_unique( $names ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- One placeholder per name.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (" . implode( ',', array_fill( 0, count( $names ), '%s' ) ) . ')', $names ) );
+		if ( $wpdb->last_error ) {
+			// Keep everything when revisions can't be read. The next run checks again.
+			$live = array();
+			foreach ( $batch as $meta ) {
+				$live[ $meta['hash'] ] = true;
+			}
+			return $live;
+		}
+		$revisions = array();
+		foreach ( (array) $rows as $row ) {
+			$revisions[ $row->option_name ] = (string) $row->option_value;
+		}
+		$live = array();
+		foreach ( $batch as $path => $meta ) {
+			$name = orchard_page_cache_revision_name( $epoch, $meta['context']['url'] );
+			if ( $meta['context']['rev'] === ( $revisions[ $name ] ?? '' ) ) {
+				$live[ $meta['hash'] ] = true;
+			} else {
+				wp_delete_file( $path );
+			}
+		}
+		return $live;
+	}
+
 	public static function collect( $all = false ) {
 		$ttl = (int) orchard_page_cache_settings()['ttl'];
 		$cutoff = time() - max( 3600, $ttl );
@@ -239,6 +277,8 @@ final class Orchard_Page_Store {
 			self::clean_files( $dir, '/^(?:[0-9a-f]{64}\.(?:html|json)|\.write-[a-zA-Z0-9]+)$/D', true, $cutoff );
 		} elseif ( $dir ) {
 			$live = array();
+			$epoch = get_option( 'orchard_page_cache_epoch' );
+			$batch = array();
 			foreach ( new DirectoryIterator( $dir ) as $file ) {
 				if ( ! preg_match( '/^[a-f0-9]{64}\.json$/D', $file->getFilename() ) || $file->isLink() ) {
 					continue;
@@ -246,15 +286,18 @@ final class Orchard_Page_Store {
 				$raw = self::read_file( $file->getPathname(), 24576 );
 				$meta = json_decode( $raw ?: '', true );
 				$ctx = $meta['context'] ?? array();
-				if ( isset( $ctx['epoch'], $ctx['url'], $ctx['rev'], $meta['at'], $meta['hash'] )
-					&& $ctx['epoch'] === get_option( 'orchard_page_cache_epoch' )
-					&& $ctx['rev'] === orchard_page_cache_revision( $ctx['url'], $ctx['epoch'] )
-					&& ( ! $ttl || $meta['at'] + $ttl > time() ) ) {
-					$live[ $meta['hash'] ] = true;
+				if ( isset( $ctx['epoch'], $ctx['url'], $ctx['rev'], $meta['at'], $meta['hash'] ) && $ctx['epoch'] === $epoch
+					&& is_string( $ctx['url'] ) && ( ! $ttl || $meta['at'] + $ttl > time() ) ) {
+					$batch[ $file->getPathname() ] = $meta;
+					if ( count( $batch ) >= 500 ) {
+						$live += self::collect_batch( $batch, $epoch );
+						$batch = array();
+					}
 				} else {
 					wp_delete_file( $file->getPathname() );
 				}
 			}
+			$live += self::collect_batch( $batch, $epoch );
 			foreach ( new DirectoryIterator( $dir ) as $file ) {
 				if ( preg_match( '/^([a-f0-9]{64})\.html$/D', $file->getFilename(), $match ) && ! isset( $live[ $match[1] ] ) &&
 					! $file->isLink() && $file->getMTime() < time() - 3600 ) {

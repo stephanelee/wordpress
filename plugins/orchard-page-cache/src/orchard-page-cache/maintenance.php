@@ -185,6 +185,7 @@ function orchard_page_cache_register_maintenance() {
 	add_action( 'deleted_option', 'orchard_page_cache_option_change', 10, 1 );
 	add_action( 'orchard_page_cache_purge_edge', 'orchard_page_cache_purge_edge' );
 	add_action( 'orchard_page_cache_maintenance', 'orchard_page_cache_maintenance' );
+	add_action( 'orchard_page_cache_author_batch', 'orchard_page_cache_author_changed', 10, 3 );
 }
 
 function orchard_page_cache_added_option( $name, $value ) {
