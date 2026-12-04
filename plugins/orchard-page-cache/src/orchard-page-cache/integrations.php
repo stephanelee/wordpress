@@ -362,7 +362,7 @@ function orchard_page_cache_rule_status( $message ) {
 
 function orchard_page_cache_claim_early_language( $ctx ) {
 	global $wpdb;
-	$language = orchard_page_cache_early_language();
+	$language = hash( 'sha256', orchard_page_cache_early_language() );
 	$prefix   = 'orchard_pc_v2_' . $ctx['epoch'] . '_lang_' . hash( 'sha256', $ctx['url'] . '|' . $ctx['rev'] ) . '_';
 	for ( $slot = 0; $slot < ORCHARD_EARLY_LANGUAGES; ++$slot ) {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Claim one of a fixed number of plugin-owned language slots.
