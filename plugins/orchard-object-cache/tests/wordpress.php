@@ -343,7 +343,7 @@ $check('before',$b->get('existing','upgrade',true));
 $check(true,$b->replace('existing','after','upgrade',45));
 $check(['existing'=>'after','absent'=>false],$a->get_multiple(['existing','absent'],'upgrade',true));
 $check($token,$redis->hGet($root,'b1:upgrade'));
-$b->flush_group('upgrade'); $a->set('existing','new','upgrade');
+$b->flush_group('upgrade'); $check(true, $b->sweep_pending()); $a->set('existing','new','upgrade');
 $check('new',$b->get('existing','upgrade',true));
 $check(0, $redis->exists($root . ':' . $token . ':existing'));
 $check(false,$token === $redis->hGet($root,'b1:upgrade'));
@@ -386,7 +386,8 @@ $check('1',$redis->hGet($history,'requests')); $check('keep',$redis->get($unknow
 // A full flush also collects old storage if a previous flush already removed the directory.
 $fixture->run('flush');
 $redis->setex($oldKeys[0], 60, 'retired');
-$check(true, $a->flush()); $check(0, $redis->exists($oldKeys[0]));
+$check(true, $a->flush()); $check(1, $redis->exists($oldKeys[0]));
+$check(true, $a->sweep_pending()); $check(0, $redis->exists($oldKeys[0]));
 $redis->unlink($history,$unknown);
 
 // Exercise two independent workers after the secondary socket is warm.
@@ -402,6 +403,7 @@ $check(false,$b->get(0,'scattered',true));
 $a->set_multiple($large, 'scattered',60); $b->get(0,'scattered',true);
 $staleGen = $redis->hGet($root, 'b1:scattered');
 $check(true, $a->flush_group('scattered'));
+$check(true, $a->sweep_pending());
 $check(0,$redis->exists($root.':'.$staleGen.':0', $root.':sample:'.$staleGen));
 $check(true,$b->set(55,'after group flush','scattered',2));
 $check('after group flush',$a->get(55,'scattered',true));

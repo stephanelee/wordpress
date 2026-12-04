@@ -616,6 +616,10 @@ final class Orchard_Object_Cache {
 		return $this->store->flush();
 	}
 
+	public function sweep_pending(): bool {
+		return $this->store->sweep_pending();
+	}
+
 	public function flush_group( $group ) {
 		$group = $group ?: 'default';
 		$scope = $this->scope( $group );

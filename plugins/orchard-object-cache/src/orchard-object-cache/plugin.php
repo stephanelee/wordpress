@@ -72,7 +72,21 @@ final class Orchard_Object_Plugin {
 		}
 	}
 
+	public static function schedule_sweep() {
+		if ( ! wp_next_scheduled( 'orchard_object_cache_sweep' ) ) {
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', 'orchard_object_cache_sweep' );
+		}
+	}
+
+	public static function sweep_flushed() {
+		$cache = self::active();
+		if ( $cache ) {
+			$cache->sweep_pending();
+		}
+	}
+
 	public static function disable() {
+		wp_clear_scheduled_hook( 'orchard_object_cache_sweep' );
 		if ( ! self::owns() ) {
 			return;
 		}

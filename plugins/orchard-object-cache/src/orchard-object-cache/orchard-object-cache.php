@@ -37,6 +37,8 @@ add_action( 'init', array( Plugin::class, 'prefetch' ), 1 );
 add_action( 'pre_get_posts', array( Plugin::class, 'prime_main_query' ), PHP_INT_MAX );
 add_filter( 'template_include', array( Plugin::class, 'learn_route' ), 1 );
 add_action( 'shutdown', array( Plugin::class, 'record' ), PHP_INT_MAX );
+add_action( 'init', array( Plugin::class, 'schedule_sweep' ) );
+add_action( 'orchard_object_cache_sweep', array( Plugin::class, 'sweep_flushed' ) );
 if ( defined( 'WP_CLI' ) && WP_CLI ) {
 	WP_CLI::add_command( 'orchard-cache health', array( Plugin::class, 'cli_health' ) );
 	WP_CLI::add_command( 'orchard-cache stats', array( Plugin::class, 'cli_stats' ) );

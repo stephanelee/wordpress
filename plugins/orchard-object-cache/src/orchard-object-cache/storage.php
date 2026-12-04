@@ -195,7 +195,6 @@ final class Orchard_Object_Store {
 		return $this->socket !== null;
 	}
 
-	/** Invalidate first, then reclaim retired storage before reporting success. */
 	public function flush( string $scope = '' ): bool {
 		$full    = $scope === '';
 		$job     = $full ? bin2hex( random_bytes( 16 ) ) : '';
@@ -204,11 +203,53 @@ final class Orchard_Object_Store {
 			$this->mark_unconfirmed();
 			return false;
 		}
-		if ( ! $full && ! $retired[0] ) {
-			return true;
+		if ( $full || $retired[0] ) {
+			$this->queue_sweep( $full ? '' : (string) $retired[0], $job );
 		}
-		$generation = $full ? '' : $retired[0];
-		$phases     = $full ? array( 'collect', 'protect', 'sweep' ) : array( 'sweep' );
+		return true;
+	}
+
+	public function sweep_pending( float $seconds = 20.0 ): bool {
+		if ( $this->error !== '' ) {
+			return false;
+		}
+		$until = microtime( true ) + $seconds;
+		try {
+			if ( ! $this->redis ) {
+				$this->connect();
+			}
+			while ( microtime( true ) < $until ) {
+				$next = $this->redis->lPop( $this->pending_sweeps() );
+				if ( ! is_string( $next ) ) {
+					return true;
+				}
+				list( $generation, $job ) = array_pad( explode( '|', $next, 2 ), 2, '' );
+				if ( ! $this->sweep( $generation, $job ) ) {
+					return false;
+				}
+			}
+			return true;
+		} catch ( Throwable $e ) {
+			$this->fail( $e );
+			return false;
+		}
+	}
+
+	private function pending_sweeps(): string {
+		return $this->root . ':pending-sweeps';
+	}
+
+	private function queue_sweep( string $generation, string $job ): void {
+		try {
+			$this->redis->rPush( $this->pending_sweeps(), $generation . '|' . $job );
+			$this->redis->expire( $this->pending_sweeps(), 86400 );
+		} catch ( Throwable $e ) {
+			$this->fail( $e );
+		}
+	}
+
+	private function sweep( string $generation, string $job ): bool {
+		$phases = '' === $generation ? array( 'collect', 'protect', 'sweep' ) : array( 'sweep' );
 		foreach ( $phases as $phase ) {
 			$cursor = '0';
 			do {
