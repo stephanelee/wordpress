@@ -292,8 +292,6 @@ function orchard_page_cache_author_posts( $id, $limit, $page = 1 ) {
 		'post_status' => 'publish', 'fields' => 'ids', 'posts_per_page' => $limit, 'paged' => $page, 'orderby' => 'ID', 'order' => 'ASC' ) );
 }
 
-// The profile-save request refreshes the author archive and the first 50 posts. Later batches run
-// through WP-Cron, one batch per event, so authors with thousands of posts can't time out the save.
 function orchard_page_cache_author_changed( $id, $old_slug = '', $page = 1 ) {
 	$page = max( 1, (int) $page );
 	$posts = orchard_page_cache_author_posts( $id, 50, $page );

@@ -231,8 +231,6 @@ final class Orchard_Page_Store {
 		closedir( $handle );
 	}
 
-	// Check up to 500 manifests against their current revisions in one query.
-	// Returns the live page hashes and deletes stale manifests.
 	private static function collect_batch( $batch, $epoch ) {
 		global $wpdb;
 		if ( ! $batch ) {
@@ -246,7 +244,6 @@ final class Orchard_Page_Store {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- One placeholder per name.
 		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (" . implode( ',', array_fill( 0, count( $names ), '%s' ) ) . ')', $names ) );
 		if ( $wpdb->last_error ) {
-			// Keep everything when revisions can't be read. The next run checks again.
 			$live = array();
 			foreach ( $batch as $meta ) {
 				$live[ $meta['hash'] ] = true;

@@ -244,7 +244,6 @@ try {
 	delete_option( $option );
 }
 
-// An author change refreshes the first 50 posts in the request and queues the rest to WP-Cron.
 $writer = wp_insert_user( array( 'user_login' => wp_generate_uuid4(), 'user_pass' => wp_generate_password(), 'role' => 'author' ) );
 $written = array();
 for ( $i = 0; $i < 51; ++$i ) {
