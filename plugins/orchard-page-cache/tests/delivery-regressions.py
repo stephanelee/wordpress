@@ -139,10 +139,13 @@ with tempfile.TemporaryDirectory() as work:
     Path(work, 'template.php').write_text(template.replace('<img', '<p>locale:<?php echo esc_html( determine_locale() ); ?></p><img'))
     wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
     for index, language in enumerate(("de", "es", "it", "nl", "pt-BR", "sv")):
+        vary = ''.join(c.upper() if i in (index, index + 8) else c for i, c in enumerate('accept-encoding'))
+        Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: ' + vary))
         response(script, "early", extra={"HTTP_ACCEPT_LANGUAGE": language})
         headers, body = response(script, "early", extra={"HTTP_ACCEPT_LANGUAGE": language})
         expected_early = index < 4
         assert (headers["X-Orchard-Cache"] == "EARLY-HIT") == expected_early and b"<p>locale:en_US</p>" in body, (language, headers, body[:300])
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: accept-encoding'))
     for edit in range(8):
         wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
         revised = {"HTTP_ACCEPT_LANGUAGE": f"x-edit-{edit}"}
