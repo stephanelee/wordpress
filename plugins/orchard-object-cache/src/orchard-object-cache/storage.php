@@ -17,7 +17,7 @@ final class Orchard_Object_Store {
 	private $singles = 0;
 	private $stage   = '';
 	// The release test checks this against cache.lua. Redis normally has the script.
-	private const SCRIPT_SHA = '62b30d39cf0df5cab0b1373c568f7a04549ae88e';
+	private const SCRIPT_SHA = 'f5ba6563c7d522e30fc9daf4023e235411db6ae8';
 	private $generations = array();
 	public $error        = '';
 	public $calls        = 0;
@@ -277,26 +277,21 @@ final class Orchard_Object_Store {
 	}
 
 	private function sweep_batch( string $entry ): bool {
+		return $this->sweep_page( $entry, (string) $this->redis->hGet( $this->sweep_progress(), $entry ) );
+	}
+
+	private function sweep_page( string $entry, string $progress ): bool {
 		list( $generation, $job ) = array_pad( explode( '|', $entry, 2 ), 2, '' );
 		$phases = '' === $generation ? array( 'collect', 'protect', 'sweep' ) : array( 'sweep' );
-		list( $step, $cursor ) = array_pad( explode( '|', (string) $this->redis->hGet( $this->sweep_progress(), $entry ), 2 ), 2, '0' );
+		list( $step, $cursor ) = array_pad( explode( '|', '' === $progress ? '0|0' : $progress, 2 ), 2, '0' );
 		$step = (int) $step;
-		if ( isset( $phases[ $step ] ) ) {
-			$page = $this->run( $phases[ $step ], $generation, array( $cursor, $job ) );
-			if ( null === $page ) {
-				return false;
-			}
-			$cursor = (string) $page[0];
-			$step  += '0' === $cursor ? 1 : 0;
-		}
-		if ( isset( $phases[ $step ] ) ) {
-			$this->redis->hSet( $this->sweep_progress(), $entry, $step . '|' . $cursor );
-			$this->redis->expire( $this->sweep_progress(), 86400 );
+		if ( ! isset( $phases[ $step ] ) ) {
+			$this->redis->lRem( $this->pending_sweeps(), $entry, 1 );
+			$this->redis->hDel( $this->sweep_progress(), $entry );
 			return true;
 		}
-		$this->redis->lRem( $this->pending_sweeps(), $entry, 1 );
-		$this->redis->hDel( $this->sweep_progress(), $entry );
-		return true;
+		$next = isset( $phases[ $step + 1 ] ) ? (string) ( $step + 1 ) : 'done';
+		return null !== $this->run( $phases[ $step ], $generation, array( $cursor, $job, $entry, $progress, (string) $step, $next ) );
 	}
 
 	private const CLUSTER_ERRORS = array( 'CROSSSLOT', 'MOVED ', 'ASK ', 'CLUSTERDOWN', 'non local key', 'same slot', 'undeclared key' );

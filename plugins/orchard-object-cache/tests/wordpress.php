@@ -409,6 +409,32 @@ $check(0, $redis->exists(...$oldKeys));
 $check(0, $redis->lLen($pending_key));
 $check(0, $redis->exists($root . ':sweep-progress'));
 for ($i = 0; $i < $batches; ++$i) { $check('current', $a->get('active-' . $i, 'resumable', true)); }
+foreach ($oldKeys as $oldKey) { $redis->setex($oldKey, 60, 'retired'); }
+$check(true, $a->flush());
+$check(true, $a->flush());
+$check(2, $redis->lLen($pending_key));
+$oldest = $redis->lIndex($pending_key, 0);
+$redis->unlink($root . ':cleanup:' . explode('|', $oldest, 2)[1]);
+$b->set('after-expiry', 'current', 'resumable', 60);
+$check(true, $client($prefix)->sweep_pending());
+$check(0, $redis->exists(...$oldKeys));
+$check(0, $redis->lLen($pending_key));
+$check('current', $a->get('after-expiry', 'resumable', true));
+$check(true, $a->flush());
+$late_entry = $redis->lIndex($pending_key, 0);
+$late_scratch = $root . ':cleanup:' . explode('|', $late_entry, 2)[1];
+$advancing = $client($prefix);
+do {
+    $check(false, $advancing->sweep_pending(0.0) === null);
+} while ($redis->lLen($pending_key) && (int) $redis->hGet($root . ':sweep-progress', $late_entry) < 2);
+$candidates = $redis->hLen($late_scratch);
+$late_store = new Store($config, $prefix);
+$late_worker = new Cache($late_store, true, 1);
+$late_worker->get('warm-up', 'resumable', true);
+$check(true, \Closure::bind(fn() => $this->sweep_page($late_entry, ''), $late_store, $late_store)());
+$check($candidates, $redis->hLen($late_scratch));
+$check(true, $client($prefix)->sweep_pending());
+$check(0, $redis->lLen($pending_key));
 $redis->unlink($history,$unknown);
 
 // Exercise two independent workers after the secondary socket is warm.
