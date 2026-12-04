@@ -12,6 +12,8 @@ final class Orchard_Page_Delivery {
 	private static $dependencies_registered = true;
 
 	private static $observed = array();
+	private static $post_keys = array();
+	private static $dependency_limit = false;
 	private static $tracking_render = false;
 	private static $meta_serial;
 
@@ -28,6 +30,7 @@ final class Orchard_Page_Delivery {
 		}
 		if ( count( self::$observed ) >= 512 ) {
 			self::$dependencies_registered = false;
+			self::$dependency_limit = true;
 			return;
 		}
 		self::$observed[ $name ] = true;
@@ -38,8 +41,23 @@ final class Orchard_Page_Delivery {
 		}
 	}
 
+	// Every change to a post's metadata also invalidates its whole-post dependency.
+	// Once a render reads several fields of one post, depend on the post instead,
+	// so field-heavy listings stay well under the dependency limit.
 	public static function observe_meta( $value, $id, $key ) {
-		self::dependency( 'meta/' . $id . '/' . strtolower( $key ) );
+		$post = 'meta/' . $id . '/';
+		if ( isset( self::$observed[ $post ] ) ) {
+			return $value;
+		}
+		$name = $post . strtolower( (string) $key );
+		if ( ! isset( self::$observed[ $name ] ) ) {
+			self::$post_keys[ $id ] = ( self::$post_keys[ $id ] ?? 0 ) + 1;
+			if ( self::$post_keys[ $id ] > 8 ) {
+				self::dependency( $post );
+				return $value;
+			}
+		}
+		self::dependency( $name );
 		return $value;
 	}
 

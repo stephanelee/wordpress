@@ -83,6 +83,16 @@ with tempfile.TemporaryDirectory() as work:
         assert headers['X-Orchard-Cache'] == state, (snippet, headers)
         if state == 'BYPASS':
             assert headers['X-Orchard-Bypass'] == 'token', (snippet, headers)
+    # A page that reads many fields of one post depends on the whole post and is still cached.
+    Path(work, 'template.php').write_text(template.replace(
+        '<img', '<?php for ($i = 0; $i < 600; ++$i) { get_post_meta(1, "fixture_field_$i", true); } ?><img'))
+    headers, body = response(script, 'normal', '/many-fields/')
+    assert headers['X-Orchard-Cache'] == 'MISS', headers
+    # Past the dependency limit the page is bypassed and says why.
+    Path(work, 'template.php').write_text(template.replace(
+        '<img', '<?php for ($i = 1; $i <= 600; ++$i) { get_post_meta(100000 + $i, "fixture_field", true); } ?><img'))
+    headers, body = response(script, 'normal', '/many-posts/')
+    assert headers['X-Orchard-Cache'] == 'BYPASS' and headers['X-Orchard-Bypass'] == 'dependencies', headers
     # A different variant keeps the following normal cold/hit test independent.
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: accept-encoding'))
     Path(work, 'template.php').write_text(template)
