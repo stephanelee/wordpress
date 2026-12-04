@@ -19,12 +19,13 @@ function uses_custom_prefix( array $config ): bool {
 
 // The drop-in runs before the option API has a working object cache. All blogs
 // and PHP workers in one installation must use the same primary options table.
-function automatic_namespace(): ?string {
+function automatic_identity(): array {
 	global $wpdb;
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Trusted base table. Bypass Redis at bootstrap.
-	$rows = $wpdb->get_results( "SELECT option_name, option_value FROM {$wpdb->base_prefix}options WHERE option_name IN ('siteurl','orchard_object_cache_installation_id')", OBJECT_K );
+	$rows   = $wpdb->get_results( "SELECT option_name, option_value FROM {$wpdb->base_prefix}options WHERE option_name IN ('siteurl','orchard_object_cache_installation_id','orchard_object_cache_recovery_auto')", OBJECT_K );
+	$marker = $wpdb->last_error ? false : ( $rows['orchard_object_cache_recovery_auto']->option_value ?? null );
 	if ( empty( $rows['siteurl']->option_value ) ) {
-		return null;
+		return array( null, $marker );
 	}
 	$id = $rows['orchard_object_cache_installation_id']->option_value ?? '';
 	if ( '' === $id ) {
@@ -35,12 +36,16 @@ function automatic_namespace(): ?string {
 		$id = $wpdb->get_var( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = 'orchard_object_cache_installation_id'" );
 	}
 	if ( ! is_string( $id ) || ! preg_match( '/^[0-9a-f]{32}$/D', $id ) ) {
-		return null;
+		return array( null, $marker );
 	}
 	// Site URL and deployment identity also distinguish typical clones of the same database.
-	return implode( "\0", array( $id, $rows['siteurl']->option_value, defined( 'WP_SITEURL' ) ? WP_SITEURL : '',
+	return array( implode( "\0", array( $id, $rows['siteurl']->option_value, defined( 'WP_SITEURL' ) ? WP_SITEURL : '',
 		defined( 'WP_HOME' ) ? WP_HOME : '', defined( 'WP_ENVIRONMENT_TYPE' ) ? WP_ENVIRONMENT_TYPE : '',
-		defined( 'AUTH_KEY' ) ? hash( 'sha256', AUTH_KEY ) : '', DB_HOST, DB_NAME, $wpdb->base_prefix, ABSPATH ) );
+		defined( 'AUTH_KEY' ) ? hash( 'sha256', AUTH_KEY ) : '', DB_HOST, DB_NAME, $wpdb->base_prefix, ABSPATH ) ), $marker );
+}
+
+function automatic_namespace(): ?string {
+	return automatic_identity()[0];
 }
 
 function make_store(): Orchard_Object_Store {
@@ -48,7 +53,12 @@ function make_store(): Orchard_Object_Store {
 	if ( uses_custom_prefix( $config ) ) {
 		return new Orchard_Object_Store( $config, $config['prefix'] );
 	}
-	return new Orchard_Object_Store( $config, automatic_namespace(), true );
+	list( $namespace, $marker ) = automatic_identity();
+	$store                      = new Orchard_Object_Store( $config, $namespace, true );
+	if ( false !== $marker ) {
+		$store->use_marker_read_at_bootstrap( $marker );
+	}
+	return $store;
 }
 
 class_alias( Orchard_Object_Cache::class, __NAMESPACE__ . '\\Cache' );

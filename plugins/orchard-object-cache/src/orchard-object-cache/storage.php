@@ -19,6 +19,7 @@ final class Orchard_Object_Store {
 	// The release test checks this against cache.lua. Redis normally has the script.
 	private const SCRIPT_SHA = '62b30d39cf0df5cab0b1373c568f7a04549ae88e';
 	private $generations = array();
+	private $bootstrap_marker;
 	public $error        = '';
 	public $calls        = 0;
 	public $micros       = 0;
@@ -64,14 +65,29 @@ final class Orchard_Object_Store {
 		}
 	}
 
-	private function recover( $client ): void {
+	public function use_marker_read_at_bootstrap( ?string $marker ): void {
+		$this->bootstrap_marker = array( $marker );
+	}
+
+	private function pending_marker(): ?string {
 		global $wpdb;
-		$table = $wpdb->base_prefix . 'options';
+		if ( null !== $this->bootstrap_marker ) {
+			list( $marker )         = $this->bootstrap_marker;
+			$this->bootstrap_marker = null;
+			return $marker;
+		}
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Read the shared marker before allowing any Redis reads.
-		$token = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
+		$marker = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $this->recovery_option ) );
 		if ( $wpdb->last_error ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
+		return $marker;
+	}
+
+	private function recover( $client ): void {
+		global $wpdb;
+		$table = $wpdb->base_prefix . 'options';
+		$token = $this->pending_marker();
 		if ( null === $token ) {
 			return;
 		}

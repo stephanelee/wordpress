@@ -522,5 +522,23 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
+if (!Orchard\ObjectCache\uses_custom_prefix(Orchard\ObjectCache\settings())) {
+    $bootstrap_queries = 0;
+    $count_bootstrap = static function ($sql) use (&$bootstrap_queries) {
+        if (strpos($sql, 'orchard_object_cache_recovery_auto') !== false || strpos($sql, "'siteurl'") !== false) {
+            ++$bootstrap_queries;
+        }
+        return $sql;
+    };
+    add_filter('query', $count_bootstrap);
+    try {
+        $booted = new Cache(Orchard\ObjectCache\make_store(), true, 1);
+        $booted->get('anything', 'bootstrap-queries', true);
+    } finally {
+        remove_filter('query', $count_bootstrap);
+    }
+    $check(1, $bootstrap_queries);
+    $check('', $booted->health());
+}
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
