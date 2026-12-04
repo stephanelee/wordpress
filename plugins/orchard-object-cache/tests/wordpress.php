@@ -534,5 +534,28 @@ $signed_writer->set('page', ['title' => 'signed again'], 'signing', 60);
 $check(false, $other_key_reader->get('page', 'signing', true));
 $unsigned_client->set('injected', new ArrayObject(['planted']), 'signing', 60);
 $check(false, $signed_reader->get('injected', 'signing', true));
+$codec = static function (Cache $cache) {
+    return [
+        \Closure::bind(fn(array $entry, string $scope, $key) => $this->encode($entry, $scope, $key), $cache, $cache),
+        \Closure::bind(fn(string $wire, string $scope, $key) => $this->decode($wire, $scope, $key), $cache, $cache),
+    ];
+};
+[$sign, $verify] = $codec($signed_writer);
+$wire = $sign(['value', 0], '1:signing', 'page');
+$check(['value', 0], $verify($wire, '1:signing', 'page'));
+$check(null, $verify($wire, '1:signing', 'other-page'));
+$check(null, $verify($wire, '1:other-group', 'page'));
+$check(null, $verify($wire, 'g:signing', 'page'));
+[, $neighbor_verify] = $codec($client($signed_prefix . '-neighbor', ['signing_key' => 'fixture-signing-key'] + $config));
+$check(null, $neighbor_verify($wire, '1:signing', 'page'));
+$check(null, $verify($sign(['value', 0], '1:sign', 'ingpage'), '1:signing', 'page'));
+$check(['value', 0], $verify($sign(['value', 0], '1:signing', 12), '1:signing', '12'));
+foreach ([false, '', ['secret'], 0] as $invalid_key) {
+    $invalid_store = new Store(['signing_key' => $invalid_key] + $config, $signed_prefix);
+    $check('Invalid Redis signing key. Set signing_key to a non-empty string or remove it.', $invalid_store->error);
+    $invalid_client = new Cache($invalid_store, true, 1);
+    $check(false, $invalid_client->get('injected', 'signing', true));
+    $check(false, $invalid_client->health() === '');
+}
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");

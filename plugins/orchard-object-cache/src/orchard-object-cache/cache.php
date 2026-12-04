@@ -26,12 +26,10 @@ final class Orchard_Object_Cache {
 	private $learned_count = 0;
 	private $route_loaded = 0;
 	private $route_hits = 0;
-	private $signing_key = '';
 
 	public function __construct( ?Orchard_Object_Store $store = null, ?bool $multisite = null, ?int $blog = null ) {
 		$this->compress  = ( settings()['compression'] ?? false ) && function_exists( 'gzcompress' );
 		$this->store     = $store ?? make_store();
-		$this->signing_key = $this->store->signing_key();
 		$this->multisite = $multisite ?? is_multisite();
 		$this->switch_to_blog( $blog ?? (int) get_current_blog_id() );
 	}
@@ -60,21 +58,21 @@ final class Orchard_Object_Cache {
 	}
 
 	// The NUL prefix cannot start a legacy PHP-serialized value.
-	private function encode( array $entry ): string {
+	private function encode( array $entry, string $scope, $key ): string {
 		$wire = $this->encode_payload( $entry );
-		return '' === $this->signing_key ? $wire : "\x00OCS1" . hash_hmac( 'sha256', $wire, $this->signing_key, true ) . $wire;
+		$mac  = $this->store->signature( $scope, (string) $key, $wire );
+		return null === $mac ? $wire : "\x00OCS1" . $mac . $wire;
 	}
 
-	private function verified_payload( string $wire ): ?string {
-		$signed = str_starts_with( $wire, "\x00OCS1" );
-		if ( '' === $this->signing_key ) {
-			return $signed ? null : $wire;
+	private function verified_payload( string $wire, string $scope, $key ): ?string {
+		$marked  = str_starts_with( $wire, "\x00OCS1" );
+		$signed  = $marked && strlen( $wire ) >= 37;
+		$payload = $signed ? substr( $wire, 37 ) : $wire;
+		$mac     = $this->store->signature( $scope, (string) $key, $payload );
+		if ( null === $mac ) {
+			return $marked ? null : $wire;
 		}
-		if ( ! $signed || strlen( $wire ) < 37 ) {
-			return null;
-		}
-		$payload = substr( $wire, 37 );
-		return hash_equals( hash_hmac( 'sha256', $payload, $this->signing_key, true ), substr( $wire, 5, 32 ) ) ? $payload : null;
+		return $signed && hash_equals( $mac, substr( $wire, 5, 32 ) ) ? $payload : null;
 	}
 
 	private function encode_payload( array $entry ): string {
@@ -93,8 +91,8 @@ final class Orchard_Object_Cache {
 		return $wire;
 	}
 
-	private function decode( string $wire ): ?array {
-		$wire = $this->verified_payload( $wire );
+	private function decode( string $wire, string $scope, $key ): ?array {
+		$wire = $this->verified_payload( $wire, $scope, $key );
 		if ( null === $wire ) {
 			return null;
 		}
@@ -116,7 +114,7 @@ final class Orchard_Object_Cache {
 	}
 
 	private function read_entry( $scope, $key, string $wire ): ?array {
-		$entry = $this->decode( $wire );
+		$entry = $this->decode( $wire, $scope, $key );
 		if ( null === $entry ) {
 			$this->store->run( 'discard', $scope, array( $key, $wire ) );
 		}
@@ -427,7 +425,7 @@ final class Orchard_Object_Cache {
 				$entry = array( \is_object( $value ) ? clone $value : $value, $until );
 				if ( $persistent ) {
 					try {
-						$encoded = $this->encode( $entry );
+						$encoded = $this->encode( $entry, $scope, $key );
 					} catch ( \Throwable $e ) {
 						continue;
 					}
@@ -495,7 +493,7 @@ final class Orchard_Object_Cache {
 		$entry = array( \is_object( $data ) ? clone $data : $data, $until );
 		if ( ! isset( $this->volatile[ $group ] ) ) {
 			try {
-				$raw = $this->encode( $entry );
+				$raw = $this->encode( $entry, $scope, $key );
 			} catch ( \Throwable $error ) {
 				return false;
 			}
@@ -581,7 +579,7 @@ final class Orchard_Object_Cache {
 			}
 			$entry[0] = \max( 0, ( is_numeric( $entry[0] ) ? $entry[0] : 0 ) + $offset );
 			if ( $raw !== null ) {
-				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry ), $entry[1] ) );
+				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry, $scope, $key ), $entry[1] ) );
 				if ( $reply === null ) {
 					return false;
 				}

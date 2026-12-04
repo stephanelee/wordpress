@@ -16,6 +16,7 @@ final class Orchard_Object_Store {
 	private $strings = array();
 	private $singles = 0;
 	private $stage   = '';
+	private $signing_key;
 	// The release test checks this against cache.lua. Redis normally has the script.
 	private const SCRIPT_SHA = '62b30d39cf0df5cab0b1373c568f7a04549ae88e';
 	private $generations = array();
@@ -35,6 +36,13 @@ final class Orchard_Object_Store {
 			'log'        => false,
 			'read_ahead' => true,
 		);
+		if ( array_key_exists( 'signing_key', $this->config ) ) {
+			if ( ! is_string( $this->config['signing_key'] ) || '' === $this->config['signing_key'] ) {
+				$this->error = 'Invalid Redis signing key. Set signing_key to a non-empty string or remove it.';
+				return;
+			}
+			$this->signing_key = $this->config['signing_key'];
+		}
 		$this->recovery_option = $automatic ? 'orchard_object_cache_recovery_auto' : 'orchard_object_cache_recovery_' . hash( 'sha256', (string) $namespace );
 		if ( null === $namespace ) {
 			$this->error = 'The cache installation identity is unavailable.';
@@ -141,12 +149,18 @@ final class Orchard_Object_Store {
 		$this->redis  = $client;
 	}
 
-	// Bind uninstall permission to the endpoint, database and namespace used by the installer.
-	public function signing_key(): string {
-		$key = $this->config['signing_key'] ?? '';
-		return is_string( $key ) ? $key : '';
+	public function signature( string $scope, string $key, string $payload ): ?string {
+		if ( null === $this->signing_key ) {
+			return null;
+		}
+		$message = '';
+		foreach ( array( (string) $this->root, $scope, $key, $payload ) as $part ) {
+			$message .= pack( 'J', strlen( $part ) ) . $part;
+		}
+		return hash_hmac( 'sha256', $message, $this->signing_key, true );
 	}
 
+	// Bind uninstall permission to the endpoint, database and namespace used by the installer.
 	public function target_id(): string {
 		if ( null === $this->root ) {
 			return '';
