@@ -343,6 +343,8 @@ final class Orchard_Page_Delivery {
 			header( 'X-Orchard-Cache: BYPASS' );
 			if ( $token || self::$guest_nonce ) {
 				header( 'X-Orchard-Bypass: token' );
+			} elseif ( self::$dependency_limit ) {
+				header( 'X-Orchard-Bypass: dependencies' );
 			}
 		}
 	}
