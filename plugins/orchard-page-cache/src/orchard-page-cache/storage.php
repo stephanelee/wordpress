@@ -231,6 +231,32 @@ final class Orchard_Page_Store {
 		closedir( $handle );
 	}
 
+	// Load the current epoch's URL revisions in pages instead of one query per manifest.
+	// Returns null if the index cannot be read, so callers fall back to single lookups.
+	private static function current_revisions( $epoch ) {
+		global $wpdb;
+		if ( ! is_string( $epoch ) || '' === $epoch ) {
+			return array();
+		}
+		// Must match the prefix produced by orchard_page_cache_revision_name().
+		$like = $wpdb->esc_like( 'orchard_pc_v2_' . $epoch . '_r_' ) . '%';
+		$revisions = array();
+		$after = 0;
+		do {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Read plugin-owned revision rows in bounded pages.
+			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_id, option_name, option_value FROM {$wpdb->prefix}orchard_pc_index
+				WHERE option_name LIKE %s AND option_id > %d ORDER BY option_id LIMIT 1000", $like, $after ) );
+			if ( $wpdb->last_error ) {
+				return null;
+			}
+			foreach ( $rows as $row ) {
+				$revisions[ $row->option_name ] = $row->option_value;
+				$after = (int) $row->option_id;
+			}
+		} while ( count( $rows ) === 1000 );
+		return $revisions;
+	}
+
 	public static function collect( $all = false ) {
 		$ttl = (int) orchard_page_cache_settings()['ttl'];
 		$cutoff = time() - max( 3600, $ttl );
@@ -239,6 +265,8 @@ final class Orchard_Page_Store {
 			self::clean_files( $dir, '/^(?:[0-9a-f]{64}\.(?:html|json)|\.write-[a-zA-Z0-9]+)$/D', true, $cutoff );
 		} elseif ( $dir ) {
 			$live = array();
+			$epoch = get_option( 'orchard_page_cache_epoch' );
+			$revisions = self::current_revisions( $epoch );
 			foreach ( new DirectoryIterator( $dir ) as $file ) {
 				if ( ! preg_match( '/^[a-f0-9]{64}\.json$/D', $file->getFilename() ) || $file->isLink() ) {
 					continue;
@@ -247,8 +275,9 @@ final class Orchard_Page_Store {
 				$meta = json_decode( $raw ?: '', true );
 				$ctx = $meta['context'] ?? array();
 				if ( isset( $ctx['epoch'], $ctx['url'], $ctx['rev'], $meta['at'], $meta['hash'] )
-					&& $ctx['epoch'] === get_option( 'orchard_page_cache_epoch' )
-					&& $ctx['rev'] === orchard_page_cache_revision( $ctx['url'], $ctx['epoch'] )
+					&& $ctx['epoch'] === $epoch
+					&& $ctx['rev'] === ( null === $revisions ? orchard_page_cache_revision( $ctx['url'], $epoch )
+						: ( $revisions[ orchard_page_cache_revision_name( $epoch, $ctx['url'] ) ] ?? '' ) )
 					&& ( ! $ttl || $meta['at'] + $ttl > time() ) ) {
 					$live[ $meta['hash'] ] = true;
 				} else {
