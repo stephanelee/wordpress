@@ -374,15 +374,15 @@ final class Orchard_Object_Store {
 				$this->connect();
 			}
 			do {
-				$next = $this->redis->lIndex( $this->pending_sweeps(), 0 );
-				if ( ! is_string( $next ) ) {
+				$next = $this->next_sweep();
+				if ( null === $next ) {
 					return true;
 				}
 				if ( ! $this->sweep_batch( $next ) ) {
 					return null;
 				}
 			} while ( microtime( true ) < $until );
-			return ! is_string( $this->redis->lIndex( $this->pending_sweeps(), 0 ) );
+			return null === $this->next_sweep();
 		} catch ( Throwable $e ) {
 			$this->fail( $e );
 			return null;
@@ -391,6 +391,14 @@ final class Orchard_Object_Store {
 
 	private function pending_sweeps(): string {
 		return $this->root . ':pending-sweeps';
+	}
+
+	private function next_sweep(): ?string {
+		$items = $this->redis->lRange( $this->pending_sweeps(), 0, 0 );
+		if ( ! is_array( $items ) ) {
+			throw new Orchard_Object_Store_Failure( 'Redis command failed. Check endpoint, ACLs and memory.' );
+		}
+		return $items[0] ?? null;
 	}
 
 	private function sweep_progress(): string {

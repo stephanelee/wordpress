@@ -665,6 +665,9 @@ $check(1, $redis->exists($retired_key));
 $check(true, $recovering_client->sweep_pending());
 $check(0, $redis->exists($retired_key));
 $check(0, $redis->lLen($recovered_root . ':pending-sweeps'));
+$redis->setex($recovered_root . ':pending-sweeps', 60, 'invalid list');
+$check(null, $client($recovered_prefix)->sweep_pending());
+$redis->unlink($recovered_root . ':pending-sweeps');
 
 $interrupted_key = $recovered_root . ':' . bin2hex(random_bytes(16)) . ':left-behind';
 $redis->setex($interrupted_key, 600, 'stale');
