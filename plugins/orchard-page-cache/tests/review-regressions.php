@@ -244,7 +244,6 @@ try {
 	delete_option( $option );
 }
 
-// Pruning removes a large old-epoch backlog in one run and keeps current-epoch rows.
 global $wpdb;
 $index = $wpdb->prefix . 'orchard_pc_index';
 $old_epoch = wp_generate_uuid4();
