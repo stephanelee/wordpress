@@ -48,6 +48,10 @@ function orchard_page_cache_purge_edge() {
 	if ( ! orchard_page_cache_edge_pending() ) {
 		return;
 	}
+	if ( ! orchard_page_cache_settings()['edge'] && ! orchard_page_cache_credentials() ) {
+		update_option( 'orchard_page_cache_edge_error', 'Purge paused until Cloudflare credentials are restored.', false );
+		return;
+	}
 	$retry = (int) get_option( 'orchard_page_cache_edge_retry', 0 );
 	if ( $retry > time() ) {
 		orchard_page_cache_schedule_purge( max( 20, $retry - time() ) );
