@@ -259,20 +259,38 @@ function orchard_page_cache_recent( $url ) {
 	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
 		return;
 	}
-	$recent = (array) get_option( 'orchard_pc_recent', array() );
+	$recent = orchard_page_cache_recent_list();
 	if ( isset( $recent[ $url ] ) && $recent[ $url ] + 600 > time() ) {
 		return;
 	}
 	$recent[ $url ] = time();
 	arsort( $recent );
-	update_option( 'orchard_pc_recent', array_slice( $recent, 0, 24, true ), true );
+	$recent = array_slice( $recent, 0, 24, true );
+	if ( wp_using_ext_object_cache() ) {
+		// A persistent object cache keeps this hint without rewriting the autoloaded options on hits.
+		wp_cache_set( 'recent', $recent, 'orchard_page_cache', DAY_IN_SECONDS );
+		if ( false !== get_option( 'orchard_pc_recent' ) ) {
+			delete_option( 'orchard_pc_recent' );
+		}
+		return;
+	}
+	update_option( 'orchard_pc_recent', $recent, true );
+}
+
+// Recently visited public URLs are only a warming hint. Losing them to eviction is harmless.
+function orchard_page_cache_recent_list() {
+	if ( wp_using_ext_object_cache() ) {
+		$recent = wp_cache_get( 'recent', 'orchard_page_cache' );
+		return is_array( $recent ) ? $recent : array();
+	}
+	return (array) get_option( 'orchard_pc_recent', array() );
 }
 
 function orchard_page_cache_warm_recent() {
 	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
 		return;
 	}
-	foreach ( (array) get_option( 'orchard_pc_recent', array() ) as $url => $visited ) {
+	foreach ( orchard_page_cache_recent_list() as $url => $visited ) {
 		if ( $visited > time() - DAY_IN_SECONDS && orchard_page_cache_url( $url ) ) {
 			orchard_page_cache_queue( 'warm', $url );
 		}
