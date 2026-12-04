@@ -31,6 +31,25 @@ function orchard_page_cache_queue( $kind, $url ) {
 	orchard_page_cache_index_set( $name, wp_json_encode( array( 'url' => $url, 'token' => wp_generate_uuid4() ) ) );
 }
 
+/**
+ * Replaces a long URL purge queue with one zone purge.
+ *
+ * Purge runs send 30 URLs every 15 seconds or so, and new fills get edge no-store while any purge is
+ * pending. Past the limit a single purge_everything finishes much sooner. The full purge is requested
+ * before the URL jobs are dropped, so a job queued in between is still covered.
+ */
+function orchard_page_cache_cap_purge_queue() {
+	$limit = (int) apply_filters( 'orchard_page_cache_purge_queue_limit', 500 );
+	if ( $limit < 1 || orchard_page_cache_job_count( 'purge' ) < $limit ) {
+		return false;
+	}
+	update_option( 'orchard_page_cache_edge_wanted', wp_generate_uuid4(), false );
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Drop URL purge jobs now covered by the pending zone purge.
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%' ) );
+	return true;
+}
+
 function orchard_page_cache_job_count( $kind ) {
 	global $wpdb;
 	$like = $wpdb->esc_like( 'orchard_pc_' . $kind . '_' ) . '%';
@@ -168,6 +187,7 @@ function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_
 		}
 	}
 	if ( $settings['edge'] ) {
+		orchard_page_cache_cap_purge_queue();
 		orchard_page_cache_request_purge();
 	}
 	if ( $settings['preload'] ) {
