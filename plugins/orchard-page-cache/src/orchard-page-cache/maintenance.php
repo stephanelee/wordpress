@@ -132,7 +132,7 @@ function orchard_page_cache_prune_metadata() {
 		// Check the epoch again in the DELETE itself, so rows of an epoch that became current meanwhile survive.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Bulk delete of obsolete plugin metadata.
 		$deleted = $wpdb->query( $wpdb->prepare(
-			"DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_id BETWEEN %d AND %d AND option_name LIKE %s
+			"DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_id BETWEEN CAST(%s AS DECIMAL(20,0)) AND CAST(%s AS DECIMAL(20,0)) AND option_name LIKE %s
 			AND SUBSTR(option_name, %d, 36) <> (SELECT option_value FROM $wpdb->options WHERE option_name = %s)",
 			$range->first, $range->last, $wpdb->esc_like( $prefix ) . '%', strlen( $prefix ) + 1, 'orchard_page_cache_epoch'
 		) );
