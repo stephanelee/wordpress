@@ -287,40 +287,53 @@ function orchard_page_cache_public_comment( $id, $comment = null ) {
 	}
 }
 
-function orchard_page_cache_author_posts( $id, $limit, $page = 1 ) {
-	return get_posts( array( 'author' => $id, 'post_type' => array_values( array_filter( get_post_types(), 'is_post_type_viewable' ) ),
-		'post_status' => 'publish', 'fields' => 'ids', 'posts_per_page' => $limit, 'paged' => $page, 'orderby' => 'ID', 'order' => 'ASC' ) );
+function orchard_page_cache_author_posts( $id, $limit, $after = 0 ) {
+	global $wpdb;
+	$types = array_values( array_filter( get_post_types(), 'is_post_type_viewable' ) );
+	if ( ! $types ) {
+		return array();
+	}
+	$in = implode( ',', array_fill( 0, count( $types ), '%s' ) );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber
+	$ids = $wpdb->get_col( $wpdb->prepare( "SELECT ID FROM $wpdb->posts WHERE post_author = %d AND post_status = 'publish' AND ID > %d AND post_type IN ($in) ORDER BY ID ASC LIMIT %d",
+		array_merge( array( (int) $id, (int) $after ), $types, array( (int) $limit ) ) ) );
+	return array_map( 'intval', (array) $ids );
 }
 
-function orchard_page_cache_author_changed( $id, $old_slug = '' ) {
-	$page = 1;
-	$posts = orchard_page_cache_author_posts( $id, 50 );
+function orchard_page_cache_author_changed( $id, $old_slug = '', $after = 0 ) {
+	$after = max( 0, (int) $after );
+	$posts = orchard_page_cache_author_posts( $id, 50, $after );
 	if ( ! $posts ) {
 		return;
 	}
-	$urls = array( get_author_posts_url( $id ) );
-	if ( $old_slug ) {
-		$urls[] = get_author_posts_url( $id, $old_slug );
+	$urls = array();
+	if ( 0 === $after ) {
+		$urls[] = get_author_posts_url( $id );
+		if ( $old_slug ) {
+			$urls[] = get_author_posts_url( $id, $old_slug );
+		}
 	}
 	$old_structure = static function ( $structure ) use ( $old_slug ) {
 		return str_replace( '%author%', $old_slug, $structure );
 	};
-	do {
-		foreach ( $posts as $post_id ) {
-			$urls = array_merge( $urls, orchard_page_cache_post_urls( $post_id ) );
-			if ( $old_slug && 'post' === get_post_type( $post_id ) ) {
-				add_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
-				try {
-					$urls[] = get_permalink( $post_id );
-				} finally {
-					remove_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
-				}
+	foreach ( $posts as $post_id ) {
+		$urls = array_merge( $urls, orchard_page_cache_post_urls( $post_id ) );
+		if ( $old_slug && 'post' === get_post_type( $post_id ) ) {
+			add_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
+			try {
+				$urls[] = get_permalink( $post_id );
+			} finally {
+				remove_filter( 'pre_post_link', $old_structure, PHP_INT_MAX );
 			}
 		}
-		orchard_page_cache_invalidate_urls( array_unique( $urls ), array(), false, array( 'author/' . $id, ORCHARD_POST_LIST_DEPENDENCY ) );
-		$urls = array();
-		$posts = count( $posts ) === 50 ? orchard_page_cache_author_posts( $id, 50, ++$page ) : array();
-	} while ( $posts );
+	}
+	orchard_page_cache_invalidate_urls( array_unique( $urls ), array(), false, 0 === $after ? array( 'author/' . $id, ORCHARD_POST_LIST_DEPENDENCY ) : array() );
+	if ( count( $posts ) === 50 ) {
+		$args = array( (int) $id, (string) $old_slug, max( $posts ) );
+		if ( ! wp_next_scheduled( 'orchard_page_cache_author_batch', $args ) ) {
+			wp_schedule_single_event( time() + 5, 'orchard_page_cache_author_batch', $args );
+		}
+	}
 }
 
 function orchard_page_cache_profile_updated( $id, $old ) {

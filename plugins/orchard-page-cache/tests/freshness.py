@@ -122,6 +122,8 @@ def run_mode(work, mode):
         wp("wp_update_post(array('ID'=>(int)getenv('ORCHARD_POST'),'post_title'=>'Edited article title'));")
         visit('first after article edit', 'MISS', 'Edited article title', absent=('Original article title',))
         visit('warm after article edit', hit, 'Edited article title')
+        wp("Orchard_Page_Store::collect();")
+        visit('warm after cleanup', hit, 'Edited article title')
         wp("""wp_update_nav_menu_item((int)getenv('ORCHARD_MENU'), (int)getenv('ORCHARD_ITEM'), array(
             'menu-item-type'=>'custom', 'menu-item-url'=>home_url('/guide/'),
             'menu-item-title'=>'Edited menu label', 'menu-item-status'=>'publish'));""")
