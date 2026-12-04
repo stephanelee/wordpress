@@ -21,6 +21,10 @@ msgstr ""
 msgid "Orchard Page Cache"
 msgstr ""
 
+#: settings.php:149
+msgid "Orchard Page Cache settings guide"
+msgstr ""
+
 #. Description of the plugin
 #: orchard-page-cache.php:4
 msgid "Disk caching for public HTML, native media loading controls and optional Cloudflare integration."
