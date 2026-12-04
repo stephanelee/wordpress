@@ -216,6 +216,29 @@ $mtime = filemtime( WP_PLUGIN_DIR . '/' . $asset );
 $asset_url = plugins_url( $asset );
 orchard_test_expect( ! $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . $mtime . '"></script>' ), 'Verified plugin timestamp blocked caching' );
 orchard_test_expect( $tokens->invoke( null, '<script src="' . $asset_url . '?ver=' . ( $mtime + 1 ) . '"></script>' ), 'Unverified asset token was accepted' );
+$uploads = wp_get_upload_dir();
+$builder_css = 'orchard-test-' . wp_generate_uuid4() . '.css';
+file_put_contents( $uploads['basedir'] . '/' . $builder_css, 'a{}' );
+try {
+	$builder_url = $uploads['baseurl'] . '/' . $builder_css . '?ver=' . filemtime( $uploads['basedir'] . '/' . $builder_css );
+	orchard_test_expect( ! $tokens->invoke( null, '<link rel="stylesheet" href="' . $builder_url . '">' ), 'Verified uploads timestamp blocked caching' );
+	orchard_test_expect( $tokens->invoke( null, '<link rel="stylesheet" href="' . $builder_url . '1">' ), 'Unverified uploads token was accepted' );
+} finally {
+	wp_delete_file( $uploads['basedir'] . '/' . $builder_css );
+}
+foreach ( array(
+	'<script>var cfg={"updated":1700000000,"ga":"G-ABC123"};</script>' => false,
+	'<div data-time="1700000000"></div>' => false,
+	'<p>Call 5551234567</p>' => false,
+	'<script>var cfg={"x":"ab12cd34ef"};</script>' => true,
+	'<script>var cfg={"x":"1234567890"};</script>' => true,
+	'<div data-x="ab12cd34ef"></div>' => true,
+	'<div data-nonce="1234567890"></div>' => true,
+	'<input type="hidden" name="t" value="1234567890">' => true,
+	'<a href="/x?k=1234567890">x</a>' => true,
+) as $html => $blocked ) {
+	orchard_test_expect( $tokens->invoke( null, $html ) === $blocked, 'Token detector changed for ' . $html );
+}
 orchard_test_expect( ! orchard_page_cache_public_path( '/shop/checkout/', '' ) && orchard_page_cache_public_path( '/contact/', '' ), 'Origin route protection changed' );
 $rules = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array( 'all_public_routes' => 1 ) ) );
 orchard_test_expect( strpos( $rules['public']['expression'], '/contact' ) !== false, 'Missing additional Cloudflare contact exclusion' );

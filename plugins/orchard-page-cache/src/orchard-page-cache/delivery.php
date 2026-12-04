@@ -386,16 +386,22 @@ final class Orchard_Page_Delivery {
 		if ( ! preg_match( $token, $html ) ) {
 			return false;
 		}
+		// A nonce is 10 lowercase hex characters. A bare decimal number is commonly a phone number,
+		// order number or Unix timestamp, so outside URLs and form values a 10-digit run only counts
+		// as a quoted string. Named nonce attributes such as data-nonce are caught above.
+		$lettered = '/(?<![a-zA-Z0-9])(?=[0-9]{0,9}[a-f])[a-f0-9]{10}(?![a-zA-Z0-9])/';
+		$quoted = '/[\x22\x27][a-f0-9]{10}\\?[\x22\x27]/';
 		$tags = new WP_HTML_Tag_Processor( $html );
 		while ( $tags->next_token() ) {
 			if ( '#text' === $tags->get_token_type() ) {
-				// A bare decimal number in visible text is commonly a phone or order number.
-				if ( preg_match( '/(?<![a-zA-Z0-9])(?=[0-9]{0,9}[a-f])[a-f0-9]{10}(?![a-zA-Z0-9])/', $tags->get_modifiable_text() ) ) {
+				if ( preg_match( $lettered, $tags->get_modifiable_text() ) ) {
 					return true;
 				}
 				continue;
 			}
-			if ( preg_match( $token, $tags->get_modifiable_text() ) ) {
+			// Script, style, comment and other raw text.
+			$text = $tags->get_modifiable_text();
+			if ( preg_match( $lettered, $text ) || preg_match( $quoted, $text ) ) {
 				return true;
 			}
 			foreach ( $tags->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
@@ -409,7 +415,12 @@ final class Orchard_Page_Delivery {
 				if ( ( 'SCRIPT' === $tags->get_tag() && 'src' === $name ) || ( 'LINK' === $tags->get_tag() && 'href' === $name ) ) {
 					$value = self::without_asset_timestamp( $value );
 				}
-				if ( preg_match( $token, $value ) ) {
+				if ( in_array( $name, array( 'href', 'src', 'srcset', 'action', 'formaction', 'poster', 'data', 'ping', 'cite', 'value', 'content' ), true ) ) {
+					// URLs and form values carry tokens in query strings and hidden inputs.
+					if ( preg_match( $token, $value ) ) {
+						return true;
+					}
+				} elseif ( preg_match( $lettered, $value ) || preg_match( $quoted, $value ) ) {
 					return true;
 				}
 			}
@@ -420,6 +431,11 @@ final class Orchard_Page_Delivery {
 	private static function without_asset_timestamp( $url ) {
 		$roots = array( get_template_directory_uri() => get_template_directory(),
 			get_stylesheet_directory_uri() => get_stylesheet_directory(), plugins_url() => WP_PLUGIN_DIR );
+		// Page builders such as Elementor and Divi write generated CSS under uploads with ?ver=<mtime>.
+		$uploads = wp_get_upload_dir();
+		if ( empty( $uploads['error'] ) && ! empty( $uploads['baseurl'] ) && ! empty( $uploads['basedir'] ) ) {
+			$roots[ $uploads['baseurl'] ] = $uploads['basedir'];
+		}
 		foreach ( $roots as $base => $dir ) {
 			$prefix = trailingslashit( $base );
 			if ( strpos( $url, $prefix ) !== 0 || ! preg_match( '~^([a-zA-Z0-9_/-]+(?:[.][a-zA-Z0-9_-]+)*[.](?:css|js))[?]ver=([0-9]{10})$~D', substr( $url, strlen( $prefix ) ), $asset ) ) {
