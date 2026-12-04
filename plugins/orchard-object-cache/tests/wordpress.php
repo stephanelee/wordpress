@@ -60,7 +60,7 @@ try {
 } finally {
     wp_delete_post($parent, true);
 }
-$config = Orchard\ObjectCache\settings();
+$config = ['read_connection' => true] + Orchard\ObjectCache\settings();
 $prefix = bin2hex(random_bytes(12));
 $client = static function ($namespace, $settings = null) use ($config) {
     return new Cache(new Store($settings ?? $config, $namespace), true, 1);
@@ -326,6 +326,7 @@ $check(false, $redis->hExists($legacy_hash, 'short'));
 $check(true, $a->delete('counter', 'big-cohort'));
 $check(300000, strlen($b->get('big', 'big-cohort', true)));
 $check(true, $b->flush_group('big-cohort'));
+$check(true, $b->sweep_pending());
 $check(0, $redis->exists($legacy_hash, $root.':'.$new_id.':fresh'));
 $redis->hSet($root, 'b1:old-mixed', '+'.$legacy_id);
 $redis->hSet($legacy_hash, 'big', serialize(['authoritative',0]));
@@ -388,6 +389,26 @@ $fixture->run('flush');
 $redis->setex($oldKeys[0], 60, 'retired');
 $check(true, $a->flush()); $check(1, $redis->exists($oldKeys[0]));
 $check(true, $a->sweep_pending()); $check(0, $redis->exists($oldKeys[0]));
+foreach ($oldKeys as $oldKey) { $redis->setex($oldKey, 60, 'retired'); }
+$check(true, $a->flush());
+$pending_key = $root . ':pending-sweeps';
+$check(1, $redis->lLen($pending_key));
+$batches = 0;
+do {
+    $b->set('active-' . $batches, 'current', 'resumable', 60);
+    $finished = $client($prefix)->sweep_pending(0.0);
+    ++$batches;
+    if (1 === $batches) {
+        $check(false, $finished);
+        $check(1, $redis->lLen($pending_key));
+        $check(1, $redis->hLen($root . ':sweep-progress'));
+    }
+} while (false === $finished && $batches < 100000);
+$check(true, $finished);
+$check(0, $redis->exists(...$oldKeys));
+$check(0, $redis->lLen($pending_key));
+$check(0, $redis->exists($root . ':sweep-progress'));
+for ($i = 0; $i < $batches; ++$i) { $check('current', $a->get('active-' . $i, 'resumable', true)); }
 $redis->unlink($history,$unknown);
 
 // Exercise two independent workers after the secondary socket is warm.
@@ -539,6 +560,40 @@ $check(true, $recovering_client->sweep_pending());
 $check(0, $redis->exists($retired_key));
 $check(0, $redis->lLen($recovered_root . ':pending-sweeps'));
 
+$interrupted_key = $recovered_root . ':' . bin2hex(random_bytes(16)) . ':left-behind';
+$redis->setex($interrupted_key, 600, 'stale');
+$interrupted_token = bin2hex(random_bytes(16));
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $recovered_marker, 'option_value' => $interrupted_token, 'autoload' => 'no']);
+$handoff = new ReflectionMethod(Store::class, 'invalidate_and_queue_cleanup');
+if (PHP_VERSION_ID < 80100) { $handoff->setAccessible(true); }
+$check(2, $handoff->invoke(new Store($config, $recovered_prefix), $redis, $recovered_root . ':recovered:' . $interrupted_token));
+$check(1, $redis->lLen($recovered_root . ':pending-sweeps'));
+$retry_client = $client($recovered_prefix);
+$check(false, $retry_client->get('anything', 'recovered', true));
+$check(null, $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $recovered_marker)));
+$check(1, $redis->lLen($recovered_root . ':pending-sweeps'));
+$check(true, $retry_client->sweep_pending());
+$check(0, $redis->exists($interrupted_key));
+
+$sweep_logger = new class {
+    public $lines = [];
+    public function info($message) { $this->lines[] = ['info', $message]; }
+    public function success($message) { $this->lines[] = ['success', $message]; }
+    public function warning($message) { $this->lines[] = ['warning', $message]; }
+    public function error($message) { $this->lines[] = ['error', $message]; }
+    public function error_multi_line($lines) {}
+    public function debug($message, $group = false) {}
+};
+$previous_logger = WP_CLI::get_logger();
+WP_CLI::set_logger($sweep_logger);
+try {
+    Plugin::report_sweep(false);
+} finally {
+    WP_CLI::set_logger($previous_logger);
+}
+$check([], array_filter($sweep_logger->lines, static function ($line) { return 'success' === $line[0]; }));
+$check('warning', $sweep_logger->lines[0][0] ?? '');
+
 $forgotten_root = 'orchard:v1:' . hash('sha256', $prefix . '-forgotten');
 $redis->setex($forgotten_root . ':' . bin2hex(random_bytes(16)) . ':old', 600, 'old');
 $redis->hSet($forgotten_root, 'b1:old', bin2hex(random_bytes(16)));
@@ -548,5 +603,13 @@ $check(false, $current_store->remove_other_namespace('not-a-namespace'));
 $check(true, $current_store->remove_other_namespace($forgotten_root));
 $check(0, $redis->exists($forgotten_root));
 $check([], $redis->keys($forgotten_root . ':*'));
+$socket_property = new ReflectionProperty(Store::class, 'socket');
+if (PHP_VERSION_ID < 80100) { $socket_property->setAccessible(true); }
+$single_connection_store = new Store(Orchard\ObjectCache\settings(), $prefix);
+$single_connection = new Cache($single_connection_store, true, 1);
+$single_connection->set_multiple(array_fill(0, 20, 'value'), 'one-connection', 60);
+$single_connection->flush_runtime();
+for ($i = 0; $i < 20; ++$i) { $check('value', $single_connection->get($i, 'one-connection', true)); }
+$check(null, $socket_property->getValue($single_connection_store));
 $version = $redis->info('server')['redis_version'];
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");

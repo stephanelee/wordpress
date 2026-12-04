@@ -284,8 +284,16 @@ final class Orchard_Object_Plugin {
 		if ( ! $cache ) {
 			\WP_CLI::error( __( 'Orchard Object Cache drop-in is inactive.', 'orchard-object-cache' ) );
 		}
-		if ( ! $cache->sweep_pending( 3600.0 ) ) {
+		self::report_sweep( $cache->sweep_pending( 3600.0 ) );
+	}
+
+	public static function report_sweep( ?bool $finished ) {
+		if ( null === $finished ) {
 			\WP_CLI::error( __( 'Redis cleanup stopped. Run wp orchard-cache health.', 'orchard-object-cache' ) );
+		}
+		if ( false === $finished ) {
+			\WP_CLI::warning( __( 'Redis cleanup reached its time limit with jobs still queued. Run wp orchard-cache sweep again to continue.', 'orchard-object-cache' ) );
+			return;
 		}
 		\WP_CLI::success( __( 'Queued Redis cleanup finished.', 'orchard-object-cache' ) );
 	}

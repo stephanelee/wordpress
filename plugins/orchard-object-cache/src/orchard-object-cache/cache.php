@@ -616,7 +616,7 @@ final class Orchard_Object_Cache {
 		return $this->store->flush();
 	}
 
-	public function sweep_pending( float $seconds = 20.0 ): bool {
+	public function sweep_pending( float $seconds = 20.0 ): ?bool {
 		return $this->store->sweep_pending( $seconds );
 	}
 
