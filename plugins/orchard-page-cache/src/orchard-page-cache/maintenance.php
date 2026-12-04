@@ -49,16 +49,7 @@ function orchard_page_cache_purge_edge() {
 		return;
 	}
 	if ( ! orchard_page_cache_settings()['edge'] && ! orchard_page_cache_credentials() ) {
-		update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted', '' ), false );
-		do {
-			$rows = orchard_page_cache_jobs( 'purge', 500 );
-			foreach ( $rows as $row ) {
-				orchard_page_cache_ack( $row );
-			}
-		} while ( count( $rows ) === 500 );
-		update_option( 'orchard_page_cache_edge_error', 'Purge skipped: the Cloudflare integration is off and its credentials are missing.', false );
-		delete_option( 'orchard_page_cache_edge_retry' );
-		delete_option( 'orchard_page_cache_edge_failures' );
+		update_option( 'orchard_page_cache_edge_error', 'Purge paused until Cloudflare credentials are restored.', false );
 		return;
 	}
 	$retry = (int) get_option( 'orchard_page_cache_edge_retry', 0 );

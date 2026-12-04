@@ -253,9 +253,19 @@ if ( ! orchard_page_cache_credentials() ) {
 	remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
 	orchard_test_expect( orchard_page_cache_full_pending() && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $stuck ) ), 'An enabled integration dropped its pending purge' );
 	delete_option( 'orchard_page_cache_edge_retry' );
+	wp_clear_scheduled_hook( 'orchard_page_cache_purge_edge' );
 	orchard_page_cache_purge_edge();
-	orchard_test_expect( ! orchard_page_cache_edge_pending(), 'A purge that can never be sent is still pending' );
-	orchard_test_expect( false !== strpos( (string) get_option( 'orchard_page_cache_edge_error' ), 'Purge skipped' ), 'The dropped purge left no status' );
+	orchard_test_expect( orchard_page_cache_full_pending() && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $stuck ) ), 'A purge without credentials was dropped instead of kept for later' );
+	orchard_test_expect( 'Purge paused until Cloudflare credentials are restored.' === get_option( 'orchard_page_cache_edge_error' ), 'The paused purge left no status' );
+	orchard_test_expect( false === wp_next_scheduled( 'orchard_page_cache_purge_edge' ), 'A paused purge kept scheduling retries' );
+
+	$warm_url = home_url( '/' );
+	orchard_page_cache_queue( 'warm', $warm_url );
+	orchard_page_cache_warm( true );
+	orchard_test_expect( false !== strpos( (string) get_option( 'orchard_page_cache_warm_status' ), $warm_url ), 'Warming waited for a paused purge while the integration is off' );
+	delete_option( 'orchard_pc_manual_warming' );
+	orchard_page_cache_ack( (object) array( 'option_name' => orchard_page_cache_job_name( 'purge', $stuck ), 'option_value' => orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $stuck ) ), 'indexed_row' => 1 ) );
+	update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted' ), false );
 	delete_option( 'orchard_page_cache_edge_error' );
 }
 

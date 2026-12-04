@@ -25,8 +25,8 @@ function orchard_page_cache_status_text( $status ) {
 			return __( 'No cache status', 'orchard-page-cache' );
 		case 'Cloudflare credentials are missing or invalid.':
 			return __( 'Cloudflare credentials are missing or invalid.', 'orchard-page-cache' );
-		case 'Purge skipped: the Cloudflare integration is off and its credentials are missing.':
-			return __( 'Purge skipped: the Cloudflare integration is off and its credentials are missing.', 'orchard-page-cache' );
+		case 'Purge paused until Cloudflare credentials are restored.':
+			return __( 'Purge paused until Cloudflare credentials are restored.', 'orchard-page-cache' );
 		case 'Cloudflare could not be reached.':
 			return __( 'Cloudflare could not be reached.', 'orchard-page-cache' );
 		case 'Cloudflare credentials are missing.':
