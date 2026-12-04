@@ -79,7 +79,7 @@ function orchard_page_cache_deactivate() {
 			$warnings[] = orchard_page_cache_status_text( $status );
 		}
 	}
-	orchard_page_cache_remove_integrations();
+	$leftovers = orchard_page_cache_remove_integrations();
 	remove_action( 'deactivated_plugin', 'orchard_page_cache_content_changed', 10 );
 	orchard_page_cache_invalidate( $managed );
 	remove_action( 'shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX );
@@ -92,12 +92,19 @@ function orchard_page_cache_deactivate() {
 	if ( orchard_page_cache_full_pending() ) {
 		$warnings[] = __( 'Cloudflare has not confirmed the cache purge.', 'orchard-page-cache' );
 	}
+	$messages = array();
 	if ( $warnings ) {
-		$message = sprintf(
+		$messages[] = sprintf(
 			/* translators: %s: Cloudflare rule or cache purge status. */
 			__( 'Cloudflare cleanup needs attention. %s Check the Orchard Page Cache rules in Cloudflare and purge cached HTML.', 'orchard-page-cache' ),
 			implode( ' ', $warnings )
 		);
+	}
+	if ( $leftovers ) {
+		$messages[] = orchard_page_cache_leftovers_text( $leftovers );
+	}
+	if ( $messages ) {
+		$message = implode( ' ', $messages );
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			WP_CLI::warning( $message );
 		} elseif ( is_admin() && ! wp_doing_ajax() ) {
@@ -111,6 +118,14 @@ function orchard_page_cache_deactivate() {
 			} );
 		}
 	}
+}
+
+function orchard_page_cache_leftovers_text( $paths ) {
+	return sprintf(
+		/* translators: %s: paths to integration files that still need cleanup. */
+		__( 'Orchard Page Cache could not remove some files it created. They do nothing while the plugin is inactive, but remove them by hand or with your deployment process: %s', 'orchard-page-cache' ),
+		implode( ', ', $paths )
+	);
 }
 
 register_activation_hook( __FILE__, 'orchard_page_cache_activate' );

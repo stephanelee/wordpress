@@ -3,7 +3,11 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 // Silent deactivation and older releases can leave owned files behind.
 require_once __DIR__ . '/integrations.php';
-orchard_page_cache_remove_integrations();
+$orchard_page_cache_leftovers = orchard_page_cache_remove_integrations();
+// A leftover drop-in only loads early.php when that file exists and the plugin is active, so finish uninstalling.
+if ( $orchard_page_cache_leftovers && defined( 'WP_CLI' ) && WP_CLI ) {
+	WP_CLI::warning( 'Orchard Page Cache could not remove these files. Remove them by hand: ' . implode( ', ', $orchard_page_cache_leftovers ) );
+}
 
 global $wpdb;
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Only the plugin-owned URL index.

@@ -100,9 +100,9 @@ msgid "Guest refresh is unavailable."
 msgstr ""
 
 #. translators: %s: paths to integration files that still need cleanup.
-#: integrations.php:139
+#: orchard-page-cache.php:126
 #, php-format
-msgid "Orchard Page Cache could not finish cleanup. Restore file permissions or remove the owned files using your deployment process, then retry. Check these paths: %s"
+msgid "Orchard Page Cache could not remove some files it created. They do nothing while the plugin is inactive, but remove them by hand or with your deployment process: %s"
 msgstr ""
 
 #: orchard-page-cache.php:39

@@ -121,6 +121,14 @@ function orchard_page_cache_previous_static_directories() {
 	return array_keys( (array) get_option( 'orchard_pc_static_status', array() ) );
 }
 
+/**
+ * Removes the owned drop-in and .htaccess files.
+ *
+ * Returns the paths that could not be removed. A leftover drop-in is inert once the
+ * plugin is inactive, so callers warn instead of blocking deactivation or uninstall.
+ *
+ * @return string[]
+ */
 function orchard_page_cache_remove_integrations() {
 	$paths = array( WP_CONTENT_DIR . '/advanced-cache.php' => 'orchard_pc_dropin_hash' );
 	foreach ( array_unique( array_merge( orchard_page_cache_static_directories(), orchard_page_cache_previous_static_directories() ) ) as $dir ) {
@@ -133,13 +141,7 @@ function orchard_page_cache_remove_integrations() {
 			$failed[] = $path;
 		}
 	}
-	if ( $failed ) {
-		wp_die( esc_html( sprintf(
-			/* translators: %s: paths to integration files that still need cleanup. */
-			__( 'Orchard Page Cache could not finish cleanup. Restore file permissions or remove the owned files using your deployment process, then retry. Check these paths: %s', 'orchard-page-cache' ),
-			implode( ', ', $failed )
-		) ) );
-	}
+	return $failed;
 }
 
 function orchard_page_cache_static_rules( $enabled = null ) {
