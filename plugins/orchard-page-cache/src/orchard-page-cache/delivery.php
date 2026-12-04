@@ -14,6 +14,7 @@ final class Orchard_Page_Delivery {
 	private static $observed = array();
 	private static $tracking_render = false;
 	private static $meta_serial;
+	private static $shared_locale = true;
 
 	public static function observe_dependencies() {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
@@ -269,7 +270,9 @@ final class Orchard_Page_Delivery {
 			self::private_response();
 			return;
 		}
-		self::$context['variant'] = hash( 'sha256', wp_json_encode( array( self::$initial, determine_locale() ) ) );
+		$locale = determine_locale();
+		self::$context['variant'] = hash( 'sha256', wp_json_encode( array( self::$initial, $locale ) ) );
+		self::$shared_locale = self::shared_locale( $locale, $path );
 		$ttl = max( 0, min( DAY_IN_SECONDS, (int) self::$settings['ttl'] ) );
 		$entry = Orchard_Page_Store::lookup_variant( self::$context, $ttl, self::$key );
 		if ( '' === self::$key ) {
@@ -329,12 +332,25 @@ final class Orchard_Page_Delivery {
 		}
 	}
 
+	/**
+	 * Whether caches keyed by URL alone (Cloudflare and the early reader) may store this response.
+	 *
+	 * The origin stores one variant per locale, but the edge and early caches don't. A locale other
+	 * than the site default may come from Accept-Language or a cookie-free geo lookup, so it stays
+	 * at the origin unless a site that picks the language from the URL says otherwise.
+	 */
+	private static function shared_locale( $locale, $path ) {
+		$default = (string) get_option( 'WPLANG' );
+		$default = '' === $default ? 'en_US' : $default;
+		return (bool) apply_filters( 'orchard_page_cache_shared_locale', $locale === $default, $locale, $path );
+	}
+
 	private static function public_response( $state, $ttl ) {
 		header( 'X-Orchard-Cache: ' . $state );
 		orchard_page_cache_browser_headers( (int) self::$settings['browser_ttl'], $ttl );
 		$edge_ttl = max( 1, (int) self::$settings['edge_ttl'] );
 		$edge_ttl = $ttl ? min( $edge_ttl, $ttl ) : $edge_ttl;
-		$edge = ( orchard_page_cache_request_value( 'QUERY_STRING' ) ) === '' && self::$settings['edge'] && orchard_page_cache_credentials() && orchard_page_cache_context_current( self::$context, true );
+		$edge = self::$shared_locale && ( orchard_page_cache_request_value( 'QUERY_STRING' ) ) === '' && self::$settings['edge'] && orchard_page_cache_credentials() && orchard_page_cache_context_current( self::$context, true );
 		header( 'Cloudflare-CDN-Cache-Control: ' . ( $edge ? 'public, max-age=' . $edge_ttl : 'no-store' ) );
 	}
 
@@ -366,7 +382,9 @@ final class Orchard_Page_Delivery {
 			}
 			if ( Orchard_Page_Store::write( self::$key, $body, self::type( $headers ), self::$context ) ) {
 				orchard_page_cache_recent( self::$context['url'] );
-				orchard_page_cache_publish_early( $body, self::type( $headers ), self::$context, $headers );
+				if ( self::$shared_locale ) {
+					orchard_page_cache_publish_early( $body, self::type( $headers ), self::$context, $headers );
+				}
 				self::public_response( 'MISS', max( 0, min( DAY_IN_SECONDS, (int) self::$settings['ttl'] ) ) );
 			} else {
 				self::private_response();
