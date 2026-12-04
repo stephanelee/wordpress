@@ -76,6 +76,7 @@ local function dispatch(cmd, key, ...)
         deadlines[key] = a[1]; return 1
     end
     if cmd == "LREM" then return 1 end
+    if cmd == "RPUSH" then return 1 end
     if cmd == "EXPIRE" then if not db[key] then return 0 end; deadlines[key] = a[1]; return 1 end
     if cmd == "HINCRBY" then
         db[key] = db[key] or {}; db[key][a[1]] = (db[key][a[1]] or 0) + a[2]; return db[key][a[1]]
@@ -126,6 +127,11 @@ local after_delete = run("prime","one",64)
 equal(4,#after_delete); equal("new",after_delete[2]); equal("z",after_delete[3])
 local deleted = run("delete","new","absent"); equal(1,deleted[1]); equal(0,deleted[2])
 run("flush_group"); equal(false,run("get","one")[1])
+local function queued_entry()
+    for i = #commands,1,-1 do if commands[i][1] == "RPUSH" then return commands[i][3] end end
+end
+run("set",60,"grouped","v"); local retired_generation = run("flush_group")[1]
+equal(retired_generation .. "|",queued_entry())
 run("set",60,"one","fresh"); run("flush"); equal(false,run("get","one")[1])
 run("record","requests",1); run("record","requests",2)
 equal("EXPIRE",commands[#commands][1]); equal(90000,commands[#commands][3])
@@ -289,6 +295,7 @@ equal(-1,run("cas","a","two","late",99)[1])
 run("flush_group")
 local old, live, mixed_id, growing = string.rep("a",32), string.rep("b",32), string.rep("c",32), string.rep("d",32)
 run("flush","job")
+equal("|job",queued_entry())
 db.namespace = {group=live, hashed="~"..old, mixed="+"..mixed_id, growing="!"..growing}
 local new_base, new_overlay = string.rep("e",32),string.rep("f",32)
 db.namespace.new_mixed = "+~"..new_base..":"..new_overlay

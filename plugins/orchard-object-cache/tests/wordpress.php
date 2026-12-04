@@ -435,6 +435,19 @@ $check(true, \Closure::bind(fn() => $this->sweep_page($late_entry, ''), $late_st
 $check($candidates, $redis->hLen($late_scratch));
 $check(true, $client($prefix)->sweep_pending());
 $check(0, $redis->lLen($pending_key));
+$handoff_store = new Store($config, $prefix);
+$handoff_cache = new Cache($handoff_store, true, 1);
+$handoff_cache->set('grouped', 'value', 'handoff', 60);
+$handoff_job = bin2hex(random_bytes(16));
+$check(false, null === $handoff_store->run('flush', '', [$handoff_job]));
+$check(['|' . $handoff_job], $redis->lRange($pending_key, 0, -1));
+$handoff_cache->set('grouped', 'value', 'handoff', 60);
+$handoff_scope = \Closure::bind(fn() => $this->scope('handoff'), $handoff_cache, $handoff_cache)();
+$retired_group = $handoff_store->run('flush_group', $handoff_scope)[0];
+$check(true, is_string($retired_group));
+$check(['|' . $handoff_job, $retired_group . '|'], $redis->lRange($pending_key, 0, -1));
+$check(true, $client($prefix)->sweep_pending());
+$check(0, $redis->lLen($pending_key));
 $redis->unlink($history,$unknown);
 
 // Exercise two independent workers after the secondary socket is warm.

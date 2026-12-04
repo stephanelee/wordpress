@@ -18,7 +18,7 @@ final class Orchard_Object_Store {
 	private $stage   = '';
 	private $dispatched = false;
 	// The release test checks this against cache.lua. Redis normally has the script.
-	private const SCRIPT_SHA = 'f5ba6563c7d522e30fc9daf4023e235411db6ae8';
+	private const SCRIPT_SHA = 'a25217c60103307214227dac012346de954caac3';
 	private $generations = array();
 	public $error        = '';
 	public $calls        = 0;
@@ -208,15 +208,10 @@ final class Orchard_Object_Store {
 	}
 
 	public function flush( string $scope = '' ): bool {
-		$full    = $scope === '';
-		$job     = $full ? bin2hex( random_bytes( 16 ) ) : '';
-		$retired = $full ? $this->run( 'flush', '', array( $job ) ) : $this->run( 'flush_group', $scope );
+		$retired = '' === $scope ? $this->run( 'flush', '', array( bin2hex( random_bytes( 16 ) ) ) ) : $this->run( 'flush_group', $scope );
 		if ( $retired === null ) {
 			$this->mark_unconfirmed();
 			return false;
-		}
-		if ( $full || $retired[0] ) {
-			$this->queue_sweep( $full ? '' : (string) $retired[0], $job );
 		}
 		return true;
 	}
@@ -252,15 +247,6 @@ final class Orchard_Object_Store {
 
 	private function sweep_progress(): string {
 		return $this->root . ':sweep-progress';
-	}
-
-	private function queue_sweep( string $generation, string $job ): void {
-		try {
-			$this->redis->rPush( $this->pending_sweeps(), $generation . '|' . $job );
-			$this->redis->expire( $this->pending_sweeps(), 86400 );
-		} catch ( Throwable $e ) {
-			$this->fail( $e );
-		}
 	}
 
 	private function sweep_batch( string $entry ): bool {
