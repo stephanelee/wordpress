@@ -30,7 +30,7 @@ Orchard Object Cache stores WordPress objects in Redis between requests. It supp
 
 Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+, and a standalone Redis 6.0+ server. Orchard Object Cache connects to `127.0.0.1:6379`, database `0`, by default. Set `ORCHARD_REDIS` if your host uses different connection details.
 
-[Download Orchard Object Cache 1.3.16 (ZIP)](plugins/orchard-object-cache/releases/orchard-object-cache-1.3.16.zip) · [Installation and settings guide](plugins/orchard-object-cache/src/orchard-object-cache/docs/operations.md)
+[Download Orchard Object Cache 1.3.17 (ZIP)](plugins/orchard-object-cache/releases/orchard-object-cache-1.3.17.zip) · [Installation and settings guide](plugins/orchard-object-cache/src/orchard-object-cache/docs/operations.md)
 
 ## Automated checks
 
