@@ -429,6 +429,40 @@ try {
 	delete_option( 'orchard_pc_manual_warming' );
 	$wpdb->delete( $wpdb->prefix . 'orchard_pc_index', array( 'option_name' => $edge_job ) );
 }
+$leaf = orchard_page_cache_prepare_directory();
+orchard_test_expect( is_string( $leaf ) && is_dir( $leaf ), 'The cache directory could not be prepared' );
+try {
+	file_put_contents( $leaf . '/' . str_repeat( 'a', 64 ) . '.html', 'cached' );
+	file_put_contents( $leaf . '/notes.txt', 'not ours' );
+	Orchard_Page_Store::remove_all();
+	orchard_test_expect( ! file_exists( $leaf . '/' . str_repeat( 'a', 64 ) . '.html' ) && is_file( $leaf . '/notes.txt' ), 'Uninstall removed an unknown file or kept a cached page' );
+	wp_delete_file( $leaf . '/notes.txt' );
+	Orchard_Page_Store::remove_all();
+	orchard_test_expect( ! file_exists( $leaf ) && ! file_exists( dirname( $leaf ) ), 'Uninstall left the cache folders behind' );
+} finally {
+	wp_delete_file( $leaf . '/notes.txt' );
+	orchard_page_cache_prepare_directory();
+}
+
+$leaf = orchard_page_cache_prepare_directory();
+$late_file = null;
+$late_writer = static function ( $file ) use ( &$late_file ) {
+	if ( null === $late_file && '.htaccess' === basename( $file ) ) {
+		$late_file = dirname( $file ) . '/' . str_repeat( 'b', 64 ) . '.html';
+		file_put_contents( $late_file, 'written during removal' );
+	}
+	return $file;
+};
+add_filter( 'wp_delete_file', $late_writer );
+try {
+	Orchard_Page_Store::remove_all();
+} finally {
+	remove_filter( 'wp_delete_file', $late_writer );
+}
+$late_name = basename( (string) $late_file );
+orchard_test_expect( null !== $late_file && is_file( $leaf . '/' . $late_name ), 'A file written during removal was lost or left outside the cache directory' );
+orchard_test_expect( Orchard_Page_Store::GUARD === file_get_contents( $leaf . '/.htaccess' ), 'A failed removal left the cache directory without its guard' );
+wp_delete_file( $leaf . '/' . $late_name );
 
 global $wpdb;
 $index = $wpdb->prefix . 'orchard_pc_index';
