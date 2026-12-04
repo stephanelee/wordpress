@@ -260,10 +260,17 @@ function orchard_page_cache_warm( $manual = false ) {
 				update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url, false );
 				continue;
 			}
+			$from_edge = orchard_page_cache_served_by_edge( $response );
+			if ( $from_edge && orchard_page_cache_retry_warm( $row, $job ) ) {
+				update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url . ' (served by Cloudflare)', false );
+				continue;
+			}
 			$html = wp_remote_retrieve_body( $response );
 			$complete = strlen( $html ) <= Orchard_Page_Store::LIMIT && orchard_page_cache_complete_html( $html );
 			$state = strtoupper( (string) wp_remote_retrieve_header( $response, 'x-orchard-cache' ) );
-			if ( $code === 200 && $complete && in_array( $state, array( 'MISS', 'HIT', 'EARLY-HIT' ), true ) ) {
+			if ( $from_edge ) {
+				$status = 'Served by Cloudflare; origin fill unconfirmed for ' . $url;
+			} elseif ( $code === 200 && $complete && in_array( $state, array( 'MISS', 'HIT', 'EARLY-HIT' ), true ) ) {
 				$status = 'Warmed ' . $url;
 			} else {
 				$status = $code === 200 ? 'Fetched; cache fill unconfirmed for ' . $url : 'Fetch failed (' . $code . ') ' . $url;
@@ -278,6 +285,11 @@ function orchard_page_cache_warm( $manual = false ) {
 	} elseif ( $manual_token ) {
 		orchard_page_cache_ack( (object) array( 'option_name' => 'orchard_pc_manual_warming', 'option_value' => $manual_token ) );
 	}
+}
+
+function orchard_page_cache_served_by_edge( $response ) {
+	$edge = strtoupper( (string) wp_remote_retrieve_header( $response, 'cf-cache-status' ) );
+	return in_array( $edge, array( 'HIT', 'STALE', 'UPDATING', 'REVALIDATED' ), true );
 }
 
 function orchard_page_cache_revision( $url, $epoch = null ) {

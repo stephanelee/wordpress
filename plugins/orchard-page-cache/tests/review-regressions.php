@@ -318,6 +318,40 @@ if ( ! orchard_page_cache_credentials() ) {
 	delete_option( 'orchard_page_cache_edge_error' );
 }
 
+$edge_copy = static function ( $response, $args, $url ) {
+	return array( 'headers' => array( 'cf-cache-status' => 'HIT', 'x-orchard-cache' => 'HIT', 'content-type' => 'text/html' ),
+		'body' => '<!DOCTYPE html><html><head><title>Edge</title></head><body>Cached at the edge</body></html>',
+		'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+};
+$edge_job = orchard_page_cache_job_name( 'warm', home_url( '/edge-served/' ) );
+$wanted_before = get_option( 'orchard_page_cache_edge_wanted' );
+update_option( 'orchard_page_cache_edge_wanted', wp_generate_uuid4(), false );
+update_option( 'orchard_page_cache_edge_failures', 7, false );
+add_filter( 'option_orchard_page_cache_settings', $enable_edge );
+add_filter( 'pre_http_request', $edge_copy, 20, 3 );
+try {
+	orchard_page_cache_queue( 'warm', home_url( '/edge-served/' ) );
+	orchard_page_cache_warm( true );
+	$edge_state = json_decode( (string) orchard_page_cache_index_get( $edge_job ), true );
+	orchard_test_expect( 1 === ( $edge_state['attempts'] ?? 0 ), 'A Cloudflare HIT was counted as an origin warm' );
+	orchard_test_expect( 0 === strpos( (string) get_option( 'orchard_page_cache_warm_status' ), 'Retry pending' ), 'An edge-served warm did not schedule a retry' );
+	for ( $attempt = 0; $attempt < 2; ++$attempt ) {
+		$edge_state['due'] = 0;
+		orchard_page_cache_index_set( $edge_job, wp_json_encode( $edge_state ) );
+		orchard_page_cache_warm( true );
+		$edge_state = json_decode( (string) orchard_page_cache_index_get( $edge_job ), true );
+	}
+	orchard_test_expect( ! orchard_page_cache_index_get( $edge_job ), 'Edge-served warm retries were not bounded' );
+	orchard_test_expect( 0 === strpos( (string) get_option( 'orchard_page_cache_warm_status' ), 'Served by Cloudflare' ), 'An edge-served warm was reported as warmed' );
+} finally {
+	remove_filter( 'pre_http_request', $edge_copy, 20 );
+	remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
+	update_option( 'orchard_page_cache_edge_wanted', $wanted_before, false );
+	delete_option( 'orchard_page_cache_edge_failures' );
+	delete_option( 'orchard_pc_manual_warming' );
+	$wpdb->delete( $wpdb->prefix . 'orchard_pc_index', array( 'option_name' => $edge_job ) );
+}
+
 global $wpdb;
 $index = $wpdb->prefix . 'orchard_pc_index';
 $old_epoch = wp_generate_uuid4();
