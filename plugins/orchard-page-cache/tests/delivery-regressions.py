@@ -84,14 +84,17 @@ with tempfile.TemporaryDirectory() as work:
         if state == 'BYPASS':
             assert headers['X-Orchard-Bypass'] == 'token', (snippet, headers)
     # A page that reads many fields of one post depends on the whole post and is still cached.
+    # Its own Vary spelling keeps it in a separate cache variant of the home page.
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: Accept-encoding'))
     Path(work, 'template.php').write_text(template.replace(
         '<img', '<?php for ($i = 0; $i < 600; ++$i) { get_post_meta(1, "fixture_field_$i", true); } ?><img'))
-    headers, body = response(script, 'normal', '/many-fields/')
+    headers, body = response(script, 'normal')
     assert headers['X-Orchard-Cache'] == 'MISS', headers
     # Past the dependency limit the page is bypassed and says why.
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: ACCEPT-ENCODING'))
     Path(work, 'template.php').write_text(template.replace(
         '<img', '<?php for ($i = 1; $i <= 600; ++$i) { get_post_meta(100000 + $i, "fixture_field", true); } ?><img'))
-    headers, body = response(script, 'normal', '/many-posts/')
+    headers, body = response(script, 'normal')
     assert headers['X-Orchard-Cache'] == 'BYPASS' and headers['X-Orchard-Bypass'] == 'dependencies', headers
     # A different variant keeps the following normal cold/hit test independent.
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: accept-encoding'))
