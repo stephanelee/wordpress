@@ -556,8 +556,8 @@ try {
         $second->delete("gone$i", 'outage');
     }
     $check(1, $marker_writes);
-    $check($option_value($marker), $marker_value());
     $check(100, $marker_reads);
+    $check($option_value($marker), $marker_value());
     $check(true, is_string($option_value($marker)));
     $delete_markers($marker);
     $second->set('after-recovery', 1, 'outage');
