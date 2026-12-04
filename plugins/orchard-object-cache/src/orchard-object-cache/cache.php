@@ -26,10 +26,12 @@ final class Orchard_Object_Cache {
 	private $learned_count = 0;
 	private $route_loaded = 0;
 	private $route_hits = 0;
+	private $signing_key = '';
 
 	public function __construct( ?Orchard_Object_Store $store = null, ?bool $multisite = null, ?int $blog = null ) {
 		$this->compress  = ( settings()['compression'] ?? false ) && function_exists( 'gzcompress' );
 		$this->store     = $store ?? make_store();
+		$this->signing_key = $this->store->signing_key();
 		$this->multisite = $multisite ?? is_multisite();
 		$this->switch_to_blog( $blog ?? (int) get_current_blog_id() );
 	}
@@ -59,6 +61,23 @@ final class Orchard_Object_Cache {
 
 	// The NUL prefix cannot start a legacy PHP-serialized value.
 	private function encode( array $entry ): string {
+		$wire = $this->encode_payload( $entry );
+		return '' === $this->signing_key ? $wire : "\x00OCS1" . hash_hmac( 'sha256', $wire, $this->signing_key, true ) . $wire;
+	}
+
+	private function verified_payload( string $wire ): ?string {
+		$signed = str_starts_with( $wire, "\x00OCS1" );
+		if ( '' === $this->signing_key ) {
+			return $signed ? null : $wire;
+		}
+		if ( ! $signed || strlen( $wire ) < 37 ) {
+			return null;
+		}
+		$payload = substr( $wire, 37 );
+		return hash_equals( hash_hmac( 'sha256', $payload, $this->signing_key, true ), substr( $wire, 5, 32 ) ) ? $payload : null;
+	}
+
+	private function encode_payload( array $entry ): string {
 		$plain = serialize( $entry );
 		$size  = strlen( $plain );
 		if ( ! $this->compress || $size < 1024 || $size > 8388608 ) {
@@ -75,6 +94,10 @@ final class Orchard_Object_Cache {
 	}
 
 	private function decode( string $wire ): ?array {
+		$wire = $this->verified_payload( $wire );
+		if ( null === $wire ) {
+			return null;
+		}
 		if ( str_starts_with( $wire, "\x00OCZ1" ) ) {
 			$wire = function_exists( 'gzuncompress' ) ? @gzuncompress( substr( $wire, 5 ), 8388608 ) : false;
 			if ( false === $wire ) {

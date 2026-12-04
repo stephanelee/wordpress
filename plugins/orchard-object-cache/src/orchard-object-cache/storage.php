@@ -142,6 +142,11 @@ final class Orchard_Object_Store {
 	}
 
 	// Bind uninstall permission to the endpoint, database and namespace used by the installer.
+	public function signing_key(): string {
+		$key = $this->config['signing_key'] ?? '';
+		return is_string( $key ) ? $key : '';
+	}
+
 	public function target_id(): string {
 		if ( null === $this->root ) {
 			return '';
