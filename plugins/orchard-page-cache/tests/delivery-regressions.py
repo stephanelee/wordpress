@@ -50,6 +50,10 @@ add_action( 'pre_get_posts', static function ( $query ) {
 add_action( 'wp', static function () {
     if ( getenv( 'ORCHARD_CASE' ) === 'profile' ) { orchard_page_cache_apply_profile(); }
     if ( getenv( 'ORCHARD_CASE' ) === 'overlap' ) { update_post_meta( (int) getenv( 'ORCHARD_RECORD' ), 'orchard_featured', 'yes' ); }
+    if ( in_array( getenv( 'ORCHARD_CASE' ), array( 'draft-read', 'draft-overlap' ), true ) ) {
+        $GLOBALS['orchard_fixture_hours'] = get_post_meta( (int) getenv( 'ORCHARD_DRAFT' ), 'opening_hours', true );
+    }
+    if ( getenv( 'ORCHARD_CASE' ) === 'draft-overlap' ) { update_post_meta( (int) getenv( 'ORCHARD_DRAFT' ), 'opening_hours', 'new hours' ); }
 } );
 add_action( 'template_redirect', static function () { header( 'Vary: Accept-Encoding' ); } );
 add_filter( 'template_include', static function () { return __DIR__ . '/template.php'; }, PHP_INT_MAX );
@@ -154,4 +158,16 @@ with tempfile.TemporaryDirectory() as work:
     headers, body = response(script, 'listing')
     assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>matches:1</p>' in body, ('A render overlapping the write was cached', headers, body[:300])
     wp(f'wp_delete_post({record}, true);')
+    draft = wp('echo wp_insert_post(array("post_title" => "Draft hours", "post_status" => "draft"));')
+    os.environ["ORCHARD_DRAFT"] = draft
+    wp(f'update_post_meta({draft}, "opening_hours", "old hours");')
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: aCCEPT-encoding'))
+    Path(work, 'template.php').write_text(template.replace('<img', '<p><?php echo esc_html( $GLOBALS["orchard_fixture_hours"] ); ?></p><img'))
+    headers, body = response(script, 'draft-overlap')
+    assert b'<p>old hours</p>' in body, (headers, body[:300])
+    headers, body = response(script, 'draft-read')
+    assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>new hours</p>' in body, ('A render that read a draft field before an edit was cached', headers, body[:300])
+    headers, body = response(script, 'draft-read')
+    assert headers['X-Orchard-Cache'] == 'HIT' and b'<p>new hours</p>' in body, (headers, body[:300])
+    wp(f'wp_delete_post({draft}, true);')
 print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag, maintenance status and metadata listings.")

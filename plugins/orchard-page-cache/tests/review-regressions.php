@@ -200,8 +200,9 @@ $draft = orchard_test_post( 'post', 'draft' );
 $serial = get_option( 'orchard_pc_meta_serial' );
 $epoch = orchard_test_epoch();
 update_post_meta( $draft, '_price', '9.00' );
-orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) === $serial && orchard_test_epoch() === $epoch &&
-	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', get_permalink( $draft ) ) ), 'Draft metadata invalidated public pages' );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) !== $serial, 'Draft metadata left overlapping renders cacheable' );
+orchard_test_expect( orchard_test_epoch() === $epoch && ! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', get_permalink( $draft ) ) ),
+	'Draft metadata invalidated public pages' );
 wp_delete_post( $draft, true );
 register_post_type( 'orchard_internal', array( 'public' => false ) );
 $internal = orchard_test_post( 'orchard_internal' );
@@ -223,7 +224,7 @@ wp_delete_post( $internal, true );
 $internal_draft = orchard_test_post( 'orchard_internal', 'draft' );
 $serial = get_option( 'orchard_pc_meta_serial' );
 update_post_meta( $internal_draft, 'orchard_featured', 'yes' );
-orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) === $serial, 'Draft internal metadata changed the serial' );
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) !== $serial, 'Draft internal metadata left overlapping renders cacheable' );
 wp_delete_post( $internal_draft, true );
 $enable_preload = static function ( $settings ) { $settings['preload'] = 1; $settings['recent_warm'] = 1; return $settings; };
 add_filter( 'option_orchard_page_cache_settings', $enable_preload );
