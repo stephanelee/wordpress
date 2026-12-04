@@ -35,6 +35,7 @@ final class Orchard_Object_Store {
 			'username'   => '',
 			'log'        => false,
 			'read_ahead' => true,
+			'read_connection' => false,
 		);
 		if ( array_key_exists( 'signing_key', $this->config ) ) {
 			if ( ! is_string( $this->config['signing_key'] ) || '' === $this->config['signing_key'] ) {
@@ -202,6 +203,9 @@ final class Orchard_Object_Store {
 	}
 
 	private function use_socket(): bool {
+		if ( ! $this->config['read_connection'] ) {
+			return false;
+		}
 		// Keep short requests on the existing PhpRedis connection.
 		if ( ++$this->singles === 8 ) {
 			try {
