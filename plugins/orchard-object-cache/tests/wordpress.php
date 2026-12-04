@@ -555,21 +555,22 @@ try {
         $first->set("key$i", $i, 'outage');
         $second->delete("gone$i", 'outage');
     }
-    $check(2, $marker_writes);
+    $check(1, $marker_writes);
+    $check($option_value($marker), $marker_value());
     $check(100, $marker_reads);
     $check(true, is_string($option_value($marker)));
     $delete_markers($marker);
     $second->set('after-recovery', 1, 'outage');
-    $check(4, $marker_writes);
+    $check(2, $marker_writes);
     $check(true, is_string($marker_value()));
     $wpdb->update($wpdb->base_prefix . 'options', ['option_value' => $marker_value() . ':recovering'], ['option_name' => $claim_marker]);
     $first->delete('after-claim', 'outage');
-    $check(6, $marker_writes);
+    $check(3, $marker_writes);
     $check(false, strpos((string) $marker_value(), ':recovering'));
     $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $claim_marker]);
     $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
     $first->delete('after-legacy-marker', 'outage');
-    $check(9, $marker_writes);
+    $check(5, $marker_writes);
 } finally {
     remove_filter('query', $count_marker);
     $delete_markers($marker);
@@ -655,6 +656,20 @@ try {
 $check(true, $old_worker_failed);
 $check(false, $client($mixed_prefix)->get('hours', 'mixed', true));
 $delete_markers($mixed_marker);
+
+$split_prefix = $prefix . '-split';
+$split_marker = 'orchard_object_cache_recovery_' . hash('sha256', $split_prefix);
+$delete_markers($split_marker);
+$split_holder = $client($split_prefix);
+$split_holder->set('price', 'stale after one failed delete', 'split', 600);
+$split_token = bin2hex(random_bytes(16));
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $split_marker . '_claim', 'option_value' => $split_token, 'autoload' => 'no']);
+$check(false, $client($split_prefix)->get('price', 'split', true));
+$split_holder->set('lock', 'acquired after the recovery', 'split', 600);
+$wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $split_marker, 'option_value' => $split_token, 'autoload' => 'no']);
+$check('acquired after the recovery', $client($split_prefix)->get('lock', 'split', true));
+$check(null, $option_value($split_marker));
+$delete_markers($split_marker);
 
 $legacy_prefix = $prefix . '-legacy';
 $legacy_marker = 'orchard_object_cache_recovery_' . hash('sha256', $legacy_prefix);

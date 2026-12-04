@@ -84,9 +84,7 @@ final class Orchard_Object_Store {
 	}
 
 	private function record_unconfirmed(): void {
-		global $wpdb;
-		// A fresh token for each failure prevents a concurrent recovery from acknowledging a later write.
-		$recorded = $this->write_fresh_marker( $this->claim_option() ) && $this->write_fresh_marker( $this->recovery_option );
+		$recorded = $this->publish_marker( bin2hex( random_bytes( 16 ) ) );
 		if ( ! $recorded ) {
 			if ( ! $this->unrecorded ) {
 				register_shutdown_function( array( $this, 'finish_unconfirmed' ) );
@@ -98,11 +96,11 @@ final class Orchard_Object_Store {
 		$this->unrecorded = false;
 	}
 
-	private function write_fresh_marker( string $option ): bool {
+	private function publish_marker( string $token ): bool {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		return false !== $wpdb->replace( $wpdb->base_prefix . 'options', array( 'option_name' => $option,
-			'option_value' => bin2hex( random_bytes( 16 ) ), 'autoload' => 'no' ) );
+		return false !== $wpdb->query( $wpdb->prepare( "REPLACE INTO {$wpdb->base_prefix}options (option_name, option_value, autoload) VALUES (%s, %s, 'no'), (%s, %s, 'no')",
+			$this->claim_option(), $token, $this->recovery_option, $token ) );
 	}
 
 	private function recover( $client ): void {
@@ -129,12 +127,16 @@ final class Orchard_Object_Store {
 	}
 
 	private function acknowledgements( ?string $legacy, ?string $claimed ): array {
-		$keys = array();
+		$tokens = array();
 		if ( null !== $legacy ) {
-			$keys[] = $this->root . ':recovered:v2:legacy:' . $legacy;
+			$tokens[] = $legacy;
 		}
 		if ( null !== $claimed ) {
-			$keys[] = $this->root . ':recovered:v2:claim:' . $claimed;
+			$tokens[] = str_replace( self::CLAIMED, '', $claimed );
+		}
+		$keys = array();
+		foreach ( array_unique( $tokens ) as $token ) {
+			$keys[] = $this->root . ':recovered:v2:' . $token;
 		}
 		return $keys;
 	}
