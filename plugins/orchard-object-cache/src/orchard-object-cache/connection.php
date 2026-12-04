@@ -46,6 +46,7 @@ final class Orchard_Object_Connection {
 
 	private function send( string $request ): void {
 		do {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Writes RESP to a Redis network stream.
 			$written = $this->socket ? @socket_write( $this->socket, $request ) : @fwrite( $this->stream, $request );
 			if ( ! $written ) {
 				throw new Orchard_Object_Store_Failure( 'Redis socket write failed.' );
@@ -67,6 +68,7 @@ final class Orchard_Object_Connection {
 		if ( $this->socket ) {
 			$size = @socket_recv( $this->socket, $chunk, $limit, 0 );
 		} else {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Reads binary RESP from a Redis network stream.
 			$chunk = fread( $this->stream, $limit );
 			$size  = \strlen( (string) $chunk );
 		}

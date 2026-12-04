@@ -1,4 +1,9 @@
 <?php
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 require_once __DIR__ . '/bootstrap.php';
 
 class_alias( Orchard\ObjectCache\Orchard_Object_Cache::class, 'WP_Object_Cache' );

@@ -1,5 +1,10 @@
 # Orchard Object Cache changelog
 
+## 1.3.13
+
+- Added the WordPress.org readme and documented Redis data handling.
+- Hardened direct access checks, admin request handling, and the drop-in installer.
+
 ## 1.3.12
 
 - Forced single and bulk reads can use unexpired, prefetched values when Redis becomes unavailable. A cached `false` retains its WordPress found flag. A confirmed Redis miss clears the local copy.

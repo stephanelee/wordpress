@@ -1,6 +1,10 @@
 <?php
 namespace Orchard\ObjectCache;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 final class Orchard_Object_Plugin {
 	public static function dropin(): string {
 		return WP_CONTENT_DIR . '/object-cache.php';
@@ -12,8 +16,8 @@ final class Orchard_Object_Plugin {
 			return false;
 		}
 		$installed = hash_file( 'sha256', $target );
-		// Version 1.3.0 shipped the same loader with a WordPress plugin header.
-		return $installed === 'cd94f26953e97609c72682ca8b4391393402055586ea8478db77380030dbeca5' || $installed === hash_file( 'sha256', __DIR__ . '/drop-in.php' );
+		// Recognize both previously shipped loader files during upgrades.
+		return $installed === 'cd94f26953e97609c72682ca8b4391393402055586ea8478db77380030dbeca5' || $installed === 'a62734cab76329474d53b303f429ed5da8bca31d4b2116bd77dabe77b1de6733' || $installed === hash_file( 'sha256', __DIR__ . '/drop-in.php' );
 	}
 
 	public static function enable() {
@@ -24,16 +28,23 @@ final class Orchard_Object_Plugin {
 		if ( file_exists( $target ) || is_link( $target ) ) {
 			wp_die( 'Another object-cache.php drop-in is installed. Disable it using its own plugin before activating Orchard.' );
 		}
+		if ( ! wp_is_file_mod_allowed( 'orchard_object_cache_dropin' ) ) {
+			wp_die( 'File modifications are disabled. Install the Orchard object-cache.php drop-in using your deployment process.' );
+		}
 		$cache = new Orchard_Object_Cache();
 		$error = $cache->health();
 		if ( $error !== '' || ! $cache->flush() ) {
 			wp_die( esc_html( 'Orchard could not enable persistent caching. ' . $error ) );
 		}
 		// Publish a complete file atomically. link() fails if another installer wins.
+		require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
+		require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
+		$filesystem = new \WP_Filesystem_Direct( null );
 		$temp  = @tempnam( WP_CONTENT_DIR, '.orchard-' );
-		$ready = $temp && @copy( __DIR__ . '/drop-in.php', $temp ) && @chmod( $temp, 0644 ) && @link( $temp, $target );
+		$ready = $temp && $filesystem->copy( __DIR__ . '/drop-in.php', $temp, true )
+			&& $filesystem->chmod( $temp, 0644 ) && @link( $temp, $target );
 		if ( $temp ) {
-			unlink( $temp );
+			wp_delete_file( $temp );
 		}
 		if ( ! $ready && ! self::owns() ) {
 			wp_die( 'Could not install the Orchard drop-in. Check wp-content permissions and hard-link support.' );
@@ -41,7 +52,14 @@ final class Orchard_Object_Plugin {
 	}
 
 	public static function disable() {
-		if ( self::owns() && ! @unlink( self::dropin() ) ) {
+		if ( ! self::owns() ) {
+			return;
+		}
+		if ( ! wp_is_file_mod_allowed( 'orchard_object_cache_dropin' ) ) {
+			wp_die( 'File modifications are disabled. Remove the Orchard object-cache.php drop-in using your deployment process.' );
+		}
+		wp_delete_file( self::dropin() );
+		if ( file_exists( self::dropin() ) ) {
 			wp_die( 'Could not remove the Orchard drop-in. Check wp-content permissions.' );
 		}
 	}
@@ -147,7 +165,7 @@ final class Orchard_Object_Plugin {
 
 	private static function prepare_route( bool $rendering ) {
 		$cache = self::active();
-		$path = $_SERVER['REQUEST_URI'] ?? '';
+		$path = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
 		if ( ! $cache || ! ( settings()['url_prefetch'] ?? true ) ||
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) || wp_doing_ajax() || wp_doing_cron() ||
 			! in_array( $_SERVER['REQUEST_METHOD'] ?? '', array( 'GET', 'HEAD' ), true ) ||

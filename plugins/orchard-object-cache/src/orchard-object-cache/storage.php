@@ -65,7 +65,7 @@ final class Orchard_Object_Store {
 			(float) $c['timeout'],
 			$c['tls'] ? array( 'stream' => $ssl ) : null
 		) ) {
-			throw new Orchard_Object_Store_Failure( $this->stage );
+			throw new \RuntimeException( 'Redis connection failed.' ); // fail() reports the connection stage.
 		}
 		if ( $c['password'] !== '' ) {
 			$this->stage = 'Redis authentication failed. Check the ACL user and password.';

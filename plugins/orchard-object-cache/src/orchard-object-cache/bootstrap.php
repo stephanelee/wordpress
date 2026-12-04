@@ -1,6 +1,10 @@
 <?php
 namespace Orchard\ObjectCache;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 require_once __DIR__ . '/storage.php';
 require_once __DIR__ . '/cache.php';
 
