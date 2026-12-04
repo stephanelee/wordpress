@@ -5,6 +5,10 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 require_once __DIR__ . '/integrations.php';
 orchard_page_cache_remove_integrations();
 
+// Remove cached pages and the plugin's cache folders while their settings are still readable.
+require_once __DIR__ . '/storage.php';
+Orchard_Page_Store::remove_all();
+
 global $wpdb;
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Only the plugin-owned URL index.
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}orchard_pc_index" );

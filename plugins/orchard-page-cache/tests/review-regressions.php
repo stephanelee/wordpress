@@ -244,4 +244,20 @@ try {
 	delete_option( $option );
 }
 
+// Uninstall removes cached pages and the plugin's folders, but never a folder holding unknown files.
+$leaf = orchard_page_cache_prepare_directory();
+orchard_test_expect( is_string( $leaf ) && is_dir( $leaf ), 'The cache directory could not be prepared' );
+try {
+	file_put_contents( $leaf . '/' . str_repeat( 'a', 64 ) . '.html', 'cached' );
+	file_put_contents( $leaf . '/notes.txt', 'not ours' );
+	Orchard_Page_Store::remove_all();
+	orchard_test_expect( ! file_exists( $leaf . '/' . str_repeat( 'a', 64 ) . '.html' ) && is_file( $leaf . '/notes.txt' ), 'Uninstall removed an unknown file or kept a cached page' );
+	wp_delete_file( $leaf . '/notes.txt' );
+	Orchard_Page_Store::remove_all();
+	orchard_test_expect( ! file_exists( $leaf ) && ! file_exists( dirname( $leaf ) ), 'Uninstall left the cache folders behind' );
+} finally {
+	wp_delete_file( $leaf . '/notes.txt' );
+	orchard_page_cache_prepare_directory();
+}
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

@@ -231,6 +231,47 @@ final class Orchard_Page_Store {
 		closedir( $handle );
 	}
 
+	// Remove a plugin-created directory once it holds nothing but its own guard. Unknown
+	// files keep the directory and its guard in place, so nothing is ever exposed.
+	private static function remove_directory( $dir ) {
+		$stat = $dir ? @lstat( $dir ) : false;
+		if ( ! $stat || ( $stat['mode'] & 0170000 ) !== 0040000 ) {
+			return;
+		}
+		$entries = @scandir( $dir );
+		if ( ! is_array( $entries ) || array_diff( $entries, array( '.', '..', '.htaccess' ) ) ) {
+			return;
+		}
+		if ( in_array( '.htaccess', $entries, true ) ) {
+			if ( self::read_file( $dir . '/.htaccess', strlen( self::GUARD ) ) !== self::GUARD ) {
+				return;
+			}
+			wp_delete_file( $dir . '/.htaccess' );
+		}
+		@rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the now-empty plugin directory.
+	}
+
+	// Uninstall: delete this installation's cache files, then its directories from the leaf up.
+	// Directories shared with other sites, or holding files the plugin didn't create, stay.
+	public static function remove_all() {
+		$leaf = self::directory( false );
+		if ( $leaf ) {
+			self::clean_files( $leaf, '/^(?:[0-9a-f]{64}\.(?:html|json)|\.write-[a-zA-Z0-9]+)$/D', true, 0 );
+			$site = dirname( $leaf );
+			self::remove_directory( $leaf );
+			self::remove_directory( $site );
+			if ( ! defined( 'ORCHARD_CACHE_DIR' ) ) {
+				self::remove_directory( dirname( $site ) );
+			}
+		}
+		$base = self::base_directory( defined( 'ORCHARD_CACHE_DIR' ) ? ORCHARD_CACHE_DIR : sys_get_temp_dir(), false );
+		$old = $base ? self::child_directory( $base, self::legacy_name(), false ) : false;
+		if ( $old && ( @fileperms( $old ) & 0077 ) === 0 ) {
+			self::clean_files( $old, '/^(?:[0-9a-f]{64}\.page|\.write-[a-zA-Z0-9]+)$/D', true, 0 );
+			self::remove_directory( $old );
+		}
+	}
+
 	public static function collect( $all = false ) {
 		$ttl = (int) orchard_page_cache_settings()['ttl'];
 		$cutoff = time() - max( 3600, $ttl );
