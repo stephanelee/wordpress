@@ -138,6 +138,12 @@ with tempfile.TemporaryDirectory() as work:
     assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
     Path(work, 'template.php').write_text(template.replace('<img', '<p>locale:<?php echo esc_html( determine_locale() ); ?></p><img'))
     wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
+    for index, language in enumerate(("de", "es", "it", "nl", "pt-BR", "sv")):
+        response(script, "early", extra={"HTTP_ACCEPT_LANGUAGE": language})
+        headers, body = response(script, "early", extra={"HTTP_ACCEPT_LANGUAGE": language})
+        expected_early = index < 4
+        assert (headers["X-Orchard-Cache"] == "EARLY-HIT") == expected_early and b"<p>locale:en_US</p>" in body, (language, headers, body[:300])
+    wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
     english = {"HTTP_ACCEPT_LANGUAGE": "en-US,en;q=0.9"}
     french = {"HTTP_ACCEPT_LANGUAGE": "fr-FR,fr;q=0.9"}
     response(script, "early", extra=english)

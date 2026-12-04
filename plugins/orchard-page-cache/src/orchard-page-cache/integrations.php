@@ -1,6 +1,8 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
+const ORCHARD_EARLY_LANGUAGES = 4;
+
 function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) {
 	$before = get_option( $option, '' );
 	if ( ! $enabled && ! $before ) {
@@ -104,6 +106,9 @@ function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
 	$ctx['headers'] = $replay;
 	$ctx['post_id'] = is_singular() ? get_queried_object_id() : 0;
 	$ctx['release'] = ORCHARD_CACHE_RELEASE;
+	if ( ! orchard_page_cache_claim_early_language( $ctx ) ) {
+		return;
+	}
 	$dir = orchard_page_cache_prepare_directory();
 	if ( $dir ) {
 		update_option( 'orchard_pc_early_dir', $dir, false );
@@ -353,4 +358,18 @@ function orchard_page_cache_sync_phase( $ref, $specs, $rewrite ) {
 function orchard_page_cache_rule_status( $message ) {
 	update_option( 'orchard_pc_rules_status', $message, false );
 	return $message;
+}
+
+function orchard_page_cache_claim_early_language( $ctx ) {
+	global $wpdb;
+	$language = orchard_page_cache_early_language();
+	$prefix   = 'orchard_pc_v2_' . $ctx['epoch'] . '_lang_' . hash( 'sha256', $ctx['url'] . '|' . $ctx['rev'] ) . '_';
+	for ( $slot = 0; $slot < ORCHARD_EARLY_LANGUAGES; ++$slot ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Claim one of a fixed number of plugin-owned language slots.
+		$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->prefix}orchard_pc_index (option_name, option_value) VALUES (%s, %s)", $prefix . $slot, $language ) );
+		if ( orchard_page_cache_index_get( $prefix . $slot ) === $language ) {
+			return true;
+		}
+	}
+	return false;
 }

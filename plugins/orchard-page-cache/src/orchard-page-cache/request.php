@@ -67,9 +67,12 @@ function orchard_page_cache_site_locale() {
 	return '' === $locale ? 'en_US' : $locale;
 }
 
+function orchard_page_cache_early_language() {
+	return strtolower( (string) preg_replace( '/\s+/', '', orchard_page_cache_request_value( 'HTTP_ACCEPT_LANGUAGE' ) ) );
+}
+
 function orchard_page_cache_early_key( $ctx ) {
-	$language = strtolower( (string) preg_replace( '/\s+/', '', orchard_page_cache_request_value( 'HTTP_ACCEPT_LANGUAGE' ) ) );
-	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, $ctx['epoch'], $ctx['url'], $ctx['rev'], $language ) ) );
+	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, $ctx['epoch'], $ctx['url'], $ctx['rev'], orchard_page_cache_early_language() ) ) );
 }
 
 function orchard_page_cache_lines( $list ) {
