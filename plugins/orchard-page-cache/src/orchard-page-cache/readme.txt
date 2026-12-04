@@ -29,7 +29,7 @@ For production sites, we recommend a currently supported PHP release, preferably
 1. Disable other full-page cache plugins.
 2. On servers that ignore .htaccess, deny HTTP access to the cache directory or set ORCHARD_CACHE_DIR to a private path outside the web root before activation. See the included docs/operations.md for configuration and verification.
 3. Activate Orchard Page Cache.
-4. Open Settings > Orchard Page Cache and select **Orchard Page Cache settings guide** for the defaults, examples and effects of each control. The guide is also included as `docs/settings.md`.
+4. Open Settings > Orchard Page Cache and select **Orchard Page Cache settings guide** for the defaults, examples and effects of each control. The guide opens on GitHub and is also included as `docs/settings.md`.
 
 = How do I connect Cloudflare? =
 
