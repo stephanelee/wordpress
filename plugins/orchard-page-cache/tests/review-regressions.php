@@ -308,6 +308,26 @@ try {
 	orchard_page_cache_prepare_directory();
 }
 
+$leaf = orchard_page_cache_prepare_directory();
+$late_file = null;
+$late_writer = static function ( $file ) use ( &$late_file ) {
+	if ( null === $late_file && '.htaccess' === basename( $file ) ) {
+		$late_file = dirname( $file ) . '/' . str_repeat( 'b', 64 ) . '.html';
+		file_put_contents( $late_file, 'written during removal' );
+	}
+	return $file;
+};
+add_filter( 'wp_delete_file', $late_writer );
+try {
+	Orchard_Page_Store::remove_all();
+} finally {
+	remove_filter( 'wp_delete_file', $late_writer );
+}
+$late_name = basename( (string) $late_file );
+orchard_test_expect( null !== $late_file && is_file( $leaf . '/' . $late_name ), 'A file written during removal was lost or left outside the cache directory' );
+orchard_test_expect( Orchard_Page_Store::GUARD === file_get_contents( $leaf . '/.htaccess' ), 'A failed removal left the cache directory without its guard' );
+wp_delete_file( $leaf . '/' . $late_name );
+
 global $wpdb;
 $index = $wpdb->prefix . 'orchard_pc_index';
 $old_epoch = wp_generate_uuid4();

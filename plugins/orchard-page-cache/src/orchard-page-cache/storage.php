@@ -231,22 +231,35 @@ final class Orchard_Page_Store {
 		closedir( $handle );
 	}
 
-	private static function remove_directory( $dir ) {
+	private static function holds_only_guard( $dir ) {
 		$stat = $dir ? @lstat( $dir ) : false;
 		if ( ! $stat || ( $stat['mode'] & 0170000 ) !== 0040000 ) {
-			return;
+			return false;
 		}
 		$entries = @scandir( $dir );
 		if ( ! is_array( $entries ) || array_diff( $entries, array( '.', '..', '.htaccess' ) ) ) {
-			return;
+			return false;
 		}
-		if ( in_array( '.htaccess', $entries, true ) ) {
-			if ( self::read_file( $dir . '/.htaccess', strlen( self::GUARD ) ) !== self::GUARD ) {
-				return;
+		return ! in_array( '.htaccess', $entries, true ) || self::read_file( $dir . '/.htaccess', strlen( self::GUARD ) ) === self::GUARD;
+	}
+
+	private static function remove_directory( $dir ) {
+		if ( ! self::holds_only_guard( $dir ) ) {
+			return false;
+		}
+		$aside = $dir . '.removing-' . bin2hex( random_bytes( 6 ) );
+		if ( ! @rename( $dir, $aside ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Detach the directory so no new writer can reach it before removal.
+			return false;
+		}
+		if ( self::holds_only_guard( $aside ) ) {
+			wp_delete_file( $aside . '/.htaccess' );
+			if ( @rmdir( $aside ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the detached, now-empty plugin directory.
+				return true;
 			}
-			wp_delete_file( $dir . '/.htaccess' );
+			self::guard( $aside, true );
 		}
-		@rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the now-empty plugin directory.
+		@rename( $aside, $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Return a directory that is still in use, with its guard.
+		return false;
 	}
 
 	public static function remove_all() {
