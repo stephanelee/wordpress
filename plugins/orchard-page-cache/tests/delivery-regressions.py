@@ -100,8 +100,8 @@ with tempfile.TemporaryDirectory() as work:
             assert baseline[header] == actual[header], (uri, header, baseline[header], actual[header])
     fixtures = [
         ('<input name="auth" value="abcde12345">', 'BYPASS'),
-        ('<script>const t = "1234567890";</script>', 'BYPASS'),
-        ('<script type="application/ld+json">{"telephone":"4165551234","ts":1733312345}</script><p data-timestamp="1733312345">Published</p>', 'MISS'),
+        ('<script>const t = "12345abcde";</script>', 'BYPASS'),
+        ('<script type="application/ld+json">{"telephone":"4165551234","faxNumber":"4165551235","created":1733312345}</script><p data-time="1733312345">Published</p>', 'MISS'),
         ('<?php echo wp_create_nonce("fixture"); ?>', 'BYPASS'),
         ('<p>Call 4165551234</p><a href="tel:4165551234">Call</a>', 'MISS'),
     ]
