@@ -75,6 +75,7 @@ local function dispatch(cmd, key, ...)
         if deny_absolute_expiry then return {err="NOPERM"} end
         deadlines[key] = a[1]; return 1
     end
+    if cmd == "LREM" then return 1 end
     if cmd == "EXPIRE" then if not db[key] then return 0 end; deadlines[key] = a[1]; return 1 end
     if cmd == "HINCRBY" then
         db[key] = db[key] or {}; db[key][a[1]] = (db[key][a[1]] or 0) + a[2]; return db[key][a[1]]
@@ -309,6 +310,22 @@ for _, key in ipairs(remove) do equal(nil,db[key]) end
 equal("Orchard Object Cache flush inventory expired",script().err)
 ARGV[2] = old; equal("0",script()[1])
 sweepPage = {}; equal("0",script()[1])
+local progress = "namespace:sweep-progress"
+local function queued(phase, cursor, expected, step, next_step)
+    KEYS={"namespace"}; ARGV={phase,"","",cursor,"queued","entry",expected,step,next_step}
+    return script()[1]
+end
+db[progress] = {entry="0|0"}
+equal("stale",queued("collect","0","1|0","1","2"))
+equal("restarted",queued("collect","0","0|0","1","2"))
+equal("1",db["namespace:cleanup:queued"].pending); equal("0|0",db[progress].entry)
+sweepPage = nil
+equal("42",queued("collect","0","0|0","1","2")); equal("1|42",db[progress].entry)
+equal("0",queued("collect","42","1|42","1","2")); equal("2|0",db[progress].entry)
+sweepPage = {}
+equal("0",queued("sweep","0","2|0","3","done"))
+equal("LREM",commands[#commands-1][1]); equal("namespace:pending-sweeps",commands[#commands-1][2])
+equal(nil,db[progress]); equal(nil,db["namespace:cleanup:queued"])
 -- Exercise the absolute-deadline paths, including the documented older ACL.
 run("flush_group")
 redis.REDIS_VERSION_NUM = 0x070402
