@@ -158,7 +158,6 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 	return array_keys( $all );
 }
 
-// Metadata-only changes pass $recent = false: they can't change unrelated recently visited pages.
 function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_changed = false, $dependencies = null, $recent = true ) {
 	$settings = orchard_page_cache_settings();
 	$epoch = get_option( 'orchard_page_cache_epoch' );
@@ -285,8 +284,6 @@ function orchard_page_cache_warm_recent() {
 function orchard_page_cache_context_current( $context, $edge = false ) {
 	global $wpdb;
 	$revision = orchard_page_cache_revision_name( $context['epoch'], $context['url'] );
-	// Read an authoritative snapshot before publishing. For the edge, only a purge
-	// queued for this URL or a pending full purge holds back the public header.
 	$sql = "SELECT e.option_value AS epoch, r.option_value AS revision FROM $wpdb->options e
 		LEFT JOIN {$wpdb->prefix}orchard_pc_index r ON r.option_name=%s WHERE e.option_name='orchard_page_cache_epoch'";
 	if ( $edge ) {

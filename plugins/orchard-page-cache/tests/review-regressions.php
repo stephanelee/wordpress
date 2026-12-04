@@ -195,8 +195,6 @@ orchard_test_expect( orchard_test_epoch() === $epoch && get_option( 'orchard_pag
 	! orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $unrelated ) ), 'Profile edit queued a full or unrelated purge' );
 remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
 
-// Metadata on posts that can't appear publicly leaves the cache alone. Public metadata
-// keeps its serial out of autoload and doesn't re-queue unrelated recent pages.
 global $wpdb;
 $draft = orchard_test_post( 'post', 'draft' );
 $serial = get_option( 'orchard_pc_meta_serial' );
@@ -217,7 +215,6 @@ orchard_test_expect( ! orchard_page_cache_index_get( orchard_page_cache_job_name
 orchard_test_expect( (bool) orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $url ) ), 'Metadata change did not warm its post' );
 delete_option( 'orchard_pc_recent' );
 
-// A purge queued for another URL doesn't hold back this URL's edge header.
 $context = array( 'url' => $url, 'epoch' => orchard_test_epoch(), 'rev' => orchard_page_cache_revision( $url ) );
 $wpdb->delete( $wpdb->prefix . 'orchard_pc_index', array( 'option_name' => orchard_page_cache_job_name( 'purge', $url ) ) );
 update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted', '' ), false );
