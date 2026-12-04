@@ -80,8 +80,10 @@ jobs:
       - name: Install matching PHP CGI
         if: matrix.plugin == 'orchard-page-cache'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y "php${PHP_SERIES}-cgi"
+          if [[ ! -x "/usr/bin/php-cgi$PHP_SERIES" ]]; then
+            sudo add-apt-repository --yes ppa:ondrej/php
+            sudo apt-get install -y "php${PHP_SERIES}-cgi"
+          fi
           mkdir -p "$RUNNER_TEMP/orchard-bin"
           ln -s "/usr/bin/php-cgi$PHP_SERIES" "$RUNNER_TEMP/orchard-bin/php-cgi"
           echo "$RUNNER_TEMP/orchard-bin" >> "$GITHUB_PATH"

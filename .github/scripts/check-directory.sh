@@ -9,7 +9,12 @@ result=$("${wp[@]}" --require="$checker" plugin check "$PLUGIN" --categories=plu
 if [[ "$result" == 'Success: Checks complete. No errors found.' ]]; then
     echo "$result"
 else
-    echo "$result"
+    # Map the checker’s plugin-relative filenames to source lines in the pull request.
+    jq -r --arg base "plugins/$PLUGIN/src/$PLUGIN/" '
+        def escape: tostring | gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
+        def property: escape | gsub(","; "%2C") | gsub(":"; "%3A");
+        .[] | "::error file=\(($base + .file) | property),line=\(.line // 1)::\(.message | escape)"
+    ' <<< "$result"
     exit 1
 fi
 "${wp[@]}" plugin deactivate plugin-check
