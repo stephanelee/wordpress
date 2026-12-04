@@ -538,10 +538,10 @@ $GLOBALS['wp_object_cache'] = $untried_cache;
 try {
     $check('', Plugin::current_issue());
     $check('Not contacted yet on this page load', Plugin::current_status());
+    $check(0, $untried_cache->metrics()['redis_calls']);
     $untried_markup = $dashboard_status();
     $check(true, str_contains($untried_markup, 'Not contacted yet on this page load'));
     $check(false, str_contains($untried_markup, 'Connected'));
-    $check(0, $untried_cache->metrics()['redis_calls']);
     $GLOBALS['wp_object_cache'] = new Cache(new Store(['host' => '127.0.0.1', 'port' => 1, 'timeout' => 0.1, 'tls' => false] + $config, $prefix . '-unreachable-status'), true, 1);
     $GLOBALS['wp_object_cache']->get('anything', 'status', true);
     $check(true, Plugin::current_status() !== '' && Plugin::current_status() === Plugin::current_issue());
