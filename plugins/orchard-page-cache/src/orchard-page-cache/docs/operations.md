@@ -1,19 +1,8 @@
-# Orchard Page Cache
+# Orchard Page Cache operations guide
 
-Orchard stores rendered public WordPress pages on disk. In normal mode WordPress resolves the request and runs its redirect hooks. A disk hit skips theme rendering. Reviewed uniform public URLs can use the optional early reader. Cloudflare HTML caching is optional and ships disabled.
+[Installation](../readme.txt) · [Changelog](../CHANGELOG.md)
 
-[Changelog](CHANGELOG.md)
-
-## Installation
-
-Requires single-site WordPress 6.5+ and PHP 7.4+. Disable any existing full-page cache before activating Orchard.
-
-1. In WordPress, open **Plugins → Add Plugin → Upload Plugin** and select the Orchard Page Cache ZIP.
-2. Click **Install Now → Activate Plugin**.
-
-WordPress creates the plugin folder. Orchard creates its cache folder on activation. Open **Settings → Orchard Page Cache** to change the defaults.
-
-### Optional cache check
+## Verify the cache
 
 Request the same public permalink twice through the origin, with a regular GET, no cookies and no request cache-control headers. Look at `X-Orchard-Cache`. A successful write reports `MISS`, then the second visit reports `HIT`. A request with a cookie should report `BYPASS`. Browsers often send a cache-control directive on forced reload, which also produces a bypass.
 

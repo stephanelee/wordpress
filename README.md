@@ -22,7 +22,7 @@ WordPress creates the plugin folder during installation. On activation, Orchard 
 
 Request the same public page twice directly from the origin, using a normal GET with no cookies or query string. Check the `X-Orchard-Cache` response header. For a cold, cacheable page, the first request returns `MISS` when Orchard stores it. The second returns `HIT` (or `EARLY-HIT` if early delivery is enabled). If Cloudflare serves the page, `CF-Cache-Status: HIT` confirms an edge hit and the accompanying Orchard header reflects the request that filled Cloudflare’s cache.
 
-[Installation and settings guide](plugins/orchard-page-cache/src/orchard-page-cache/README.md) · [Plugin source](plugins/orchard-page-cache/src/orchard-page-cache/)
+[Operations guide](plugins/orchard-page-cache/src/orchard-page-cache/docs/operations.md) · [Plugin source](plugins/orchard-page-cache/src/orchard-page-cache/)
 
 ## Orchard Object Cache
 

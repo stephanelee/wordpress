@@ -8,8 +8,8 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-04T00:34:19+00:00\n"
-"Project-Id-Version: Orchard Page Cache 1.2.15\n"
+"POT-Creation-Date: 2026-12-04T00:46:42+00:00\n"
+"Project-Id-Version: Orchard Page Cache 1.2.16\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/orchard-page-cache\n"
 "X-Domain: orchard-page-cache\n"
 "X-Generator: WP-CLI 3.0.1\n"
@@ -106,7 +106,7 @@ msgstr ""
 #. translators: %s: Cloudflare rule status.
 #: orchard-page-cache.php:76
 #, php-format
-msgid "Cloudflare rule removal needs attention. %s Restore the required Cloudflare rule permissions and retry deactivation. If the rules were removed manually, use the recovery command in README.md."
+msgid "Cloudflare rule removal needs attention. %s Restore the required Cloudflare rule permissions and retry deactivation. If the rules were removed manually, use the recovery command in docs/operations.md."
 msgstr ""
 
 #: orchard-page-cache.php:110
@@ -388,7 +388,7 @@ msgid "JavaScript source deferral with noscript fallback"
 msgstr ""
 
 #: settings.php:162
-msgid "Use one value per line. Review README.md before enabling early delivery, token refresh, server rules or Cloudflare settings. Full cache clears purge the entire Cloudflare zone when edge mode is active."
+msgid "Use one value per line. Review docs/operations.md before enabling early delivery, token refresh, server rules or Cloudflare settings. Full cache clears purge the entire Cloudflare zone when edge mode is active."
 msgstr ""
 
 #: settings.php:163

@@ -26,7 +26,7 @@ define( 'ORCHARD_CF_API_TOKEN', 'YOUR_API_TOKEN' );
 ```
 
 1. Open **Settings → Orchard Page Cache**. Add any site-specific private or personalized routes to **Excluded paths**.
-2. Select **Enable Cloudflare HTML headers and purge on changes**. Select **Manage Orchard Cloudflare cache and campaign rules** if you granted rule-management permissions. For a purge-only token, configure the rule manually and leave that option off. Save the settings. A full clear purges the entire Cloudflare zone. [HTML cache rule and exclusion details](src/orchard-page-cache/README.md#optional-cloudflare-html-caching)
+2. Select **Enable Cloudflare HTML headers and purge on changes**. Select **Manage Orchard Cloudflare cache and campaign rules** if you granted rule-management permissions. For a purge-only token, configure the rule manually and leave that option off. Save the settings. A full clear purges the entire Cloudflare zone. [HTML cache rule and exclusion details](src/orchard-page-cache/docs/operations.md#optional-cloudflare-html-caching)
 3. Under **Cloudflare CDN**, select **Check Cloudflare now**. A `CF-Cache-Status: HIT` on an anonymous request to a public page confirms Cloudflare served the cached HTML.
 
 ## Share campaign links at the edge

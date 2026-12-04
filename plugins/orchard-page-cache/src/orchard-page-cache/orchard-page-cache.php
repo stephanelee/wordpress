@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orchard Page Cache
  * Description: Disk caching for public HTML, native media loading controls and optional Cloudflare integration.
- * Version: 1.2.15
+ * Version: 1.2.16
  * Requires at least: 6.5
  * Requires PHP: 7.4
  * License: GPL-3.0-or-later
@@ -73,7 +73,7 @@ function orchard_page_cache_deactivate() {
 		if ( $status !== 'Disabled.' ) {
 			wp_die( esc_html( sprintf(
 				/* translators: %s: Cloudflare rule status. */
-				__( 'Cloudflare rule removal needs attention. %s Restore the required Cloudflare rule permissions and retry deactivation. If the rules were removed manually, use the recovery command in README.md.', 'orchard-page-cache' ), orchard_page_cache_status_text( $status ) ) ) );
+				__( 'Cloudflare rule removal needs attention. %s Restore the required Cloudflare rule permissions and retry deactivation. If the rules were removed manually, use the recovery command in docs/operations.md.', 'orchard-page-cache' ), orchard_page_cache_status_text( $status ) ) ) );
 		}
 	}
 	remove_action( 'deactivated_plugin', 'orchard_page_cache_content_changed', 10 );

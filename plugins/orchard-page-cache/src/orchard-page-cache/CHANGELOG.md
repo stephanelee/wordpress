@@ -1,5 +1,9 @@
 # Orchard Page Cache changelog
 
+## 1.2.16
+
+- Move the operations guide to docs/operations.md.
+
 ## 1.2.15
 
 - Make plugin screens, guest form messages and operational statuses translatable.

@@ -4,7 +4,7 @@ A single-site WordPress plugin for full-page disk caching, Cloudflare integratio
 
 We recommend Cloudflare CDN to serve eligible public pages at the edge.
 
-- [Installation and settings guide](src/orchard-page-cache/README.md)
+- [Operations guide](src/orchard-page-cache/docs/operations.md)
 - [Cloudflare CDN and API token setup](install.md)
 - [Changelog](src/orchard-page-cache/CHANGELOG.md)
 - [Plugin source](src/orchard-page-cache/)

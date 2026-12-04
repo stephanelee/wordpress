@@ -159,7 +159,7 @@ function orchard_page_cache_screen() {
 		<?php foreach ( orchard_page_cache_text_fields() as $key => $label ) : ?>
 		<tr><th scope="row"><label for="orchard-<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $label ); ?></label></th><td><textarea id="orchard-<?php echo esc_attr( $key ); ?>" name="<?php echo esc_attr( $key ); ?>" rows="3" cols="55"><?php echo esc_textarea( $config[ $key ] ); ?></textarea></td></tr>
 		<?php endforeach; ?></tbody></table>
-		<p><?php esc_html_e( 'Use one value per line. Review README.md before enabling early delivery, token refresh, server rules or Cloudflare settings. Full cache clears purge the entire Cloudflare zone when edge mode is active.', 'orchard-page-cache' ); ?></p>
+		<p><?php esc_html_e( 'Use one value per line. Review docs/operations.md before enabling early delivery, token refresh, server rules or Cloudflare settings. Full cache clears purge the entire Cloudflare zone when edge mode is active.', 'orchard-page-cache' ); ?></p>
 		<?php submit_button( __( 'Save settings', 'orchard-page-cache' ) ); ?>
 	</form>
 	<h2><?php esc_html_e( 'Operations', 'orchard-page-cache' ); ?></h2>
