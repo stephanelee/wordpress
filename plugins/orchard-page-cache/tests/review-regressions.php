@@ -244,7 +244,6 @@ try {
 	delete_option( $option );
 }
 
-// A drop-in that can't be removed is reported to the caller instead of stopping deactivation.
 $dropin = WP_CONTENT_DIR . '/advanced-cache.php';
 $early_before = (bool) get_option( 'orchard_pc_dropin_hash' );
 orchard_page_cache_sync_early( true );

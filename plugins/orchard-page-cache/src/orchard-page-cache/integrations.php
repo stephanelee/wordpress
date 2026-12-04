@@ -121,9 +121,6 @@ function orchard_page_cache_previous_static_directories() {
 	return array_keys( (array) get_option( 'orchard_pc_static_status', array() ) );
 }
 
-// Returns the owned files that could not be removed, as path => ownership option.
-// A leftover drop-in does nothing once the plugin is inactive or its files are gone,
-// so callers finish deactivating or uninstalling and tell the administrator instead of stopping.
 function orchard_page_cache_remove_integrations() {
 	$paths = array( WP_CONTENT_DIR . '/advanced-cache.php' => 'orchard_pc_dropin_hash' );
 	foreach ( array_unique( array_merge( orchard_page_cache_static_directories(), orchard_page_cache_previous_static_directories() ) ) as $dir ) {

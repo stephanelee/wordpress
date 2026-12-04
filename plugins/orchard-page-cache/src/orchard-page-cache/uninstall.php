@@ -3,7 +3,6 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
 // Silent deactivation and older releases can leave owned files behind.
 require_once __DIR__ . '/integrations.php';
-// Files that could not be removed keep their ownership records, so a reinstall can still manage them.
 $orchard_page_cache_kept = orchard_page_cache_remove_integrations();
 if ( $orchard_page_cache_kept && defined( 'WP_CLI' ) && WP_CLI ) {
 	WP_CLI::warning( orchard_page_cache_cleanup_warning( $orchard_page_cache_kept ) );
