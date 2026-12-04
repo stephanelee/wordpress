@@ -1,5 +1,4 @@
 /tests/
-# Plugin test suites are tracked so CI runs every file. Ignore only generated output.
 /plugins/*/tests/__pycache__/
 /plugins/*/tests/*.pyc
 
