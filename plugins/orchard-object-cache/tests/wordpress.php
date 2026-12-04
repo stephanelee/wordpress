@@ -569,7 +569,7 @@ try {
     $wpdb->delete($wpdb->base_prefix . 'options', ['option_name' => $claim_marker]);
     $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $marker, 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
     $first->delete('after-legacy-marker', 'outage');
-    $check(8, $marker_writes);
+    $check(9, $marker_writes);
 } finally {
     remove_filter('query', $count_marker);
     $delete_markers($marker);
@@ -602,6 +602,33 @@ try {
 $check(true, $paused);
 $check(false, $client($race_prefix)->get('price', 'race', true));
 $delete_markers($race_marker);
+
+$double_prefix = $prefix . '-double';
+$double_marker = 'orchard_object_cache_recovery_' . hash('sha256', $double_prefix);
+$delete_markers($double_marker);
+$lock_holder = $client($double_prefix);
+$lock_holder->get('warm-up', 'double', true);
+(new Cache(new Store($offline_config, $double_prefix), true, 1))->delete('price', 'double');
+$between_retirements = false;
+$second_worker = static function ($sql) use (&$between_retirements, $double_marker, $lock_holder, $client, $double_prefix) {
+    if (!$between_retirements && stripos(ltrim($sql), 'DELETE') === 0 && strpos($sql, "'" . $double_marker . "'") !== false) {
+        $between_retirements = true;
+        $lock_holder->set('lock', 'held by a new owner', 'double', 600);
+        $client($double_prefix)->get('anything', 'double', true);
+    }
+    return $sql;
+};
+add_filter('query', $second_worker);
+try {
+    $client($double_prefix)->get('anything', 'double', true);
+} finally {
+    remove_filter('query', $second_worker);
+}
+$check(true, $between_retirements);
+$check('held by a new owner', $client($double_prefix)->get('lock', 'double', true));
+$check(null, $option_value($double_marker));
+$check(null, $option_value($double_marker . '_claim'));
+$delete_markers($double_marker);
 
 $legacy_prefix = $prefix . '-legacy';
 $legacy_marker = 'orchard_object_cache_recovery_' . hash('sha256', $legacy_prefix);

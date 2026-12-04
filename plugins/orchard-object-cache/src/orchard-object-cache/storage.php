@@ -68,7 +68,7 @@ final class Orchard_Object_Store {
 
 	private function read_marker( string $option ) {
 		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Bypass the object cache for the shared recovery marker.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$marker = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->base_prefix}options WHERE option_name = %s", $option ) );
 		return $wpdb->last_error ? false : $marker;
 	}
@@ -83,7 +83,6 @@ final class Orchard_Object_Store {
 		}
 	}
 
-	// Use SQL directly: the option API itself calls the object cache.
 	private function record_unconfirmed(): void {
 		global $wpdb;
 		// A fresh token for each failure prevents a concurrent recovery from acknowledging a later write.
@@ -118,13 +117,26 @@ final class Orchard_Object_Store {
 			return;
 		}
 		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
-		$script = "if redis.call('EXISTS', KEYS[2]) == 0 then redis.call('UNLINK', KEYS[1]); redis.call('SET', KEYS[2], '1', 'EX', 86400) end return 1";
-		$acknowledgement = $this->root . ':recovered:v2:' . hash( 'sha256', $legacy . '|' . $claimed );
-		if ( 1 !== $client->eval( $script, array( $this->root, $acknowledgement ), 2 ) ) {
+		$script = "local seen = false for i = 2, #KEYS do if redis.call('EXISTS', KEYS[i]) == 1 then seen = true end end " .
+			"if not seen then redis.call('UNLINK', KEYS[1]) end " .
+			"for i = 2, #KEYS do redis.call('SET', KEYS[i], '1', 'EX', 86400) end return 1";
+		$keys   = array_merge( array( $this->root ), $this->acknowledgements( $legacy, $claimed ) );
+		if ( 1 !== $client->eval( $script, $keys, count( $keys ) ) ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
 		$this->retire_marker( $this->claim_option(), $claimed );
 		$this->retire_marker( $this->recovery_option, $legacy );
+	}
+
+	private function acknowledgements( ?string $legacy, ?string $claimed ): array {
+		$keys = array();
+		if ( null !== $legacy ) {
+			$keys[] = $this->root . ':recovered:v2:legacy:' . $legacy;
+		}
+		if ( null !== $claimed ) {
+			$keys[] = $this->root . ':recovered:v2:claim:' . $claimed;
+		}
+		return $keys;
 	}
 
 	private function retire_marker( string $option, ?string $value ): void {
