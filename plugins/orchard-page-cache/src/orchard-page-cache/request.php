@@ -1,7 +1,7 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-const ORCHARD_CACHE_RELEASE = '1.2.14';
+const ORCHARD_CACHE_RELEASE = '1.2.15';
 
 // Only these exact names may share a public page. Functional parameters keep their usual behavior.
 const ORCHARD_CAMPAIGN_NAMES = array(
@@ -16,11 +16,21 @@ function orchard_page_cache_campaign_names( $excluded ) {
 	return $excluded === '' ? ORCHARD_CAMPAIGN_NAMES : array_diff( ORCHARD_CAMPAIGN_NAMES, orchard_page_cache_lines( $excluded ) );
 }
 
+// Cache eligibility compares request bytes exactly. Normalizing malformed input can turn a bypass into a hit.
+function orchard_page_cache_request_value( $key, $default = '' ) {
+	if ( ! isset( $_SERVER[ $key ] ) ) {
+		return $default;
+	}
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Consumers validate the original value against the route or header policy.
+	return is_string( $_SERVER[ $key ] ) ? $_SERVER[ $key ] : "\x00";
+}
+
 function orchard_page_cache_request_path( $campaigns, $excluded = '' ) {
-	$uri = $_SERVER['REQUEST_URI'] ?? '';
+	$uri = orchard_page_cache_request_value( 'REQUEST_URI' );
 	$parts = explode( '?', $uri, 2 );
-	$query = $_SERVER['QUERY_STRING'] ?? '';
+	$query = orchard_page_cache_request_value( 'QUERY_STRING' );
 	if ( count( $parts ) === 1 ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only query presence determines cache eligibility.
 		return $query === '' && empty( $_GET ) ? $uri : false;
 	}
 	if ( ! $campaigns || $query === '' || $query !== $parts[1] || strpos( $query, ';' ) !== false ) {
@@ -34,6 +44,7 @@ function orchard_page_cache_request_path( $campaigns, $excluded = '' ) {
 			return false;
 		}
 	}
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only comparison against exact campaign names; array values bypass.
 	foreach ( $_GET as $name => $value ) {
 		if ( ! in_array( $name, $names, true ) || ! is_string( $value ) ) {
 			return false;
@@ -73,7 +84,7 @@ function orchard_page_cache_safe_cookie_name( $name ) {
 }
 
 function orchard_page_cache_cookies_ok( $names, $excluded = '' ) {
-	$raw = $_SERVER['HTTP_COOKIE'] ?? '';
+	$raw = orchard_page_cache_request_value( 'HTTP_COOKIE' );
 	if ( $raw === '' ) {
 		return empty( $_COOKIE );
 	}

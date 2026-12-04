@@ -47,7 +47,7 @@ function orchard_page_cache_check_cdn_now() {
 
 function orchard_page_cache_dashboard_widget() {
 	if ( current_user_can( 'manage_options' ) ) {
-		wp_add_dashboard_widget( 'orchard_pc_cdn', 'Orchard Page Cache · Cloudflare CDN', 'orchard_page_cache_cdn_panel' );
+		wp_add_dashboard_widget( 'orchard_pc_cdn', __( 'Orchard Page Cache · Cloudflare CDN', 'orchard-page-cache' ), 'orchard_page_cache_cdn_panel' );
 	}
 }
 
@@ -56,24 +56,24 @@ function orchard_page_cache_cdn_panel() {
 	$credentials = orchard_page_cache_credentials();
 	$result = get_option( 'orchard_pc_cdn_check', array() );
 	?>
-	<p>Orchard integration <strong><?php echo $enabled ? 'Enabled' : 'Disabled'; ?></strong></p>
+	<p><?php esc_html_e( 'Orchard integration', 'orchard-page-cache' ); ?> <strong><?php echo $enabled ? esc_html__( 'Enabled', 'orchard-page-cache' ) : esc_html__( 'Disabled', 'orchard-page-cache' ); ?></strong></p>
 	<?php if ( ! $enabled ) { return; } ?>
 	<?php if ( empty( $result['time'] ) || ( $result['url'] ?? '' ) !== home_url( '/' ) ) : ?>
-	<p>Homepage edge cache <strong>Awaiting first check</strong></p>
+	<p><?php esc_html_e( 'Homepage edge cache', 'orchard-page-cache' ); ?> <strong><?php esc_html_e( 'Awaiting first check', 'orchard-page-cache' ); ?></strong></p>
 	<?php else : ?>
-	<p>Homepage edge cache <strong><?php
+	<p><?php esc_html_e( 'Homepage edge cache', 'orchard-page-cache' ); ?> <strong><?php
 	if ( time() - $result['time'] > 2 * HOUR_IN_SECONDS ) {
-		echo 'Check overdue';
+		echo esc_html__( 'Check overdue', 'orchard-page-cache' );
 	} else {
-		echo $result['hit'] ? 'Working' : 'No verified hit';
+		echo $result['hit'] ? esc_html__( 'Working', 'orchard-page-cache' ) : esc_html__( 'No verified hit', 'orchard-page-cache' );
 	}
 	?></strong></p>
-	<p>Last homepage check <strong><?php echo esc_html( wp_date( 'M j, Y H:i T', $result['time'] ) ); ?></strong><br>
-	<?php echo esc_html( implode( ' → ', $result['statuses'] ) . ( $result['location'] ? ' · ' . $result['location'] : '' ) ); ?></p>
+	<p><?php esc_html_e( 'Last homepage check', 'orchard-page-cache' ); ?> <strong><?php echo esc_html( wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $result['time'] ) ); ?></strong><br>
+	<?php echo esc_html( implode( ' → ', array_map( 'orchard_page_cache_status_text', $result['statuses'] ) ) . ( $result['location'] ? ' · ' . $result['location'] : '' ) ); ?></p>
 	<?php endif; ?>
-	<p><?php echo $credentials ? 'API credentials configured.' : 'API credentials missing.'; ?>
-	<?php echo orchard_page_cache_edge_pending() ? 'Purge pending.' : 'No purge pending.'; ?>
-	<?php echo esc_html( get_option( 'orchard_page_cache_edge_error', '' ) ); ?></p>
-	<p>Orchard checks the public homepage hourly using an anonymous request. A Cloudflare HIT confirms edge caching for that page.</p>
-	<?php orchard_page_cache_admin_form( 'orchard_page_cache_check_cdn', 'Check Cloudflare now' );
+	<p><?php echo $credentials ? esc_html__( 'API credentials configured.', 'orchard-page-cache' ) : esc_html__( 'API credentials missing.', 'orchard-page-cache' ); ?>
+	<?php echo orchard_page_cache_edge_pending() ? esc_html__( 'Purge pending.', 'orchard-page-cache' ) : esc_html__( 'No purge pending.', 'orchard-page-cache' ); ?>
+	<?php echo esc_html( orchard_page_cache_status_text( get_option( 'orchard_page_cache_edge_error', '' ) ) ); ?></p>
+	<p><?php esc_html_e( 'Orchard checks the public homepage hourly using an anonymous request. A Cloudflare HIT confirms edge caching for that page.', 'orchard-page-cache' ); ?></p>
+	<?php orchard_page_cache_admin_form( 'orchard_page_cache_check_cdn', __( 'Check Cloudflare now', 'orchard-page-cache' ) );
 }

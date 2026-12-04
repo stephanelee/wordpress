@@ -1,0 +1,454 @@
+# Copyright (C) 2026 
+# This file is distributed under the GPL-3.0-or-later.
+msgid ""
+msgstr ""
+"Content-Transfer-Encoding: 8bit\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"MIME-Version: 1.0\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"POT-Creation-Date: 2026-12-04T00:34:19+00:00\n"
+"Project-Id-Version: Orchard Page Cache 1.2.15\n"
+"Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/orchard-page-cache\n"
+"X-Domain: orchard-page-cache\n"
+"X-Generator: WP-CLI 3.0.1\n"
+
+#. Plugin Name of the plugin
+#: orchard-page-cache.php:3
+#: settings.php:91
+#: settings.php:142
+msgid "Orchard Page Cache"
+msgstr ""
+
+#. Description of the plugin
+#: orchard-page-cache.php:4
+msgid "Disk caching for public HTML, native media loading controls and optional Cloudflare integration."
+msgstr ""
+
+#: cloudflare-status.php:50
+msgid "Orchard Page Cache · Cloudflare CDN"
+msgstr ""
+
+#: cloudflare-status.php:59
+msgid "Orchard integration"
+msgstr ""
+
+#: cloudflare-status.php:59
+msgid "Enabled"
+msgstr ""
+
+#: cloudflare-status.php:59
+msgid "Disabled"
+msgstr ""
+
+#: cloudflare-status.php:62
+#: cloudflare-status.php:64
+msgid "Homepage edge cache"
+msgstr ""
+
+#: cloudflare-status.php:62
+msgid "Awaiting first check"
+msgstr ""
+
+#: cloudflare-status.php:66
+msgid "Check overdue"
+msgstr ""
+
+#: cloudflare-status.php:68
+msgid "Working"
+msgstr ""
+
+#: cloudflare-status.php:68
+msgid "No verified hit"
+msgstr ""
+
+#: cloudflare-status.php:71
+msgid "Last homepage check"
+msgstr ""
+
+#: cloudflare-status.php:74
+msgid "API credentials configured."
+msgstr ""
+
+#: cloudflare-status.php:74
+msgid "API credentials missing."
+msgstr ""
+
+#: cloudflare-status.php:75
+msgid "Purge pending."
+msgstr ""
+
+#: cloudflare-status.php:75
+msgid "No purge pending."
+msgstr ""
+
+#: cloudflare-status.php:77
+msgid "Orchard checks the public homepage hourly using an anonymous request. A Cloudflare HIT confirms edge caching for that page."
+msgstr ""
+
+#: cloudflare-status.php:78
+msgid "Check Cloudflare now"
+msgstr ""
+
+#: guest.php:51
+msgid "Open the live form"
+msgstr ""
+
+#: guest.php:63
+msgid "Guest refresh is unavailable."
+msgstr ""
+
+#: orchard-page-cache.php:39
+msgid "Orchard Page Cache requires a single-site installation."
+msgstr ""
+
+#. translators: %s: Cloudflare rule status.
+#: orchard-page-cache.php:76
+#, php-format
+msgid "Cloudflare rule removal needs attention. %s Restore the required Cloudflare rule permissions and retry deactivation. If the rules were removed manually, use the recovery command in README.md."
+msgstr ""
+
+#: orchard-page-cache.php:110
+msgid "Settings"
+msgstr ""
+
+#: settings.php:9
+msgid "Installed."
+msgstr ""
+
+#: settings.php:11
+msgid "Disabled."
+msgstr ""
+
+#: settings.php:13
+msgid "Synchronized."
+msgstr ""
+
+#: settings.php:15
+msgid "Unmanaged."
+msgstr ""
+
+#: settings.php:17
+msgid "No eligible paths configured."
+msgstr ""
+
+#: settings.php:19
+msgid "Skipped an ineligible URL."
+msgstr ""
+
+#: settings.php:21
+msgid "Request failed"
+msgstr ""
+
+#: settings.php:23
+msgid "No Cloudflare edge header"
+msgstr ""
+
+#: settings.php:25
+msgid "No cache status"
+msgstr ""
+
+#: settings.php:27
+msgid "Cloudflare credentials are missing or invalid."
+msgstr ""
+
+#: settings.php:29
+msgid "Cloudflare could not be reached."
+msgstr ""
+
+#: settings.php:31
+msgid "Cloudflare credentials are missing."
+msgstr ""
+
+#: settings.php:33
+msgid "Missing ruleset ID."
+msgstr ""
+
+#: settings.php:35
+msgid "Another active cache eligibility rule requires review. Use manual rule management for a shared ruleset."
+msgstr ""
+
+#: settings.php:37
+msgid "The configured paths exceed the Cloudflare expression size limit."
+msgstr ""
+
+#: settings.php:39
+msgid "An existing filesystem entry prevents setup."
+msgstr ""
+
+#: settings.php:41
+msgid "An existing file belongs to another configuration. It was preserved."
+msgstr ""
+
+#: settings.php:43
+msgid "The owned file could not be removed."
+msgstr ""
+
+#: settings.php:45
+msgid "The target directory is unavailable."
+msgstr ""
+
+#: settings.php:47
+msgid "The owned file could not be published."
+msgstr ""
+
+#: settings.php:49
+msgid "Installed. Set WP_CACHE to true in wp-config.php to enable early reads."
+msgstr ""
+
+#. translators: public URL.
+#: settings.php:53
+#, php-format
+msgid "Warmed %s"
+msgstr ""
+
+#. translators: public URL.
+#: settings.php:57
+#, php-format
+msgid "Retry pending for %s"
+msgstr ""
+
+#. translators: public URL.
+#: settings.php:61
+#, php-format
+msgid "Fetched; cache fill unconfirmed for %s"
+msgstr ""
+
+#. translators: 1: HTTP status, 2: public URL.
+#: settings.php:65
+#, php-format
+msgid "Fetch failed (%1$d) %2$s"
+msgstr ""
+
+#. translators: HTTP status.
+#: settings.php:69
+#, php-format
+msgid "Cloudflare did not confirm the purge (HTTP %d)."
+msgstr ""
+
+#. translators: HTTP status.
+#: settings.php:73
+#, php-format
+msgid "Cloudflare request failed (HTTP %d)."
+msgstr ""
+
+#. translators: 1: cache rule error, 2: rewrite rule error.
+#: settings.php:77
+#, php-format
+msgid "Cache Rule: %1$s Campaign URL Rewrite Rule: %2$s"
+msgstr ""
+
+#. translators: cache rule error.
+#: settings.php:81
+#, php-format
+msgid "Cache Rule: %s"
+msgstr ""
+
+#. translators: rewrite rule error.
+#: settings.php:85
+#, php-format
+msgid "Campaign URL Rewrite Rule: %s"
+msgstr ""
+
+#: settings.php:96
+msgid "Share the clean page cache for recognized campaign parameters"
+msgstr ""
+
+#: settings.php:97
+msgid "Warm affected URLs after public changes"
+msgstr ""
+
+#: settings.php:97
+msgid "Include recently visited public URLs when warming"
+msgstr ""
+
+#: settings.php:98
+msgid "Optimize media on eligible pages"
+msgstr ""
+
+#: settings.php:98
+msgid "Lazy-load eligible images"
+msgstr ""
+
+#: settings.php:99
+msgid "Keep the first N eligible images eager"
+msgstr ""
+
+#: settings.php:99
+msgid "Load video metadata near the viewport"
+msgstr ""
+
+#: settings.php:100
+msgid "Lazy-load eligible iframes"
+msgstr ""
+
+#: settings.php:100
+msgid "Defer marked background images"
+msgstr ""
+
+#: settings.php:101
+msgid "Enable Cloudflare HTML headers and purge on changes"
+msgstr ""
+
+#: settings.php:101
+msgid "Manage Orchard Cloudflare cache and campaign rules"
+msgstr ""
+
+#: settings.php:102
+msgid "Apply the rule to eligible public pages across this site"
+msgstr ""
+
+#: settings.php:103
+msgid "Install the Orchard early-delivery drop-in"
+msgstr ""
+
+#: settings.php:103
+msgid "Install Apache browser-cache rules for public static assets"
+msgstr ""
+
+#: settings.php:109
+msgid "Disk lifetime in seconds (0 keeps the page until purge)"
+msgstr ""
+
+#: settings.php:110
+msgid "Cloudflare HTML lifetime in seconds"
+msgstr ""
+
+#: settings.php:111
+msgid "Public HTML browser lifetime in seconds (0 requests no-store)"
+msgstr ""
+
+#: settings.php:112
+msgid "Maximum warm requests per run"
+msgstr ""
+
+#: settings.php:112
+msgid "Image count for fixed-skip mode"
+msgstr ""
+
+#: settings.php:113
+msgid "Public CSS and JavaScript browser lifetime in seconds"
+msgstr ""
+
+#: settings.php:114
+msgid "Public images, video, audio and fonts browser lifetime in seconds"
+msgstr ""
+
+#: settings.php:120
+msgid "Campaign tags to keep at the origin (one recognized name per line)"
+msgstr ""
+
+#: settings.php:121
+msgid "Excluded path prefixes"
+msgstr ""
+
+#: settings.php:121
+msgid "Reviewed uniform public paths for early delivery (exact)"
+msgstr ""
+
+#: settings.php:122
+msgid "Public HTML paths when site-wide eligibility is off (exact)"
+msgstr ""
+
+#: settings.php:122
+msgid "Verified non-personalizing cookie names (exact)"
+msgstr ""
+
+#: settings.php:123
+msgid "Additional private cookie names or prefixes ending in *"
+msgstr ""
+
+#: settings.php:123
+msgid "Public guest token actions (orchard_public_* names)"
+msgstr ""
+
+#: settings.php:138
+msgid "Administrator access required."
+msgstr ""
+
+#: settings.php:144
+msgid "Cache operation completed. Integration and worker results appear below."
+msgstr ""
+
+#: settings.php:145
+msgid "Cloudflare CDN"
+msgstr ""
+
+#: settings.php:155
+msgid "Image loading method"
+msgstr ""
+
+#: settings.php:155
+msgid "Native browser loading"
+msgstr ""
+
+#: settings.php:155
+msgid "JavaScript source deferral with noscript fallback"
+msgstr ""
+
+#: settings.php:162
+msgid "Use one value per line. Review README.md before enabling early delivery, token refresh, server rules or Cloudflare settings. Full cache clears purge the entire Cloudflare zone when edge mode is active."
+msgstr ""
+
+#: settings.php:163
+msgid "Save settings"
+msgstr ""
+
+#: settings.php:165
+msgid "Operations"
+msgstr ""
+
+#: settings.php:166
+msgid "Clear all cached pages"
+msgstr ""
+
+#: settings.php:167
+msgid "Warm public pages now"
+msgstr ""
+
+#: settings.php:168
+msgid "Reconcile configured integrations"
+msgstr ""
+
+#: settings.php:169
+msgid "The recommended cache profile sets page lifetimes, targeted warming and image source deferral. It preserves exclusions, credentials and infrastructure opt-ins."
+msgstr ""
+
+#: settings.php:170
+msgid "Apply recommended cache profile"
+msgstr ""
+
+#: settings.php:171
+msgid "Status"
+msgstr ""
+
+#. translators: %d: number of queued requests.
+#: settings.php:175
+#, php-format
+msgid "%d queued warm request."
+msgid_plural "%d queued warm requests."
+msgstr[0] ""
+msgstr[1] ""
+
+#: settings.php:176
+msgid "Cloudflare rules —"
+msgstr ""
+
+#: settings.php:177
+msgid "Early delivery —"
+msgstr ""
+
+#: settings.php:184
+msgid "Administrator POST required."
+msgstr ""
+
+#. translators: %s: setting label.
+#: settings.php:227
+#, php-format
+msgid "Invalid value for %s"
+msgstr ""
+
+#: settings.php:235
+msgid "Set the Cloudflare zone and API token constants before enabling this integration."
+msgstr ""

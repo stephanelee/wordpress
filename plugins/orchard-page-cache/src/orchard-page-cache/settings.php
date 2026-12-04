@@ -2,40 +2,125 @@
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/cloudflare-status.php';
 
+// Stored statuses and rule ownership checks use stable English values. Translate for the current viewer.
+function orchard_page_cache_status_text( $status ) {
+	switch ( $status ) {
+		case 'Installed.':
+			return __( 'Installed.', 'orchard-page-cache' );
+		case 'Disabled.':
+			return __( 'Disabled.', 'orchard-page-cache' );
+		case 'Synchronized.':
+			return __( 'Synchronized.', 'orchard-page-cache' );
+		case 'Unmanaged.':
+			return __( 'Unmanaged.', 'orchard-page-cache' );
+		case 'No eligible paths configured.':
+			return __( 'No eligible paths configured.', 'orchard-page-cache' );
+		case 'Skipped an ineligible URL.':
+			return __( 'Skipped an ineligible URL.', 'orchard-page-cache' );
+		case 'Request failed':
+			return __( 'Request failed', 'orchard-page-cache' );
+		case 'No Cloudflare edge header':
+			return __( 'No Cloudflare edge header', 'orchard-page-cache' );
+		case 'No cache status':
+			return __( 'No cache status', 'orchard-page-cache' );
+		case 'Cloudflare credentials are missing or invalid.':
+			return __( 'Cloudflare credentials are missing or invalid.', 'orchard-page-cache' );
+		case 'Cloudflare could not be reached.':
+			return __( 'Cloudflare could not be reached.', 'orchard-page-cache' );
+		case 'Cloudflare credentials are missing.':
+			return __( 'Cloudflare credentials are missing.', 'orchard-page-cache' );
+		case 'Missing ruleset ID.':
+			return __( 'Missing ruleset ID.', 'orchard-page-cache' );
+		case 'Another active cache eligibility rule requires review. Use manual rule management for a shared ruleset.':
+			return __( 'Another active cache eligibility rule requires review. Use manual rule management for a shared ruleset.', 'orchard-page-cache' );
+		case 'The configured paths exceed the Cloudflare expression size limit.':
+			return __( 'The configured paths exceed the Cloudflare expression size limit.', 'orchard-page-cache' );
+		case 'An existing filesystem entry prevents setup.':
+			return __( 'An existing filesystem entry prevents setup.', 'orchard-page-cache' );
+		case 'An existing file belongs to another configuration. It was preserved.':
+			return __( 'An existing file belongs to another configuration. It was preserved.', 'orchard-page-cache' );
+		case 'The owned file could not be removed.':
+			return __( 'The owned file could not be removed.', 'orchard-page-cache' );
+		case 'The target directory is unavailable.':
+			return __( 'The target directory is unavailable.', 'orchard-page-cache' );
+		case 'The owned file could not be published.':
+			return __( 'The owned file could not be published.', 'orchard-page-cache' );
+		case 'Installed. Set WP_CACHE to true in wp-config.php to enable early reads.':
+			return __( 'Installed. Set WP_CACHE to true in wp-config.php to enable early reads.', 'orchard-page-cache' );
+	}
+	if ( preg_match( '~^Warmed (.+)$~D', $status, $match ) ) {
+		/* translators: public URL. */
+		return sprintf( __( 'Warmed %s', 'orchard-page-cache' ), $match[1] );
+	}
+	if ( preg_match( '~^Retry pending for (.+)$~D', $status, $match ) ) {
+		/* translators: public URL. */
+		return sprintf( __( 'Retry pending for %s', 'orchard-page-cache' ), $match[1] );
+	}
+	if ( preg_match( '~^Fetched; cache fill unconfirmed for (.+)$~D', $status, $match ) ) {
+		/* translators: public URL. */
+		return sprintf( __( 'Fetched; cache fill unconfirmed for %s', 'orchard-page-cache' ), $match[1] );
+	}
+	if ( preg_match( '~^Fetch failed \((\d+)\) (.+)$~D', $status, $match ) ) {
+		/* translators: 1: HTTP status, 2: public URL. */
+		return sprintf( __( 'Fetch failed (%1$d) %2$s', 'orchard-page-cache' ), $match[1], $match[2] );
+	}
+	if ( preg_match( '~^Cloudflare did not confirm the purge \(HTTP (\d+)\)\.$~D', $status, $match ) ) {
+		/* translators: HTTP status. */
+		return sprintf( __( 'Cloudflare did not confirm the purge (HTTP %d).', 'orchard-page-cache' ), $match[1] );
+	}
+	if ( preg_match( '~^Cloudflare request failed \(HTTP (\d+)\)\.$~D', $status, $match ) ) {
+		/* translators: HTTP status. */
+		return sprintf( __( 'Cloudflare request failed (HTTP %d).', 'orchard-page-cache' ), $match[1] );
+	}
+	if ( preg_match( '~^Cache Rule: (.+?) Campaign URL Rewrite Rule: (.+)$~D', $status, $match ) ) {
+		/* translators: 1: cache rule error, 2: rewrite rule error. */
+		return sprintf( __( 'Cache Rule: %1$s Campaign URL Rewrite Rule: %2$s', 'orchard-page-cache' ), orchard_page_cache_status_text( $match[1] ), orchard_page_cache_status_text( $match[2] ) );
+	}
+	if ( preg_match( '~^Cache Rule: (.+)$~D', $status, $match ) ) {
+		/* translators: cache rule error. */
+		return sprintf( __( 'Cache Rule: %s', 'orchard-page-cache' ), orchard_page_cache_status_text( $match[1] ) );
+	}
+	if ( preg_match( '~^Campaign URL Rewrite Rule: (.+)$~D', $status, $match ) ) {
+		/* translators: rewrite rule error. */
+		return sprintf( __( 'Campaign URL Rewrite Rule: %s', 'orchard-page-cache' ), orchard_page_cache_status_text( $match[1] ) );
+	}
+	return $status;
+}
+
 function orchard_page_cache_menu() {
-	add_options_page( 'Orchard Page Cache', 'Orchard Page Cache', 'manage_options', 'orchard-page-cache', 'orchard_page_cache_screen' );
+	add_options_page( __( 'Orchard Page Cache', 'orchard-page-cache' ), __( 'Orchard Page Cache', 'orchard-page-cache' ), 'manage_options', 'orchard-page-cache', 'orchard_page_cache_screen' );
 }
 
 function orchard_page_cache_flags() {
 	return array(
-		'campaigns' => 'Share the clean page cache for recognized campaign parameters',
-		'preload' => 'Warm affected URLs after public changes', 'recent_warm' => 'Include recently visited public URLs when warming',
-		'media' => 'Optimize media on eligible pages', 'lazy_images' => 'Lazy-load eligible images',
-		'fixed_skip' => 'Keep the first N eligible images eager', 'lazy_videos' => 'Load video metadata near the viewport',
-		'lazy_iframes' => 'Lazy-load eligible iframes', 'backgrounds' => 'Defer marked background images',
-		'edge' => 'Enable Cloudflare HTML headers and purge on changes', 'manage_rules' => 'Manage Orchard Cloudflare cache and campaign rules',
-		'all_public_routes' => 'Apply the rule to eligible public pages across this site',
-		'early' => 'Install the Orchard early-delivery drop-in', 'static_headers' => 'Install Apache browser-cache rules for public static assets',
+		'campaigns' => __( 'Share the clean page cache for recognized campaign parameters', 'orchard-page-cache' ),
+		'preload' => __( 'Warm affected URLs after public changes', 'orchard-page-cache' ), 'recent_warm' => __( 'Include recently visited public URLs when warming', 'orchard-page-cache' ),
+		'media' => __( 'Optimize media on eligible pages', 'orchard-page-cache' ), 'lazy_images' => __( 'Lazy-load eligible images', 'orchard-page-cache' ),
+		'fixed_skip' => __( 'Keep the first N eligible images eager', 'orchard-page-cache' ), 'lazy_videos' => __( 'Load video metadata near the viewport', 'orchard-page-cache' ),
+		'lazy_iframes' => __( 'Lazy-load eligible iframes', 'orchard-page-cache' ), 'backgrounds' => __( 'Defer marked background images', 'orchard-page-cache' ),
+		'edge' => __( 'Enable Cloudflare HTML headers and purge on changes', 'orchard-page-cache' ), 'manage_rules' => __( 'Manage Orchard Cloudflare cache and campaign rules', 'orchard-page-cache' ),
+		'all_public_routes' => __( 'Apply the rule to eligible public pages across this site', 'orchard-page-cache' ),
+		'early' => __( 'Install the Orchard early-delivery drop-in', 'orchard-page-cache' ), 'static_headers' => __( 'Install Apache browser-cache rules for public static assets', 'orchard-page-cache' ),
 	);
 }
 
 function orchard_page_cache_numbers() {
 	return array(
-		'ttl' => array( 'Disk lifetime in seconds (0 keeps the page until purge)', 0, 86400 ),
-		'edge_ttl' => array( 'Cloudflare HTML lifetime in seconds', 1, 31536000 ),
-		'browser_ttl' => array( 'Public HTML browser lifetime in seconds (0 requests no-store)', 0, 31536000 ),
-		'warm_batch' => array( 'Maximum warm requests per run', 1, 8 ), 'eager_images' => array( 'Image count for fixed-skip mode', 0, 50 ),
-		'static_ttl' => array( 'Public CSS and JavaScript browser lifetime in seconds', 0, 31536000 ),
-		'media_ttl' => array( 'Public images, video, audio and fonts browser lifetime in seconds', 0, 31536000 ),
+		'ttl' => array( __( 'Disk lifetime in seconds (0 keeps the page until purge)', 'orchard-page-cache' ), 0, 86400 ),
+		'edge_ttl' => array( __( 'Cloudflare HTML lifetime in seconds', 'orchard-page-cache' ), 1, 31536000 ),
+		'browser_ttl' => array( __( 'Public HTML browser lifetime in seconds (0 requests no-store)', 'orchard-page-cache' ), 0, 31536000 ),
+		'warm_batch' => array( __( 'Maximum warm requests per run', 'orchard-page-cache' ), 1, 8 ), 'eager_images' => array( __( 'Image count for fixed-skip mode', 'orchard-page-cache' ), 0, 50 ),
+		'static_ttl' => array( __( 'Public CSS and JavaScript browser lifetime in seconds', 'orchard-page-cache' ), 0, 31536000 ),
+		'media_ttl' => array( __( 'Public images, video, audio and fonts browser lifetime in seconds', 'orchard-page-cache' ), 0, 31536000 ),
 	);
 }
 
 function orchard_page_cache_text_fields() {
 	return array(
-		'excluded_campaign_tags' => 'Campaign tags to keep at the origin (one recognized name per line)',
-		'exclusions' => 'Excluded path prefixes', 'early_paths' => 'Reviewed uniform public paths for early delivery (exact)',
-		'edge_paths' => 'Public HTML paths when site-wide eligibility is off (exact)', 'cookie_names' => 'Verified non-personalizing cookie names (exact)',
-		'cookie_exclusions' => 'Additional private cookie names or prefixes ending in *', 'nonce_actions' => 'Public guest token actions (orchard_public_* names)',
+		'excluded_campaign_tags' => __( 'Campaign tags to keep at the origin (one recognized name per line)', 'orchard-page-cache' ),
+		'exclusions' => __( 'Excluded path prefixes', 'orchard-page-cache' ), 'early_paths' => __( 'Reviewed uniform public paths for early delivery (exact)', 'orchard-page-cache' ),
+		'edge_paths' => __( 'Public HTML paths when site-wide eligibility is off (exact)', 'orchard-page-cache' ), 'cookie_names' => __( 'Verified non-personalizing cookie names (exact)', 'orchard-page-cache' ),
+		'cookie_exclusions' => __( 'Additional private cookie names or prefixes ending in *', 'orchard-page-cache' ), 'nonce_actions' => __( 'Public guest token actions (orchard_public_* names)', 'orchard-page-cache' ),
 	);
 }
 
@@ -50,13 +135,14 @@ function orchard_page_cache_admin_form( $action, $label ) {
 
 function orchard_page_cache_screen() {
 	if ( ! current_user_can( 'manage_options' ) ) {
-		wp_die( 'Administrator access required.', '', array( 'response' => 403 ) );
+		wp_die( esc_html__( 'Administrator access required.', 'orchard-page-cache' ), '', array( 'response' => 403 ) );
 	}
 	$config = orchard_page_cache_settings();
 	?>
-	<div class="wrap"><h1>Orchard Page Cache</h1>
-	<?php if ( isset( $_GET['updated'] ) ) : ?><div class="notice notice-success"><p>Cache operation completed. Integration and worker results appear below.</p></div><?php endif; ?>
-	<h2>Cloudflare CDN</h2>
+	<div class="wrap"><h1><?php esc_html_e( 'Orchard Page Cache', 'orchard-page-cache' ); ?></h1>
+	<?php // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only success notice after the admin redirect. ?>
+	<?php if ( isset( $_GET['updated'] ) ) : ?><div class="notice notice-success"><p><?php esc_html_e( 'Cache operation completed. Integration and worker results appear below.', 'orchard-page-cache' ); ?></p></div><?php endif; ?>
+	<h2><?php esc_html_e( 'Cloudflare CDN', 'orchard-page-cache' ); ?></h2>
 	<?php orchard_page_cache_cdn_panel(); ?>
 	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 		<input type="hidden" name="action" value="orchard_page_cache_save">
@@ -66,34 +152,41 @@ function orchard_page_cache_screen() {
 		<tr><th scope="row"><label for="orchard-<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $spec[0] ); ?></label></th>
 		<td><input required type="number" id="orchard-<?php echo esc_attr( $key ); ?>" name="<?php echo esc_attr( $key ); ?>" min="<?php echo esc_attr( $spec[1] ); ?>" max="<?php echo esc_attr( $spec[2] ); ?>" value="<?php echo esc_attr( $config[ $key ] ); ?>"></td></tr>
 		<?php endforeach; ?>
-		<tr><th scope="row"><label for="orchard-image-mode">Image loading method</label></th><td><select name="image_mode" id="orchard-image-mode"><option value="native" <?php selected( $config['image_mode'], 'native' ); ?>>Native browser loading</option><option value="observer" <?php selected( $config['image_mode'], 'observer' ); ?>>JavaScript source deferral with noscript fallback</option></select></td></tr>
+		<tr><th scope="row"><label for="orchard-image-mode"><?php esc_html_e( 'Image loading method', 'orchard-page-cache' ); ?></label></th><td><select name="image_mode" id="orchard-image-mode"><option value="native" <?php selected( $config['image_mode'], 'native' ); ?>><?php esc_html_e( 'Native browser loading', 'orchard-page-cache' ); ?></option><option value="observer" <?php selected( $config['image_mode'], 'observer' ); ?>><?php esc_html_e( 'JavaScript source deferral with noscript fallback', 'orchard-page-cache' ); ?></option></select></td></tr>
 		<?php foreach ( orchard_page_cache_flags() as $key => $label ) : ?>
 		<tr><td colspan="2"><label><input type="checkbox" name="<?php echo esc_attr( $key ); ?>" value="1" <?php checked( $config[ $key ] ); ?>> <?php echo esc_html( $label ); ?></label></td></tr>
 		<?php endforeach; ?>
 		<?php foreach ( orchard_page_cache_text_fields() as $key => $label ) : ?>
 		<tr><th scope="row"><label for="orchard-<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $label ); ?></label></th><td><textarea id="orchard-<?php echo esc_attr( $key ); ?>" name="<?php echo esc_attr( $key ); ?>" rows="3" cols="55"><?php echo esc_textarea( $config[ $key ] ); ?></textarea></td></tr>
 		<?php endforeach; ?></tbody></table>
-		<p>Use one value per line. Review README.md before enabling early delivery, token refresh, server rules or Cloudflare settings. Full cache clears purge the entire Cloudflare zone when edge mode is active.</p>
-		<?php submit_button( 'Save settings' ); ?>
+		<p><?php esc_html_e( 'Use one value per line. Review README.md before enabling early delivery, token refresh, server rules or Cloudflare settings. Full cache clears purge the entire Cloudflare zone when edge mode is active.', 'orchard-page-cache' ); ?></p>
+		<?php submit_button( __( 'Save settings', 'orchard-page-cache' ) ); ?>
 	</form>
-	<h2>Operations</h2>
-	<?php orchard_page_cache_admin_form( 'orchard_page_cache_clear', 'Clear all cached pages' ); ?>
-	<?php orchard_page_cache_admin_form( 'orchard_page_cache_warm_now', 'Warm public pages now' ); ?>
-	<?php orchard_page_cache_admin_form( 'orchard_page_cache_sync', 'Reconcile configured integrations' ); ?>
-	<p>The recommended cache profile sets page lifetimes, targeted warming and image source deferral. It preserves exclusions, credentials and infrastructure opt-ins.</p>
-	<?php orchard_page_cache_admin_form( 'orchard_page_cache_profile', 'Apply recommended cache profile' ); ?>
-	<h2>Status</h2>
-	<p><?php echo esc_html( orchard_page_cache_job_count( 'warm' ) . ' queued warm requests. ' . get_option( 'orchard_page_cache_warm_status', '' ) ); ?></p>
-	<p>Cloudflare rules — <?php echo esc_html( get_option( 'orchard_pc_rules_status', 'Unmanaged.' ) ); ?></p>
-	<p>Early delivery — <?php echo esc_html( get_option( 'orchard_pc_early_status', 'Disabled.' ) ); ?></p>
-	<?php foreach ( (array) get_option( 'orchard_pc_static_status', array() ) as $dir => $status ) : ?><p><?php echo esc_html( $dir . ' — ' . $status ); ?></p><?php endforeach; ?>
+	<h2><?php esc_html_e( 'Operations', 'orchard-page-cache' ); ?></h2>
+	<?php orchard_page_cache_admin_form( 'orchard_page_cache_clear', __( 'Clear all cached pages', 'orchard-page-cache' ) ); ?>
+	<?php orchard_page_cache_admin_form( 'orchard_page_cache_warm_now', __( 'Warm public pages now', 'orchard-page-cache' ) ); ?>
+	<?php orchard_page_cache_admin_form( 'orchard_page_cache_sync', __( 'Reconcile configured integrations', 'orchard-page-cache' ) ); ?>
+	<p><?php esc_html_e( 'The recommended cache profile sets page lifetimes, targeted warming and image source deferral. It preserves exclusions, credentials and infrastructure opt-ins.', 'orchard-page-cache' ); ?></p>
+	<?php orchard_page_cache_admin_form( 'orchard_page_cache_profile', __( 'Apply recommended cache profile', 'orchard-page-cache' ) ); ?>
+	<h2><?php esc_html_e( 'Status', 'orchard-page-cache' ); ?></h2>
+	<?php $count = orchard_page_cache_job_count( 'warm' ); ?>
+	<p><?php echo esc_html( sprintf(
+		/* translators: %d: number of queued requests. */
+		_n( '%d queued warm request.', '%d queued warm requests.', $count, 'orchard-page-cache' ), $count ) . ' ' . orchard_page_cache_status_text( get_option( 'orchard_page_cache_warm_status', '' ) ) ); ?></p>
+	<p><?php esc_html_e( 'Cloudflare rules —', 'orchard-page-cache' ); ?> <?php echo esc_html( orchard_page_cache_status_text( get_option( 'orchard_pc_rules_status', 'Unmanaged.' ) ) ); ?></p>
+	<p><?php esc_html_e( 'Early delivery —', 'orchard-page-cache' ); ?> <?php echo esc_html( orchard_page_cache_status_text( get_option( 'orchard_pc_early_status', 'Disabled.' ) ) ); ?></p>
+	<?php foreach ( (array) get_option( 'orchard_pc_static_status', array() ) as $dir => $status ) : ?><p><?php echo esc_html( $dir . ' — ' . orchard_page_cache_status_text( $status ) ); ?></p><?php endforeach; ?>
 	</div><?php
 }
 
-function orchard_page_cache_authorize( $action ) {
-	if ( ! current_user_can( 'manage_options' ) || ( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'POST' ) {
-		wp_die( 'Administrator POST required.', '', array( 'response' => 403 ) );
+function orchard_page_cache_require_admin_post() {
+	if ( ! current_user_can( 'manage_options' ) || ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'POST' ) {
+		wp_die( esc_html__( 'Administrator POST required.', 'orchard-page-cache' ), '', array( 'response' => 403 ) );
 	}
+}
+
+function orchard_page_cache_authorize( $action ) {
+	orchard_page_cache_require_admin_post();
 	check_admin_referer( $action );
 }
 
@@ -103,15 +196,17 @@ function orchard_page_cache_admin_done() {
 }
 
 function orchard_page_cache_save() {
-	orchard_page_cache_authorize( 'orchard_page_cache_save' );
+	orchard_page_cache_require_admin_post();
+	check_admin_referer( 'orchard_page_cache_save' );
 	$config = orchard_page_cache_settings();
 	foreach ( orchard_page_cache_numbers() as $key => $spec ) {
-		$config[ $key ] = min( $spec[2], max( $spec[1], (int) ( $_POST[ $key ] ?? $config[ $key ] ) ) );
+		$config[ $key ] = min( $spec[2], max( $spec[1], intval( wp_unslash( $_POST[ $key ] ?? $config[ $key ] ) ) ) );
 	}
 	foreach ( orchard_page_cache_flags() as $key => $label ) {
 		$config[ $key ] = empty( $_POST[ $key ] ) ? 0 : 1;
 	}
 	foreach ( orchard_page_cache_text_fields() as $key => $label ) {
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Each submitted line must pass its field-specific allowlist below.
 		$value = isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ? wp_unslash( $_POST[ $key ] ) : '';
 		$lines = orchard_page_cache_lines( $value );
 		foreach ( $lines as $line ) {
@@ -127,14 +222,17 @@ function orchard_page_cache_save() {
 				$valid = preg_match( '/^orchard_public_[a-z][a-z0-9_]{0,48}$/D', $line );
 			}
 			if ( ! $valid ) {
-				wp_die( esc_html( 'Invalid value for ' . $label ), '', array( 'response' => 400 ) );
+				wp_die( esc_html( sprintf(
+					/* translators: %s: setting label. */
+					__( 'Invalid value for %s', 'orchard-page-cache' ), $label ) ), '', array( 'response' => 400 ) );
 			}
 		}
 		$config[ $key ] = implode( "\n", $lines );
 	}
-	$config['image_mode'] = ( $_POST['image_mode'] ?? 'native' ) === 'observer' ? 'observer' : 'native';
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only the literal observer selects the non-default mode.
+	$config['image_mode'] = isset( $_POST['image_mode'] ) && is_string( $_POST['image_mode'] ) && 'observer' === wp_unslash( $_POST['image_mode'] ) ? 'observer' : 'native';
 	if ( $config['edge'] && ! orchard_page_cache_credentials() ) {
-		wp_die( 'Set the Cloudflare zone and API token constants before enabling this integration.', '', array( 'response' => 400 ) );
+		wp_die( esc_html__( 'Set the Cloudflare zone and API token constants before enabling this integration.', 'orchard-page-cache' ), '', array( 'response' => 400 ) );
 	}
 	update_option( 'orchard_page_cache_settings', $config, false );
 	orchard_page_cache_admin_done();

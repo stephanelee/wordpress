@@ -6,6 +6,7 @@ function orchard_page_cache_attachment_ids( $parent_id ) {
 	if ( ! get_option( 'wp_attachment_pages_enabled' ) ) {
 		return array();
 	}
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Capture attachment IDs including non-public statuses before core reparents them.
 	return $wpdb->get_col( $wpdb->prepare(
 		"SELECT ID FROM $wpdb->posts WHERE post_parent = %d AND post_type = 'attachment'", $parent_id
 	) );
@@ -99,6 +100,7 @@ final class Orchard_Page_Changes {
 
 	private static function has_page_children( $post ) {
 		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Check for any descendant permalink affected by a parent change, across post statuses.
 		return is_post_type_hierarchical( $post->post_type ) && $wpdb->get_var( $wpdb->prepare(
 			"SELECT ID FROM $wpdb->posts WHERE post_parent = %d AND post_type = %s LIMIT 1", $post->ID, $post->post_type
 		) );

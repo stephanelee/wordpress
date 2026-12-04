@@ -34,18 +34,21 @@ function orchard_page_cache_queue( $kind, $url ) {
 function orchard_page_cache_job_count( $kind ) {
 	global $wpdb;
 	$like = $wpdb->esc_like( 'orchard_pc_' . $kind . '_' ) . '%';
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Count current queue rows by escaped prefix.
 	return (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM $wpdb->options WHERE option_name LIKE %s", $like ) );
 }
 
 function orchard_page_cache_jobs( $kind, $limit ) {
 	global $wpdb;
 	$like = $wpdb->esc_like( 'orchard_pc_' . $kind . '_' ) . '%';
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Fetch the oldest pending jobs by prefix and insertion order.
 	return $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM $wpdb->options WHERE option_name LIKE %s ORDER BY option_id LIMIT %d", $like, $limit ) );
 }
 
 function orchard_page_cache_ack( $row ) {
 	global $wpdb;
 	// Only acknowledge the exact revision sent. A concurrent content edit keeps its newer job.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Compare and delete atomically so a concurrent replacement survives.
 	$wpdb->query( $wpdb->prepare( "DELETE FROM $wpdb->options WHERE option_name=%s AND option_value=%s", $row->option_name, $row->option_value ) );
 	wp_cache_delete( $row->option_name, 'options' );
 }
@@ -54,10 +57,12 @@ function orchard_page_cache_lease( $worker, $seconds ) {
 	global $wpdb;
 	$name = 'orchard_pc_lock_' . $worker;
 	$value = ( time() + $seconds ) . ':' . wp_generate_uuid4();
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read the current lease before conditional expiry.
 	$old = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name=%s", $name ) );
 	if ( is_string( $old ) && (int) $old < time() ) {
 		orchard_page_cache_ack( (object) array( 'option_name' => $name, 'option_value' => $old ) );
 	}
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Acquire the unique lease atomically without overwriting another worker.
 	$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO $wpdb->options (option_name,option_value,autoload) VALUES (%s,%s,'no')", $name, $value ) );
 	return $inserted === 1 ? (object) array( 'option_name' => $name, 'option_value' => $value ) : false;
 }
@@ -69,6 +74,7 @@ function orchard_page_cache_retry_warm( $row, $job ) {
 		return false;
 	}
 	$job['due'] = time() + 30 * $job['attempts'];
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Retry only if the original job is still current.
 	$wpdb->query( $wpdb->prepare( "UPDATE $wpdb->options SET option_value=%s WHERE option_name=%s AND option_value=%s",
 		wp_json_encode( $job ), $row->option_name, $row->option_value ) );
 	wp_cache_delete( $row->option_name, 'options' );
@@ -126,6 +132,7 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 	}
 	foreach ( $parents as $parent ) {
 		$prefix = orchard_page_cache_child_prefix( $epoch, $parent );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read indexed dependencies by prefix at invalidation time.
 		$children = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name LIKE %s",
 			$wpdb->esc_like( $prefix ) . '%' ) );
 		foreach ( $children as $child ) {
@@ -261,6 +268,7 @@ function orchard_page_cache_warm_recent() {
 function orchard_page_cache_context_current( $context ) {
 	global $wpdb;
 	$revision = orchard_page_cache_revision_name( $context['epoch'], $context['url'] );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Compare both generation values in one consistent database read.
 	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name,option_value FROM $wpdb->options WHERE option_name IN (%s,%s)", 'orchard_page_cache_epoch', $revision ), OBJECT_K );
 	return isset( $rows['orchard_page_cache_epoch'] ) && $rows['orchard_page_cache_epoch']->option_value === $context['epoch'] &&
 		( $rows[ $revision ]->option_value ?? '' ) === $context['rev'];

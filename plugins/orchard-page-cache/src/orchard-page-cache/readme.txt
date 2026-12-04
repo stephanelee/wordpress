@@ -3,7 +3,7 @@ Tags: page cache, performance, cdn
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.14
+Stable tag: 1.2.15
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -28,6 +28,9 @@ Cloudflare HTML caching is optional and disabled by default. To enable it, confi
 3. Open Settings > Orchard Page Cache to configure warming, exclusions and optional integrations.
 
 == Changelog ==
+
+= 1.2.15 =
+* Translate plugin screens and guest forms, and remove plugin-owned options on uninstall.
 
 = 1.2.14 =
 * Add directory metadata, licensing and service disclosures.

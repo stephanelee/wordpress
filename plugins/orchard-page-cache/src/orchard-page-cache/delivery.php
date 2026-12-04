@@ -26,6 +26,7 @@ final class Orchard_Page_Delivery {
 		// Core prepares nonces for registered scripts even when it never prints those scripts.
 		// Only exempt direct calls inside those registration functions. A plugin running
 		// on a registration hook can still generate and encode its own nonce.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Determine whether core registered a nonce or the response actually generated one. Arguments are excluded.
 		$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 10 );
 		foreach ( $frames as $index => $frame ) {
 			if ( $frame['function'] === 'wp_create_nonce' ) {
@@ -71,7 +72,7 @@ final class Orchard_Page_Delivery {
 		}
 		$home = wp_parse_url( home_url( '/' ) );
 		$host = $home['host'] . ( isset( $home['port'] ) ? ':' . $home['port'] : '' );
-		if ( strtolower( $_SERVER['HTTP_HOST'] ?? '' ) !== strtolower( $host ) ||
+		if ( strtolower( orchard_page_cache_request_value( 'HTTP_HOST' ) ) !== strtolower( $host ) ||
 			( is_ssl() ? 'https' : 'http' ) !== $home['scheme'] ) {
 			return false;
 		}
@@ -90,10 +91,11 @@ final class Orchard_Page_Delivery {
 	}
 
 	private static function candidate() {
-		if ( self::$guest_nonce || ( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'GET' || ! orchard_page_cache_cookies_ok( self::$settings['cookie_names'], self::$settings['cookie_exclusions'] ) || is_user_logged_in() ||
+		if ( self::$guest_nonce || ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'GET' || ! orchard_page_cache_cookies_ok( self::$settings['cookie_names'], self::$settings['cookie_exclusions'] ) || is_user_logged_in() ||
 			( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) || is_admin() || wp_doing_ajax() || wp_doing_cron() ||
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) ||
 			is_preview() || is_search() || is_feed() || is_embed() || is_trackback() || is_404() || is_customize_preview() ||
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Any submitted form bypasses caching; no form values are processed.
 			! ( is_home() || is_front_page() || is_singular() || is_archive() ) || ! empty( $_POST ) ) {
 			return false;
 		}
@@ -108,7 +110,7 @@ final class Orchard_Page_Delivery {
 				return false;
 			}
 		}
-		$accept = $_SERVER['HTTP_ACCEPT'] ?? '*/*';
+		$accept = orchard_page_cache_request_value( 'HTTP_ACCEPT', '*/*' );
 		if ( ( isset( $_SERVER['CONTENT_LENGTH'] ) && (int) $_SERVER['CONTENT_LENGTH'] !== 0 ) ||
 			( stripos( $accept, 'text/html' ) === false && trim( $accept ) !== '*/*' ) ||
 			stripos( $accept, 'json' ) !== false || preg_match( '~text/html\s*;\s*q=0(?:\.0*)?(?:\s*[,;]|$)~i', $accept ) ) {
@@ -203,7 +205,7 @@ final class Orchard_Page_Delivery {
 			exit;
 		}
 		// Only a clean render can fill the shared entry. Themes can echo campaign values.
-		if ( ( $_SERVER['QUERY_STRING'] ?? '' ) !== '' ) {
+		if ( ( orchard_page_cache_request_value( 'QUERY_STRING' ) ) !== '' ) {
 			if ( self::$settings['preload'] && ! get_option( orchard_page_cache_job_name( 'warm', $url ) ) ) {
 				orchard_page_cache_queue( 'warm', $url );
 				orchard_page_cache_schedule( 'orchard_page_cache_warm', 1 );
@@ -228,7 +230,7 @@ final class Orchard_Page_Delivery {
 		orchard_page_cache_browser_headers( (int) self::$settings['browser_ttl'], $ttl );
 		$edge_ttl = max( 1, (int) self::$settings['edge_ttl'] );
 		$edge_ttl = $ttl ? min( $edge_ttl, $ttl ) : $edge_ttl;
-		$edge = ( $_SERVER['QUERY_STRING'] ?? '' ) === '' && self::$settings['edge'] && orchard_page_cache_credentials() && ! orchard_page_cache_edge_pending()
+		$edge = ( orchard_page_cache_request_value( 'QUERY_STRING' ) ) === '' && self::$settings['edge'] && orchard_page_cache_credentials() && ! orchard_page_cache_edge_pending()
 			&& orchard_page_cache_context_current( self::$context );
 		header( 'Cloudflare-CDN-Cache-Control: ' . ( $edge ? 'public, max-age=' . $edge_ttl : 'no-store' ) );
 	}
@@ -243,6 +245,7 @@ final class Orchard_Page_Delivery {
 			$headers = self::headers();
 			$fatal = error_get_last();
 			if ( self::$streamed || ( $fatal && in_array( $fatal['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR ), true ) ) ||
+				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A query prevents storage; no query values are processed.
 				! empty( $_GET ) || ! self::candidate() || ! self::safe_headers( $headers ) || $headers !== self::$initial ||
 				strlen( $html ) > Orchard_Page_Store::LIMIT || ! preg_match( '/<html[\s>]/i', $html ) ||
 				! orchard_page_cache_complete_html( $html ) || self::has_token( $html ) ) {

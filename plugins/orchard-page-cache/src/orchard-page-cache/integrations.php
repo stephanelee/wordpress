@@ -52,6 +52,7 @@ function orchard_page_cache_sync_early( $enabled = null ) {
 	$config = orchard_page_cache_settings();
 	$enabled = $enabled === null ? (bool) $config['early'] : (bool) $enabled;
 	$file = WP_CONTENT_DIR . '/advanced-cache.php';
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Quote the installation path as a PHP string literal in the owned drop-in.
 	$runtime = var_export( __DIR__ . '/early.php', true );
 	$code = "<?php\n// Orchard Page Cache owned drop-in, format 1.\ndefined( 'ABSPATH' ) || exit;\n";
 	$code .= "add_action( 'muplugins_loaded', static function () { if ( is_file( $runtime ) ) { require $runtime; } }, PHP_INT_MAX );\n";

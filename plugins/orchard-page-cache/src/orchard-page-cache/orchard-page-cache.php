@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orchard Page Cache
  * Description: Disk caching for public HTML, native media loading controls and optional Cloudflare integration.
- * Version: 1.2.14
+ * Version: 1.2.15
  * Requires at least: 6.5
  * Requires PHP: 7.4
  * License: GPL-3.0-or-later
@@ -36,7 +36,7 @@ function orchard_page_cache_settings() {
 
 function orchard_page_cache_activate() {
 	if ( is_multisite() ) {
-		wp_die( 'Orchard Page Cache requires a single-site installation.' );
+		wp_die( esc_html__( 'Orchard Page Cache requires a single-site installation.', 'orchard-page-cache' ) );
 	}
 	orchard_page_cache_prepare_directory();
 	$config = orchard_page_cache_settings();
@@ -71,7 +71,9 @@ function orchard_page_cache_deactivate() {
 	if ( get_option( 'orchard_pc_remote_rules' ) || get_option( 'orchard_pc_remote_campaign' ) ) {
 		$status = orchard_page_cache_sync_rules( false );
 		if ( $status !== 'Disabled.' ) {
-			wp_die( esc_html( 'Cloudflare rule removal needs attention. ' . $status . ' Restore the required Cloudflare rule permissions and retry deactivation. If the rules were removed manually, use the recovery command in README.md.' ) );
+			wp_die( esc_html( sprintf(
+				/* translators: %s: Cloudflare rule status. */
+				__( 'Cloudflare rule removal needs attention. %s Restore the required Cloudflare rule permissions and retry deactivation. If the rules were removed manually, use the recovery command in README.md.', 'orchard-page-cache' ), orchard_page_cache_status_text( $status ) ) ) );
 		}
 	}
 	remove_action( 'deactivated_plugin', 'orchard_page_cache_content_changed', 10 );

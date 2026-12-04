@@ -36,10 +36,11 @@ function orchard_page_cache_guest_nonce_field( $action, $name = '_wpnonce' ) {
 	if ( ! orchard_page_cache_guest_name( $action ) || ! is_string( $name ) || ! preg_match( '/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/D', $name ) ) {
 		return '';
 	}
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Any query selects the dynamic form.
 	if ( ! orchard_page_cache_guest_action( $action ) || ! orchard_page_cache_plain_guest() || ! empty( $_GET ) ) {
 		return wp_nonce_field( $action, $name, false, false );
 	}
-	$uri = $_SERVER['REQUEST_URI'] ?? '/';
+	$uri = orchard_page_cache_request_value( 'REQUEST_URI', '/' );
 	if ( ! orchard_page_cache_public_path( $uri, orchard_page_cache_settings()['exclusions'] ) ) {
 		return wp_nonce_field( $action, $name, false, false );
 	}
@@ -47,17 +48,19 @@ function orchard_page_cache_guest_nonce_field( $action, $name = '_wpnonce' ) {
 	return '<span data-orchard-guest="' . esc_attr( $action ) . '" data-field="' . esc_attr( base64_encode( $name ) ) .
 		'" data-endpoint="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '"><a href="' .
 		esc_url( add_query_arg( 'orchard_live_form', '1', orchard_page_cache_request_url( $uri ) ) ) .
-		'">Open the live form</a></span>';
+		'">' . esc_html__( 'Open the live form', 'orchard-page-cache' ) . '</a></span>';
 }
 
 function orchard_page_cache_guest_token() {
 	nocache_headers();
 	header( 'Cloudflare-CDN-Cache-Control: no-store' );
-	$action = $_POST['guest_action'] ?? '';
-	$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-	if ( ( $_SERVER['REQUEST_METHOD'] ?? '' ) !== 'POST' || ! orchard_page_cache_guest_action( $action ) ||
+	// This endpoint issues public guest tokens. Reject malformed names before matching the administrator's allowlist.
+	// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Public token bootstrap cannot require a prior nonce. The action is strictly allowlisted below and authenticated requests are rejected.
+	$action = isset( $_POST['guest_action'] ) && is_string( $_POST['guest_action'] ) ? wp_unslash( $_POST['guest_action'] ) : '';
+	$origin = orchard_page_cache_request_value( 'HTTP_ORIGIN' );
+	if ( ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'POST' || ! orchard_page_cache_guest_action( $action ) ||
 		! orchard_page_cache_plain_guest() || ( $origin !== '' && $origin !== orchard_page_cache_request_url( '' ) ) ) {
-		wp_send_json_error( array( 'message' => 'Guest refresh is unavailable.' ), 403 );
+		wp_send_json_error( array( 'message' => __( 'Guest refresh is unavailable.', 'orchard-page-cache' ) ), 403 );
 	}
 	wp_send_json_success( array( 'token' => wp_create_nonce( $action ) ) );
 }

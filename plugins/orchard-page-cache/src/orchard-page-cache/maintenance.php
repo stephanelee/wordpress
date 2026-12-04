@@ -112,6 +112,7 @@ function orchard_page_cache_purge_edge() {
 function orchard_page_cache_prune_metadata() {
 	global $wpdb;
 	$prefix = 'orchard_pc_v2_';
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Select obsolete metadata against the current epoch in one consistent database read.
 	$rows = $wpdb->get_results( $wpdb->prepare(
 		"SELECT meta.option_name, meta.option_value FROM $wpdb->options AS meta
 		JOIN $wpdb->options AS active_epoch ON active_epoch.option_name = %s

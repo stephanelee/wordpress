@@ -1,5 +1,10 @@
 # Orchard Page Cache changelog
 
+## 1.2.15
+
+- Make plugin screens, guest form messages and operational statuses translatable.
+- Delete Page Cache options and metadata on uninstall.
+
 ## 1.2.14
 
 - Add directory metadata, the distribution license and Cloudflare service disclosures.
