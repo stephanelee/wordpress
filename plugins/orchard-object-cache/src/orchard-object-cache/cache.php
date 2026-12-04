@@ -414,7 +414,8 @@ final class Orchard_Object_Cache {
 				$entries[ $key ] = $entry;
 			}
 			$reply = $persistent && $entries ? $this->store->run( $op, $scope, $args ) : null;
-			if ( null === $reply && $entries && ! isset( $this->volatile[ $group ] ) && in_array( $op, array( 'set', 'replace' ), true ) ) {
+			$reached = $persistent && $entries && $this->store->may_have_applied();
+			if ( null === $reply && $entries && ! isset( $this->volatile[ $group ] ) && ( 'add' !== $op || $reached ) ) {
 				$this->store->mark_unconfirmed();
 			}
 			if ( $op === 'set' ) {
@@ -560,6 +561,9 @@ final class Orchard_Object_Cache {
 			if ( $raw !== null ) {
 				$reply = $this->store->run( 'cas', $scope, array( $key, $raw, $this->encode( $entry ), $entry[1] ) );
 				if ( $reply === null ) {
+					if ( $this->store->may_have_applied() ) {
+						$this->store->mark_unconfirmed();
+					}
 					return false;
 				}
 				if ( -1 === $reply[0] ) {
