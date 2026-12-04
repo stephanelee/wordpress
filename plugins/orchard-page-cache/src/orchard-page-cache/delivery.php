@@ -45,6 +45,10 @@ final class Orchard_Page_Delivery {
 	// Once a render reads several fields of one post, depend on the post instead,
 	// so field-heavy listings stay well under the dependency limit.
 	public static function observe_meta( $value, $id, $key ) {
+		// Once the dependency limit is reached the page won't be cached, so stop counting.
+		if ( ! self::$dependencies_registered ) {
+			return $value;
+		}
 		$post = 'meta/' . $id . '/';
 		if ( isset( self::$observed[ $post ] ) ) {
 			return $value;

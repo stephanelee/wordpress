@@ -62,6 +62,11 @@ def response(script, case, uri="/"):
     return BytesParser().parsebytes(headers), body
 
 
+def wp(code):
+    return subprocess.check_output(['php', '-r', "require getenv('ORCHARD_WP') . '/wp-load.php'; " + code],
+                                   env=dict(os.environ, ORCHARD_WP=str(site)), text=True).strip()
+
+
 with tempfile.TemporaryDirectory() as work:
     script = Path(work, "index.php")
     script.write_text(bootstrap)
@@ -90,6 +95,25 @@ with tempfile.TemporaryDirectory() as work:
         '<img', '<?php for ($i = 0; $i < 600; ++$i) { get_post_meta(1, "fixture_field_$i", true); } ?><img'))
     headers, body = response(script, 'normal')
     assert headers['X-Orchard-Cache'] == 'MISS', headers
+    # A key first read after the eighth distinct key of a post is covered by the whole-post dependency.
+    # The fixture posts are separate from the page, so only the dependency can refresh it.
+    fixture = wp('echo wp_insert_post(array("post_title" => "Meta fixture", "post_status" => "publish"));')
+    other = wp('echo wp_insert_post(array("post_title" => "Other meta fixture", "post_status" => "publish"));')
+    wp(f'for ($i = 0; $i <= 10; ++$i) {{ update_post_meta({fixture}, "fixture_field_$i", "value-old"); }}')
+    Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: ACCEPT-encoding'))
+    Path(work, 'template.php').write_text(template.replace('<img', (
+        f'<?php for ($i = 0; $i < 10; ++$i) {{ get_post_meta({fixture}, "fixture_field_$i", true); }} '
+        f'echo "<p>" . esc_html(get_post_meta({fixture}, "fixture_field_10", true)) . "</p>"; ?><img')))
+    headers, body = response(script, 'normal')
+    assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>value-old</p>' in body, (headers, body[:300])
+    headers, body = response(script, 'normal')
+    assert headers['X-Orchard-Cache'] == 'HIT' and b'<p>value-old</p>' in body, (headers, body[:300])
+    wp(f'update_post_meta({other}, "fixture_field_10", "unrelated");')
+    headers, body = response(script, 'normal')
+    assert headers['X-Orchard-Cache'] == 'HIT', ('An unrelated post refreshed the page', headers)
+    wp(f'update_post_meta({fixture}, "fixture_field_10", "value-new");')
+    headers, body = response(script, 'normal')
+    assert headers['X-Orchard-Cache'] == 'MISS' and b'<p>value-new</p>' in body, (headers, body[:300])
     # Past the dependency limit the page is bypassed and says why.
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: ACCEPT-ENCODING'))
     Path(work, 'template.php').write_text(template.replace(
