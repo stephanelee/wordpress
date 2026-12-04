@@ -2,6 +2,8 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Orchard_Page_Delivery {
+	const FIELDS_BEFORE_WHOLE_POST = 8;
+	const DEPENDENCY_LIMIT          = 512;
 	const STAGING = 'private, no-store, orchard-pending';
 	private static $key = '';
 	private static $settings = array();
@@ -12,6 +14,8 @@ final class Orchard_Page_Delivery {
 	private static $dependencies_registered = true;
 
 	private static $observed = array();
+	private static $post_keys = array();
+	private static $dependency_limit = false;
 	private static $tracking_render = false;
 	private static $meta_serial;
 
@@ -26,8 +30,9 @@ final class Orchard_Page_Delivery {
 		if ( isset( self::$observed[ $name ] ) || ! self::$dependencies_registered ) {
 			return;
 		}
-		if ( count( self::$observed ) >= 512 ) {
+		if ( count( self::$observed ) >= self::DEPENDENCY_LIMIT ) {
 			self::$dependencies_registered = false;
+			self::$dependency_limit = true;
 			return;
 		}
 		self::$observed[ $name ] = true;
@@ -39,7 +44,22 @@ final class Orchard_Page_Delivery {
 	}
 
 	public static function observe_meta( $value, $id, $key ) {
-		self::dependency( 'meta/' . $id . '/' . strtolower( $key ) );
+		if ( ! self::$dependencies_registered ) {
+			return $value;
+		}
+		$post = 'meta/' . $id . '/';
+		if ( isset( self::$observed[ $post ] ) ) {
+			return $value;
+		}
+		$name = $post . strtolower( (string) $key );
+		if ( ! isset( self::$observed[ $name ] ) ) {
+			self::$post_keys[ $id ] = ( self::$post_keys[ $id ] ?? 0 ) + 1;
+			if ( self::$post_keys[ $id ] > self::FIELDS_BEFORE_WHOLE_POST ) {
+				self::dependency( $post );
+				return $value;
+			}
+		}
+		self::dependency( $name );
 		return $value;
 	}
 
@@ -325,6 +345,8 @@ final class Orchard_Page_Delivery {
 			header( 'X-Orchard-Cache: BYPASS' );
 			if ( $token || self::$guest_nonce ) {
 				header( 'X-Orchard-Bypass: token' );
+			} elseif ( self::$dependency_limit ) {
+				header( 'X-Orchard-Bypass: dependencies' );
 			}
 		}
 	}
