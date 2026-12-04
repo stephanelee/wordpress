@@ -522,6 +522,33 @@ $check(false, $found);
 $check(true, $reader->add('lock', 1, $group, 60));
 $check(false, $a->add('lock', 2, $group, 60));
 $check(1, $a->get('lock', $group, true));
+$active_cache = Plugin::active();
+$calls_before_status = $active_cache->metrics()['redis_calls'];
+$check('', Plugin::current_issue());
+$check('Connected', Plugin::current_status());
+$check($calls_before_status, $active_cache->metrics()['redis_calls']);
+$dashboard_status = static function () {
+    ob_start();
+    orchard_object_cache_dashboard_status();
+    return ob_get_clean();
+};
+$check(true, str_contains($dashboard_status(), 'Connected'));
+$untried_cache = $client($prefix . '-untried');
+$GLOBALS['wp_object_cache'] = $untried_cache;
+try {
+    $check('', Plugin::current_issue());
+    $check('Not contacted yet on this page load', Plugin::current_status());
+    $check(0, $untried_cache->metrics()['redis_calls']);
+    $untried_markup = $dashboard_status();
+    $check(true, str_contains($untried_markup, 'Not contacted yet on this page load'));
+    $check(false, str_contains($untried_markup, 'Connected'));
+    $GLOBALS['wp_object_cache'] = new Cache(new Store(['host' => '127.0.0.1', 'port' => 1, 'timeout' => 0.1, 'tls' => false] + $config, $prefix . '-unreachable-status'), true, 1);
+    $GLOBALS['wp_object_cache']->get('anything', 'status', true);
+    $check(true, Plugin::current_status() !== '' && Plugin::current_status() === Plugin::current_issue());
+    $check(false, str_contains($dashboard_status(), 'Connected'));
+} finally {
+    $GLOBALS['wp_object_cache'] = $active_cache;
+}
 $script_failure = static function (string $redis_error): string {
     return (static function () use ($redis_error) { return self::script_failure_message($redis_error); })->bindTo(null, Store::class)();
 };

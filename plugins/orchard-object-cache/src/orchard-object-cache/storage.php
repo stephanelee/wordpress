@@ -45,6 +45,13 @@ final class Orchard_Object_Store {
 	}
 
 	// A WP-CLI uninstall may continue with the drop-in already loaded in this process.
+	public function state(): string {
+		if ( '' !== $this->error ) {
+			return 'failed';
+		}
+		return $this->redis ? 'connected' : 'untried';
+	}
+
 	public function disconnect_for_uninstall(): void {
 		$this->error = 'Redis caching has been deactivated.';
 		$this->recovery_option = null;
