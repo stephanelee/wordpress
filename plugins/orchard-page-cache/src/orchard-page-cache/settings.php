@@ -146,6 +146,7 @@ function orchard_page_cache_screen() {
 	$config = orchard_page_cache_settings();
 	?>
 	<div class="wrap"><h1><?php esc_html_e( 'Orchard Page Cache', 'orchard-page-cache' ); ?></h1>
+	<p><a href="<?php echo esc_url( plugins_url( 'docs/settings.md', __FILE__ ) ); ?>"><?php esc_html_e( 'Orchard Page Cache settings guide', 'orchard-page-cache' ); ?></a></p>
 	<?php // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only success notice after the admin redirect. ?>
 	<?php if ( isset( $_GET['updated'] ) ) : ?><div class="notice notice-success"><p><?php esc_html_e( 'Cache operation completed. Integration and worker results appear below.', 'orchard-page-cache' ); ?></p></div><?php endif; ?>
 	<h2><?php esc_html_e( 'Cloudflare CDN', 'orchard-page-cache' ); ?></h2>

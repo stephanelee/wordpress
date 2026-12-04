@@ -1,6 +1,6 @@
 # Orchard Page Cache operations guide
 
-[Installation](../readme.txt)
+[Settings guide](settings.md) · [Installation](../readme.txt)
 
 ## Verify the cache
 
