@@ -30,7 +30,7 @@
 				ready = true;
 				link.hidden = true;
 			} catch {
-				// The live form link stays usable if refresh fails.
+				// Keep the live link when refresh fails.
 			}
 		}
 		refresh();
