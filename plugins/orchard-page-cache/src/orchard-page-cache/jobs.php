@@ -215,8 +215,8 @@ function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_
 	$settings = orchard_page_cache_settings();
 	$epoch = get_option( 'orchard_page_cache_epoch' );
 	$affected = orchard_page_cache_related_pages( $urls, $epoch, $page_list_changed, $dependencies );
-	if ( ! $affected && ! $recent && $urls === $warm ) {
-		// An unobserved metadata write has no page to purge or warm.
+	$no_page_read_the_change = ! $affected && ! $recent && $urls === $warm;
+	if ( $no_page_read_the_change ) {
 		return;
 	}
 	foreach ( $affected as $url ) {

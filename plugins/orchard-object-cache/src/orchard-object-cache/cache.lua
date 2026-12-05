@@ -29,9 +29,9 @@ end
 
 if op == 'flush' then
     if ARGV[4] then
-        -- An unstarted full scan will see everything this flush retires.
         local tail = redis.call('LRANGE', root .. ':pending-sweeps', -1, -1)[1]
-        if tail and tail:sub(1, 1) == '|' and not redis.call('HGET', root .. ':sweep-progress', tail) then
+        local unstarted_full_scan = tail and tail:sub(1, 1) == '|' and not redis.call('HGET', root .. ':sweep-progress', tail)
+        if unstarted_full_scan then
             redis.call('EXPIRE', root .. ':pending-sweeps', 86400)
             return {redis.call('UNLINK', root)}
         end

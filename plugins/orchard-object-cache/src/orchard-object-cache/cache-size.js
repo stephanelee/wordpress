@@ -14,7 +14,6 @@
 		output.textContent = __( 'Measuring…', 'orchard-object-cache' );
 		output.title = '';
 		try {
-			// One bounded server batch per click, even on a large shared database.
 			const body = new URLSearchParams({
 				action: 'orchard_object_cache_size',
 				_ajax_nonce: output.dataset.nonce,

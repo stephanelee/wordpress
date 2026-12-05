@@ -18,7 +18,7 @@ curl -sS -A "$ua" -D - -o /dev/null -H 'Cookie: test=1' "$page_url"
 
 ## Storage and invalidation
 
-The default disk lifetime of **0** keeps valid pages until a relevant change or manual purge. Set a lifetime of 1 to 86,400 seconds for automatic expiry. Upgrades preserve the configured lifetime. Use **Clear all cached pages** after editing template files directly. Media optimization is enabled by default.
+The default disk lifetime of **86,400** seconds (1 day) refreshes pages at least daily, even when a change happens somewhere the plugin can't see. A lifetime of **0** keeps valid pages until a relevant change or manual purge. Upgrades preserve the configured lifetime, and **Apply recommended cache profile** sets it to 1 day. Use **Clear all cached pages** after editing template files directly. Media optimization is enabled by default.
 
 Orchard prepares `WP_CONTENT_DIR/orchard-page-cache/<site>/disk_cache/` on activation and again when a cache write needs it. For a site whose home URL is `https://www.example.com/`, the directory is `wp-content/orchard-page-cache/www.example.com/disk_cache/`. The site name comes from the configured home URL. A nonstandard port adds `@<port>`, and a home URL in a subdirectory adds `+` and the first 24 hexadecimal characters of the directory path's SHA-256 digest. IPv6 addresses and very long site names use filesystem-safe identifiers.
 
@@ -89,7 +89,7 @@ In **Settings → Orchard Page Cache**, click **Apply recommended cache profile*
 
 | Setting | Profile |
 | --- | --- |
-| Disk page lifetime | 0, until purge |
+| Disk page lifetime | 86,400 seconds (1 day) |
 | Cloudflare HTML / browser HTML | 31,536,000 / 60 seconds |
 | Public CSS and JS / media | 2,592,000 / 31,536,000 seconds |
 | Warming | Affected pages and recent public URLs |
@@ -197,7 +197,7 @@ Anonymous GET requests can send a browser HTML Accept header or the exact wildca
 
 The manager reuses its public rule on subsequent saves. On reconciliation, it updates the earlier managed public rule before retiring its legacy bypass rule. It reports a conflict if another active Cache Rule also enables eligibility. Sites with externally managed rules can keep automatic management disabled. Existing saved settings retain their management and path preferences.
 
-**Origin policy and failures.** Verified public pages request `Cache-Control: private, max-age=60` by default. This permits a short browser copy and directs general shared proxies to keep the HTML private. Bypasses request no-store. Browser-cacheable HTML varies by Cookie and Authorization so a login or cart change prompts a fresh lookup. A purge cannot recall an already delivered browser copy. All intermediary caches must respect these directives and preserve cookie and authorization headers. With edge mode enabled it emits `Cloudflare-CDN-Cache-Control: public, max-age=N` only after qualifying and successfully storing a page, or when serving a valid entry. Cloudflare gets its configured HTML TTL (31,536,000 seconds by default). A positive disk TTL caps both browser and edge freshness at the remaining disk lifetime. All other pages default to edge no-store. Cloudflare consumes its dedicated header before sending the response downstream. [Cloudflare header precedence](https://developers.cloudflare.com/cache/concepts/cdn-cache-control/).
+**Origin policy and failures.** Verified public pages request `Cache-Control: private, max-age=60` by default. This permits a short browser copy and directs general shared proxies to keep the HTML private. Bypasses request no-store. Browser-cacheable HTML varies by Cookie and Authorization so a login or cart change prompts a fresh lookup. A purge cannot recall an already delivered browser copy. All intermediary caches must respect these directives and preserve cookie and authorization headers. With edge mode enabled it emits `Cloudflare-CDN-Cache-Control: public, max-age=N` only after qualifying and successfully storing a page, or when serving a valid entry. Cloudflare gets its configured HTML TTL (31,536,000 seconds by default), capped at the remaining disk lifetime. With the default 1-day disk TTL, edge copies last at most a day. A disk TTL of 0 leaves the configured HTML TTL in place. All other pages default to edge no-store. Cloudflare consumes its dedicated header before sending the response downstream. [Cloudflare header precedence](https://developers.cloudflare.com/cache/concepts/cdn-cache-control/).
 
 Invalidation records a pending purge before the network call. After an edit the plugin attempts one purge at request shutdown, checks both the HTTP status and Cloudflare's success flag, and retains failed work. WP-Cron retries with increasing delays up to one hour. While a purge is pending, new origin responses request edge no-store. Already-cached public pages can remain at the edge until the purge succeeds or their TTL expires. Configure a system runner for WordPress cron if normal WP-Cron is disabled. After fixing credentials, check **Settings → Orchard Page Cache** for the pending status and last error. [Cloudflare purge API](https://developers.cloudflare.com/api/resources/cache/methods/purge/).
 
