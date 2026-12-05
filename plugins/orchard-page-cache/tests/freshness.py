@@ -48,6 +48,8 @@ if (is_page((int)getenv('ORCHARD_LIST_ID'))) {
     echo esc_html(get_term_meta((int)get_option('default_category'), 'fixture_color', true));
     echo esc_html(get_comment_meta((int)getenv('ORCHARD_COMMENT'), 'fixture_rating', true));
     echo esc_html(get_user_meta((int)getenv('ORCHARD_USER'), 'fixture_avatar', true));
+    echo esc_html(get_user_meta((int)getenv('ORCHARD_USER'), 'directory-settings', true));
+    echo esc_html(get_user_meta((int)getenv('ORCHARD_USER'))['dismissed_wp_pointers'][0] ?? '');
     echo esc_html(get_post_meta((int)getenv('ORCHARD_OTHER_ID'), 'fixture_price', true)); echo do_blocks(get_post_field('post_content', get_queried_object_id())); }
 ?>
 </body></html>"""
@@ -257,7 +259,8 @@ def run_mode(work, mode):
         finally:
             wp(f"wp_delete_term({term}, 'category');")
         for kind, target, key in (('term', "(int)get_option('default_category')", 'fixture_color'),
-                                  ('comment', comment, 'fixture_rating'), ('user', user, 'fixture_avatar')):
+                                  ('comment', comment, 'fixture_rating'), ('user', user, 'fixture_avatar'),
+                                  ('user', user, 'directory-settings'), ('user', user, 'dismissed_wp_pointers')):
             for operation, value in (('add', 'Initial'), ('update', 'Edited'), ('delete', '')):
                 marker = value + key
                 args = f"{target}, '{key}'" + (f", '{marker}'" if value else "")
