@@ -673,4 +673,12 @@ foreach ( $retained as $name ) {
 	delete_option( $name );
 }
 
+$saved_settings = get_option( 'orchard_page_cache_settings', false );
+delete_option( 'orchard_page_cache_settings' );
+orchard_test_expect( DAY_IN_SECONDS === orchard_page_cache_settings()['ttl'], 'Fresh installs keep pages without a lifetime' );
+update_option( 'orchard_page_cache_settings', array( 'ttl' => 0 ), true );
+orchard_page_cache_apply_profile();
+orchard_test_expect( DAY_IN_SECONDS === orchard_page_cache_settings()['ttl'], 'The recommended profile keeps pages without a lifetime' );
+false === $saved_settings ? delete_option( 'orchard_page_cache_settings' ) : update_option( 'orchard_page_cache_settings', $saved_settings, true );
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

@@ -271,7 +271,7 @@ function orchard_page_cache_sync() {
 
 function orchard_page_cache_apply_profile() {
 	$config = array_replace( orchard_page_cache_settings(), array(
-		'ttl' => 0, 'browser_ttl' => 60, 'edge_ttl' => 31536000, 'static_ttl' => 2592000, 'media_ttl' => 31536000,
+		'ttl' => DAY_IN_SECONDS, 'browser_ttl' => 60, 'edge_ttl' => 31536000, 'static_ttl' => 2592000, 'media_ttl' => 31536000,
 		'campaigns' => 1, 'preload' => 1, 'recent_warm' => 1, 'media' => 1, 'lazy_images' => 1, 'image_mode' => 'observer',
 		'fixed_skip' => 1, 'eager_images' => 2, 'lazy_videos' => 0, 'lazy_iframes' => 0, 'backgrounds' => 0, 'nonce_actions' => '',
 	) );
