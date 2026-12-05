@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.3'
@@ -24,6 +26,22 @@ jobs:
           coverage: none
       - run: composer install --no-interaction --prefer-dist
       - run: composer lint
+      - name: Verify release candidate and show the staging download
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')
+        env:
+          BRANCH: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ ! $BRANCH =~ ^release/(orchard-object-cache|orchard-page-cache)/([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then exit 1; fi
+          plugin=${BASH_REMATCH[1]}
+          version=${BASH_REMATCH[2]}
+          asset="plugins/$plugin/releases/$plugin-$version.zip"
+          python3 .github/scripts/plugin-release.py verify "$plugin" "$version" --base "$BASE_SHA"
+          candidate_blob=$(git rev-parse "$HEAD_SHA:$asset")
+          test "$candidate_blob" = "$(git hash-object "$asset")"
+          echo "[Download the candidate ZIP]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/raw/$HEAD_SHA/$asset)" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum "$asset" >> "$GITHUB_STEP_SUMMARY"
       - name: Test on-demand Redis size measurement
         run: node --test plugins/orchard-object-cache/tests/cache-size.test.js
       - name: Test the Redis Lua script
@@ -72,8 +90,12 @@ jobs:
       WP_VERSION: ${{ matrix.wordpress || '7.1.5' }}
       PHP_SERIES: ${{ matrix.php }}
       ORCHARD_TEST_SITE: disposable
+      RELEASE_BRANCH: ${{ github.head_ref }}
+      RELEASE_BASE: ${{ github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ matrix.php }}
@@ -92,6 +114,21 @@ jobs:
           mkdir -p "$RUNNER_TEMP/orchard-bin"
           ln -s "/usr/bin/php-cgi$PHP_SERIES" "$RUNNER_TEMP/orchard-bin/php-cgi"
           echo "$RUNNER_TEMP/orchard-bin" >> "$GITHUB_PATH"
+      - name: Rehearse changes to release tooling on this disposable runner
+        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')
+        run: |
+          if git diff --quiet "$RELEASE_BASE" HEAD -- .github/scripts/install-test-site.sh .github/scripts/plugin-release.py .github/scripts/publish-release.sh .github/workflows/plugin-release.yml .github/workflows/plugin-checks.yml; then
+            exit 0
+          fi
+          version=$(sed -n 's/^Stable tag: //p' "plugins/$PLUGIN/src/$PLUGIN/readme.txt" | awk -F. '{print $1 "." $2 "." ($3+1)}')
+          echo '* Disposable upgrade fixture.' > "$RUNNER_TEMP/notes.txt"
+          python3 .github/scripts/plugin-release.py prepare "$PLUGIN" "$version" --notes-file "$RUNNER_TEMP/notes.txt"
+          echo "RELEASE_BRANCH=release/$PLUGIN/$version" >> "$GITHUB_ENV"
+      - name: Upgrade the previous release using the candidate ZIP
+        if: startsWith(env.RELEASE_BRANCH, format('release/{0}/', matrix.plugin))
+        env:
+          DB_PORT: ${{ job.services.database.ports[3306] }}
+        run: bash .github/scripts/install-test-site.sh upgrade
       - name: Install disposable WordPress and activate plugin
         env:
           DB_PORT: ${{ job.services.database.ports[3306] }}

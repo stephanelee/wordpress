@@ -38,4 +38,8 @@ Pull requests to `main` and pushes to `main` run the **Orchard plugin checks** w
 
 The workflow installs each plugin from source on a disposable WordPress 7.1.5 site with MariaDB. It runs both plugins on PHP 8.3 and 8.6, Orchard Page Cache on PHP 7.4, and Orchard Object Cache on PHP 8.0. The PHP 8.3 jobs also run the official WordPress Plugin Check directory checks. The Object Cache suite uses a dedicated Redis 7.4 server to test failure and recovery. The Page Cache suite uses PHP CGI for delivery tests and simulates Cloudflare responses.
 
-Run `composer install` and `composer lint` from the repository root to use the same WordPress coding rules locally. To run the standalone Lua checks, run `lua5.1 tests/lua.lua` from `plugins/orchard-object-cache`. Release ZIPs are created manually.
+Run `composer install` and `composer lint` from the repository root to use the same WordPress coding rules locally. To run the standalone Lua checks, run `lua5.1 tests/lua.lua` from `plugins/orchard-object-cache`.
+
+## Plugin releases
+
+Merge ordinary PRs to `main` without bumping plugin versions. When a plugin is ready to ship, prepare a release PR, test its installable ZIP on staging, and merge to publish that same ZIP to GitHub Releases. [Release workflow and staging checklist](RELEASING.md)
