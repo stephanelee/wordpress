@@ -236,11 +236,24 @@ $term_serial = get_option( 'orchard_pc_meta_serial_term' );
 $user_serial = get_option( 'orchard_pc_meta_serial_user' );
 $term_revision = orchard_page_cache_revision( $term_reader );
 $list_epoch = orchard_test_epoch();
+$token_reader = home_url( '/session-reader/' );
+$profile_reader = home_url( '/profile-reader/' );
+orchard_page_cache_register_dependency( $list_epoch, 'user/meta/' . $customer . '/session_tokens', $token_reader );
+orchard_page_cache_register_dependency( $list_epoch, 'user/meta/' . $customer . '/', $profile_reader );
+$token_revision = orchard_page_cache_revision( $token_reader );
+$profile_revision = orchard_page_cache_revision( $profile_reader );
 update_term_meta( $cat['term_id'], 'product_count_product_cat', 7 );
 update_user_meta( $customer, 'session_tokens', array( wp_generate_uuid4() => array() ) );
+orchard_test_expect( orchard_page_cache_revision( $term_reader ) === $term_revision && orchard_page_cache_revision( $profile_reader ) === $profile_revision &&
+	orchard_test_epoch() === $list_epoch, 'Private term or user metadata refreshed pages beyond its explicit readers' );
+orchard_test_expect( orchard_page_cache_revision( $token_reader ) !== $token_revision && get_option( 'orchard_pc_meta_serial_user' ) !== $user_serial,
+	'Private user metadata left its explicit reader stale' );
+$user_serial = get_option( 'orchard_pc_meta_serial_user' );
+update_user_meta( $customer, 'directory-settings', wp_generate_uuid4() );
+orchard_test_expect( orchard_page_cache_revision( $profile_reader ) !== $profile_revision, 'A plugin settings field was treated as private' );
 delete_metadata( 'user', 0, 'session_tokens', '', true );
-orchard_test_expect( get_option( 'orchard_pc_meta_serial_term' ) === $term_serial && get_option( 'orchard_pc_meta_serial_user' ) === $user_serial &&
-	orchard_page_cache_revision( $term_reader ) === $term_revision && orchard_test_epoch() === $list_epoch, 'Private term or user metadata refreshed public pages' );
+orchard_test_expect( orchard_test_epoch() !== $list_epoch, 'Deleting a private key across all users left its readers stale' );
+$user_serial = get_option( 'orchard_pc_meta_serial_user' );
 update_user_meta( $customer, 'nickname', wp_generate_uuid4() );
 orchard_test_expect( get_option( 'orchard_pc_meta_serial_user' ) !== $user_serial && get_option( 'orchard_pc_meta_serial' ) === $post_serial,
 	'User metadata rotated the post metadata serial' );

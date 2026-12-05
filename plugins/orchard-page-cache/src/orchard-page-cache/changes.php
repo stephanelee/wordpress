@@ -284,15 +284,13 @@ function orchard_page_cache_rotate_meta_serial( $type ) {
 }
 
 function orchard_page_cache_private_meta_key( $type, $key ) {
-	$key = strtolower( (string) $key );
-	if ( 'term' === $type ) {
-		return 0 === strpos( $key, 'product_count_' );
-	}
-	if ( 'user' === $type ) {
-		return in_array( $key, array( 'session_tokens', 'wc_last_active', 'last_update', 'dismissed_wp_pointers', 'community-events-location' ), true ) ||
-			0 === strpos( $key, '_woocommerce_persistent_cart' ) || '-settings' === substr( $key, -9 ) || '-settings-time' === substr( $key, -14 );
-	}
-	return false;
+	global $wpdb;
+	$keys = array(
+		'term' => array( 'product_count_product_cat', 'product_count_product_tag' ),
+		'user' => array( 'session_tokens', 'dismissed_wp_pointers', 'community-events-location', $wpdb->get_blog_prefix() . 'user-settings',
+			$wpdb->get_blog_prefix() . 'user-settings-time', 'wc_last_active', '_woocommerce_persistent_cart_' . get_current_blog_id() ),
+	);
+	return in_array( strtolower( (string) $key ), array_map( 'strtolower', $keys[ $type ] ?? array() ), true );
 }
 
 function orchard_page_cache_public_meta_object( $type, $id ) {
@@ -304,15 +302,23 @@ function orchard_page_cache_public_meta_object( $type, $id ) {
 }
 
 function orchard_page_cache_object_meta_changed( $type, $id, $key ) {
-	$invalidate = ! orchard_page_cache_private_meta_key( $type, $key ) && ( ! $id || orchard_page_cache_public_meta_object( $type, $id ) );
-	if ( ! apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id, $type ) ) {
+	if ( ! apply_filters( 'orchard_page_cache_meta_invalidates', true, $key, $id, $type ) ) {
 		return;
 	}
 	if ( ! $id ) {
 		orchard_page_cache_content_changed();
-		return;
+	} elseif ( orchard_page_cache_private_meta_key( $type, $key ) || ! orchard_page_cache_public_meta_object( $type, $id ) ) {
+		orchard_page_cache_key_readers_changed( $type, $id, $key );
+	} else {
+		orchard_page_cache_related_meta( $type, $id, $key );
 	}
-	orchard_page_cache_related_meta( $type, $id, $key );
+}
+
+function orchard_page_cache_key_readers_changed( $type, $id, $key ) {
+	$prefix = orchard_page_cache_meta_prefix( $type );
+	$key = strtolower( $key );
+	orchard_page_cache_rotate_meta_serial( $type );
+	orchard_page_cache_invalidate_urls( array(), array(), false, array( $prefix . 'meta/' . $id . '/' . $key, $prefix . 'meta-query/' . $key ), false );
 }
 
 function orchard_page_cache_related_meta( $type, $id, $key ) {
