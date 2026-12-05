@@ -365,6 +365,11 @@ try {
 	wp_delete_file( $uploads['basedir'] . '/' . $generated );
 }
 orchard_test_expect( $tokens->invoke( null, '<p>Ready</p><!-- guest 9f86d081e4 -->' ), 'A nonce-shaped value in a comment was shared' );
+foreach ( array( '<input type="hidden" name="check" value="4821937465">', '<script>var check = "4821937465";</script>', '<div data-check="4821937465"></div>' ) as $fragment ) {
+	orchard_test_expect( $tokens->invoke( null, $fragment ), 'A decimal token in an unlabelled context was shared' );
+}
+orchard_test_expect( ! $tokens->invoke( null, '<script type="application/ld+json">{"faxNumber":"4165551235","phone":"4165551236","time":1733312345}</script><p data-phone="4165551234" data-time="1733312345">Hours</p>' ),
+	'Published phone numbers or times blocked caching' );
 orchard_test_expect( ! orchard_page_cache_public_path( '/shop/checkout/', '' ) && orchard_page_cache_public_path( '/contact/', '' ), 'Origin route protection changed' );
 $rules = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array( 'all_public_routes' => 1 ) ) );
 orchard_test_expect( strpos( $rules['public']['expression'], '/contact' ) !== false, 'Missing additional Cloudflare contact exclusion' );

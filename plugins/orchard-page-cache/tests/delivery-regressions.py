@@ -104,7 +104,11 @@ with tempfile.TemporaryDirectory() as work:
         ('<script type="application/ld+json">{"telephone":"4165551234","ts":1733312345}</script><p data-timestamp="1733312345">Published</p>', 'MISS'),
         ('<?php echo wp_create_nonce("fixture"); ?>', 'BYPASS'),
         ('<p>Call 4165551234</p><a href="tel:4165551234">Call</a>', 'MISS'),
+        ('<script type="application/ld+json">{"faxNumber":"4165551235","phone":"4165551236","time":1733312345,"created":1733312346}</script>'
+         '<p data-time="1733312345" data-phone="4165551234">Published</p>', 'MISS'),
+        ('<?php echo get_transient("orchard_fragment"); ?>', 'BYPASS'),
     ]
+    wp("set_transient('orchard_fragment', '<form><input type=\"hidden\" name=\"check\" value=\"4821937465\"></form>', 600);")
     for snippet, state in fixtures:
         wp("orchard_page_cache_content_changed();")
         Path(work, 'template.php').write_text(template.replace('<img', snippet + '<img'))

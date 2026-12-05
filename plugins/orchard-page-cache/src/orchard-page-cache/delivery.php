@@ -5,6 +5,9 @@ final class Orchard_Page_Delivery {
 	const FIELDS_BEFORE_WHOLE_OBJECT = 8;
 	const DEPENDENCY_LIMIT          = 512;
 	const STAGING = 'private, no-store, orchard-pending';
+	const HEX_TOKEN_WITH_LETTER = '/(?<![a-zA-Z0-9])(?=[0-9]{0,9}[a-f])[a-f0-9]{10}(?![a-zA-Z0-9])/';
+	const PUBLISHED_NUMBER_FIELDS = 'telephone|faxNumber|phone|timestamp|ts|time|created|modified';
+	const PUBLISHED_NUMBER_ATTRIBUTES = array( 'data-timestamp', 'data-ts', 'data-time', 'data-created', 'data-modified', 'data-telephone', 'data-phone' );
 	private static $key = '';
 	private static $settings = array();
 	private static $context = array();
@@ -445,15 +448,12 @@ final class Orchard_Page_Delivery {
 		$tags = new WP_HTML_Tag_Processor( $html );
 		while ( $tags->next_token() ) {
 			if ( '#text' === $tags->get_token_type() ) {
-				// A bare decimal number in visible text is commonly a phone or order number.
-				if ( preg_match( '/(?<![a-zA-Z0-9])(?=[0-9]{0,9}[a-f])[a-f0-9]{10}(?![a-zA-Z0-9])/', $tags->get_modifiable_text() ) ) {
+				if ( preg_match( self::HEX_TOKEN_WITH_LETTER, $tags->get_modifiable_text() ) ) {
 					return true;
 				}
 				continue;
 			}
-			// Structured telephone numbers and timestamps are common in JSON-LD and published markup.
-			$text = preg_replace( '/(["\'](?:telephone|timestamp|ts)["\']\s*:\s*["\']?)[0-9]{10}(?![a-zA-Z0-9])/i', '$1', $tags->get_modifiable_text() );
-			if ( preg_match( $token, $text ) ) {
+			if ( preg_match( $token, self::without_published_numbers( $tags->get_modifiable_text() ) ) ) {
 				return true;
 			}
 			foreach ( $tags->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
@@ -461,7 +461,7 @@ final class Orchard_Page_Delivery {
 				if ( ! is_string( $value ) || ! preg_match( $token, $value ) ) {
 					continue;
 				}
-				if ( in_array( $name, array( 'data-timestamp', 'data-ts', 'data-telephone' ), true ) && preg_match( '/^[0-9]{10}$/D', $value ) ) {
+				if ( in_array( $name, self::PUBLISHED_NUMBER_ATTRIBUTES, true ) && preg_match( '/^[0-9]{10}$/D', $value ) ) {
 					continue;
 				}
 				if ( 'A' === $tags->get_tag() && 'href' === $name && preg_match( '/^tel:\+?[0-9]{10}$/iD', $value ) ) {
@@ -476,6 +476,10 @@ final class Orchard_Page_Delivery {
 			}
 		}
 		return $tags->paused_at_incomplete_token();
+	}
+
+	private static function without_published_numbers( $text ) {
+		return preg_replace( '/(["\'](?:' . self::PUBLISHED_NUMBER_FIELDS . ')["\']\s*:\s*["\']?)[0-9]{10}(?![a-zA-Z0-9])/i', '$1', $text );
 	}
 
 	private static function without_asset_timestamp( $url ) {
