@@ -1,6 +1,7 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/cloudflare-status.php';
+require_once __DIR__ . '/guide.php';
 
 // Stored statuses and rule ownership checks use stable English values. Translate for the current viewer.
 function orchard_page_cache_status_text( $status ) {
@@ -95,6 +96,7 @@ function orchard_page_cache_status_text( $status ) {
 
 function orchard_page_cache_menu() {
 	add_options_page( __( 'Orchard Page Cache', 'orchard-page-cache' ), __( 'Orchard Page Cache', 'orchard-page-cache' ), 'manage_options', 'orchard-page-cache', 'orchard_page_cache_screen' );
+	orchard_page_cache_guide_menu();
 }
 
 function orchard_page_cache_flags() {
@@ -146,7 +148,8 @@ function orchard_page_cache_screen() {
 	$config = orchard_page_cache_settings();
 	?>
 	<div class="wrap"><h1><?php esc_html_e( 'Orchard Page Cache', 'orchard-page-cache' ); ?></h1>
-	<p><a href="<?php echo esc_url( plugins_url( 'docs/settings.md', __FILE__ ) ); ?>"><?php esc_html_e( 'Orchard Page Cache settings guide', 'orchard-page-cache' ); ?></a></p>
+	<p><a href="<?php echo esc_url( orchard_page_cache_guide_url( 'settings.md' ) ); ?>"><?php esc_html_e( 'Orchard Page Cache settings guide', 'orchard-page-cache' ); ?></a>
+		(<a href="<?php echo esc_url( orchard_page_cache_guide_file_url( 'settings' ) ); ?>"><?php esc_html_e( 'Markdown file', 'orchard-page-cache' ); ?></a>)</p>
 	<?php // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only success notice after the admin redirect. ?>
 	<?php if ( isset( $_GET['updated'] ) ) : ?><div class="notice notice-success"><p><?php esc_html_e( 'Cache operation completed. Integration and worker results appear below.', 'orchard-page-cache' ); ?></p></div><?php endif; ?>
 	<h2><?php esc_html_e( 'Cloudflare CDN', 'orchard-page-cache' ); ?></h2>
@@ -166,7 +169,8 @@ function orchard_page_cache_screen() {
 		<?php foreach ( orchard_page_cache_text_fields() as $key => $label ) : ?>
 		<tr><th scope="row"><label for="orchard-<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $label ); ?></label></th><td><textarea id="orchard-<?php echo esc_attr( $key ); ?>" name="<?php echo esc_attr( $key ); ?>" rows="3" cols="55"><?php echo esc_textarea( $config[ $key ] ); ?></textarea></td></tr>
 		<?php endforeach; ?></tbody></table>
-		<p><?php esc_html_e( 'Use one value per line. Review docs/operations.md before enabling early delivery, token refresh, server rules or Cloudflare settings. Full cache clears purge the entire Cloudflare zone when edge mode is active.', 'orchard-page-cache' ); ?></p>
+		<p><?php esc_html_e( 'Use one value per line. Full cache clears purge the entire Cloudflare zone when edge mode is active.', 'orchard-page-cache' ); ?>
+			<a href="<?php echo esc_url( orchard_page_cache_guide_url( 'operations.md' ) ); ?>"><?php esc_html_e( 'Review the operations guide before enabling early delivery, token refresh, server rules or Cloudflare settings.', 'orchard-page-cache' ); ?></a></p>
 		<?php submit_button( __( 'Save settings', 'orchard-page-cache' ) ); ?>
 	</form>
 	<h2><?php esc_html_e( 'Operations', 'orchard-page-cache' ); ?></h2>

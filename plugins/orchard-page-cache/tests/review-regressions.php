@@ -412,6 +412,11 @@ try {
 	wp_delete_file( $uploads['basedir'] . '/' . $generated );
 }
 orchard_test_expect( $tokens->invoke( null, '<p>Ready</p><!-- guest 9f86d081e4 -->' ), 'A nonce-shaped value in a comment was shared' );
+foreach ( array( '<input type="hidden" name="check" value="4821937465">', '<script>var check = "4821937465";</script>', '<div data-check="4821937465"></div>' ) as $fragment ) {
+	orchard_test_expect( $tokens->invoke( null, $fragment ), 'A decimal token in an unlabelled context was shared' );
+}
+orchard_test_expect( ! $tokens->invoke( null, '<script type="application/ld+json">{"faxNumber":"4165551235","phone":"4165551236","time":1733312345}</script><p data-phone="4165551234" data-time="1733312345">Hours</p>' ),
+	'Published phone numbers or times blocked caching' );
 orchard_test_expect( ! orchard_page_cache_public_path( '/shop/checkout/', '' ) && orchard_page_cache_public_path( '/contact/', '' ), 'Origin route protection changed' );
 $rules = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array( 'all_public_routes' => 1 ) ) );
 orchard_test_expect( strpos( $rules['public']['expression'], '/contact' ) !== false, 'Missing additional Cloudflare contact exclusion' );
@@ -720,6 +725,25 @@ foreach ( $retained as $name ) {
 	delete_option( $name );
 }
 
+$guides = array();
+foreach ( ORCHARD_PAGE_CACHE_GUIDES as $guide ) {
+	$guides[ $guide ] = orchard_page_cache_markdown_html( file_get_contents( WP_PLUGIN_DIR . '/orchard-page-cache/docs/' . $guide . '.md' ) );
+	orchard_test_expect( false === strpos( $guides[ $guide ], 'orchard-page-cache/docs/' ) && false === strpos( $guides[ $guide ], '<script' ) &&
+		preg_match( '~<h1 id="[a-z0-9-]+">~', $guides[ $guide ] ) && false !== strpos( $guides[ $guide ], '<table' ), "The $guide guide did not render from the bundled file" );
+}
+foreach ( $guides as $guide => $html ) {
+	preg_match_all( '~href="([^"]*)"~', $html, $links );
+	foreach ( $links[1] as $link ) {
+		$link = html_entity_decode( $link );
+		if ( preg_match( '~[?&]guide=([a-z]+)(?:#([a-z0-9-]+))?$~', $link, $target ) || preg_match( '~^#([a-z0-9-]+)$~', $link, $local ) ) {
+			$page = isset( $target[1] ) ? $target[1] : $guide;
+			$anchor = isset( $target[1] ) ? ( $target[2] ?? '' ) : $local[1];
+			orchard_test_expect( isset( $guides[ $page ] ) && ( '' === $anchor || false !== strpos( $guides[ $page ], 'id="' . $anchor . '"' ) ), "Broken guide link $link in $guide" );
+		}
+		unset( $target, $local );
+	}
+}
+orchard_test_expect( strpos( $guides['settings'], 'page=orchard-page-cache-guide&#038;guide=operations#' ) !== false, 'Guide links did not stay inside WordPress' );
 $saved_settings = get_option( 'orchard_page_cache_settings', false );
 delete_option( 'orchard_page_cache_settings' );
 orchard_test_expect( DAY_IN_SECONDS === orchard_page_cache_settings()['ttl'], 'Fresh installs keep pages without a lifetime' );
