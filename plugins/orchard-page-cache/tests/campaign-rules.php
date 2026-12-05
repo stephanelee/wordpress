@@ -90,7 +90,7 @@ $public_rule = static function () use ( &$sets, $cache_phase, $prefix ) {
 };
 campaign_check( strpos( $public_rule(), '"cookie"' ) !== false && strpos( $public_rule(), 'http.cookie' ) === false, 'An empty allowlist let cookies reach the edge' );
 $edge_serves = static function ( $expression, $header ) {
-	$start = strpos( $expression, '(len(http.cookie) eq 0 or ' );
+	$start = strpos( $expression, '((len(http.cookie) eq 0 or ' );
 	for ( $end = $start, $depth = 0; ; ++$end ) {
 		$depth += ( '(' === $expression[ $end ] ) - ( ')' === $expression[ $end ] );
 		if ( 0 === $depth ) {
@@ -109,7 +109,7 @@ campaign_check( orchard_page_cache_sync_rules() === 'Synchronized.', 'Cookie all
 campaign_check( strpos( $public_rule(), '"cookie"' ) === false && strpos( $public_rule(), '"_gid=*"' ) === false && strpos( $public_rule(), '"wp_test=*"' ) === false &&
 	strlen( $public_rule() ) <= 4096, 'Allowlisted cookies still skip the edge or excluded names reached the rule' );
 foreach ( array( '' => true, '_ga=GA1.2.3.4' => true, '_ga_ABC123=GS1.1' => true, '_ga=1; _ga_ABC123=2' => true, '_ga_ABC123=2; _ga=1' => true,
-	'_ga=1; _ga=2' => true, '_ga=1; _ga_ABC123=2; _ga=3' => true, '_gid=1' => false, '_ga=1; _gid=2' => false, '_ga=1; wordpress_logged_in_x=y' => false,
+	'_ga=1; _ga=2' => false, '_ga=1; _ga_ABC123=2; _ga=3' => false, '_ga_ABC123=1; _ga=2; _ga_ABC123=3' => false, '_gid=1' => false, '_ga=1; _gid=2' => false, '_ga=1; wordpress_logged_in_x=y' => false,
 	'wordpress_logged_in_x=y; _ga=1' => false, '_GA=1' => false, '_ga=1;' => false, 'x_ga=1' => false, '_ga=1; x=_ga=2' => false,
 	'_ga=1; _ga=2; _ga=3; _ga=4; _ga=5' => false, 'wp_test=1' => false ) as $header => $edge ) {
 	campaign_check( $edge === $edge_serves( $public_rule(), $header ), 'Cookie allowlist rule misjudged ' . $header );
@@ -125,6 +125,25 @@ $deny_cookie_rule = false;
 $config['cookie_names'] = '';
 $config['cookie_exclusions'] = '';
 campaign_check( orchard_page_cache_sync_rules() === 'Synchronized.' && strpos( $public_rule(), '"cookie"' ) !== false, 'Clearing the allowlist kept cookies at the edge' );
+global $wpdb;
+$wpdb->replace( $wpdb->options, array( 'option_name' => 'orchard_page_cache_settings', 'option_value' => maybe_serialize( $config ), 'autoload' => 'yes' ) );
+wp_cache_delete( 'alloptions', 'options' );
+add_action( 'update_option_orchard_page_cache_settings', static function ( $old, $value ) use ( &$config ) {
+	$config = $value;
+}, 10, 2 );
+foreach ( array( "_ga\n_ga_ABC123" => true, '_ga_ABC123' => true, '' => false ) as $names => $edge_cookies ) {
+	$count = $writes;
+	update_option( 'orchard_page_cache_settings', array_merge( $config, array( 'cookie_names' => $names ) ) );
+	campaign_check( $writes > $count && $edge_cookies === ( strpos( $public_rule(), 'http.cookie' ) !== false ) &&
+		( strpos( $public_rule(), '"_ga=*"' ) !== false ) === ( "_ga\n_ga_ABC123" === $names ), 'Saving the cookie allowlist did not update the edge rule' );
+}
+$count = $writes;
+update_option( 'orchard_page_cache_settings', array_merge( $config, array( 'cookie_names' => '_ga' ) ) );
+update_option( 'orchard_page_cache_settings', array_merge( $config, array( 'cookie_exclusions' => '_ga' ) ) );
+campaign_check( $writes > $count && strpos( $public_rule(), 'http.cookie' ) === false, 'Saving a cookie exclusion did not update the edge rule' );
+$config['cookie_names'] = '';
+$config['cookie_exclusions'] = '';
+orchard_page_cache_sync_rules();
 $config['campaigns'] = 1;
 orchard_page_cache_sync_rules();
 campaign_check( orchard_page_cache_sync_rules( false ) === 'Disabled.' && empty( $sets[ $cache_phase ]['rules'] ) &&

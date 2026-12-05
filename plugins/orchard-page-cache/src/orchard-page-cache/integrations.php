@@ -239,12 +239,21 @@ function orchard_page_cache_edge_cookie_count( $count, $names ) {
 	return '(' . implode( ' and ', $positions ) . ')';
 }
 
+function orchard_page_cache_edge_cookie_repeated( $name ) {
+	return 'http.cookie strict wildcard ' . wp_json_encode( $name . '=*; ' . $name . '=*' ) .
+		' or http.cookie strict wildcard ' . wp_json_encode( '*; ' . $name . '=*; ' . $name . '=*' );
+}
+
 function orchard_page_cache_edge_cookie_condition( $names, $most ) {
 	$counts = array( 'len(http.cookie) eq 0' );
 	foreach ( range( 1, $most ) as $count ) {
 		$counts[] = orchard_page_cache_edge_cookie_count( $count, $names );
 	}
-	return '(' . implode( ' or ', $counts ) . ')';
+	$condition = '(' . implode( ' or ', $counts ) . ')';
+	if ( $most > 1 ) {
+		$condition = '(' . $condition . ' and not (' . implode( ' or ', array_map( 'orchard_page_cache_edge_cookie_repeated', $names ) ) . '))';
+	}
+	return $condition;
 }
 
 function orchard_page_cache_rules_fit( $specs ) {
