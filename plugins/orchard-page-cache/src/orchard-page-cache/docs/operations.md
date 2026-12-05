@@ -4,7 +4,7 @@
 
 ## Verify the cache
 
-Request the same public permalink twice through the origin, with a regular GET, no cookies and no request cache-control headers. Look at `X-Orchard-Cache`. A successful write reports `MISS`, then the second visit reports `HIT`. A request with a cookie should report `BYPASS`. Browsers often send a cache-control directive on forced reload, which also produces a bypass.
+Request the same public permalink twice through the origin, with a regular GET, no cookies and no request cache-control headers. Look at `X-Orchard-Cache`. A successful write reports `MISS`, then the second visit reports `HIT`. A request with a cookie should report `BYPASS`. A forced reload that sends `Cache-Control: max-age=0` or `no-cache` is still served from the cache.
 
 For example, set `page_url` to a public page on your installation and run:
 
