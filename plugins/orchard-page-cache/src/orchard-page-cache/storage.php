@@ -1,7 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-/** Prepare only this installation's page-cache storage. Returns its absolute path or false. */
 function orchard_page_cache_prepare_directory() {
 	return Orchard_Page_Store::directory( true );
 }
@@ -32,7 +31,7 @@ final class Orchard_Page_Store {
 		return strlen( $host ) <= 250 ? $host : 'site_' . hash( 'sha256', $host );
 	}
 
-	// This is the 1.0.0 per-installation child name. Keep custom parent settings compatible.
+	// The 1.0.0 directory name, kept for custom parent settings.
 	private static function legacy_name() {
 		return 'orchard-' . substr( hash_hmac( 'sha256', ABSPATH . home_url(), wp_salt() ), 0, 32 );
 	}
@@ -51,8 +50,8 @@ final class Orchard_Page_Store {
 		return $path;
 	}
 
-	// Resolve the administrator-selected anchor once. All plugin-generated descendants
-	// must be ordinary directories, including when the configured parent is shared.
+	// Resolve the configured parent once. Every directory the plugin creates below it must be
+	// an ordinary directory, because the parent can be shared.
 	private static function base_directory( $path, $create ) {
 		if ( ! is_string( $path ) || $path === '' || preg_match( '~[\x00-\x1f]|(?:^|[/\\\\])\.\.(?:[/\\\\]|$)~', $path ) ||
 			! preg_match( '~^(?:/|[A-Za-z]:[/\\\\])~', $path ) || strpos( $path, '//' ) === 0 ) {
@@ -90,7 +89,7 @@ final class Orchard_Page_Store {
 		}
 		$ok = dirname( $tmp ) === $dir && @file_put_contents( $tmp, $data ) === strlen( $data );
 		if ( $ok ) {
-			// The guard must appear complete and must never replace an existing configuration.
+			// The guard appears all at once and never replaces an existing file.
 			$ok = $exclusive ? ( function_exists( 'link' ) && @link( $tmp, $target ) ) : @rename( $tmp, $target ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Same-directory POSIX rename atomically replaces the manifest.
 		}
 		if ( $exclusive || ! $ok ) {
@@ -152,7 +151,6 @@ final class Orchard_Page_Store {
 		return self::read_at( $dir, $key, $ttl );
 	}
 
-	// Probe at most sixteen manifests. Inspect the fingerprint before reading a body.
 	public static function lookup_variant( $context, $ttl, &$key ) {
 		$dir = self::directory( false );
 		$base = wp_json_encode( array( ORCHARD_CACHE_RELEASE, $context['url'], $context['epoch'], $context['rev'] ) );
@@ -208,8 +206,8 @@ final class Orchard_Page_Store {
 		}
 		$hash = hash( 'sha256', $body );
 		$meta = wp_json_encode( array( 'at' => time(), 'hash' => $hash, 'type' => $type, 'context' => $context ) );
-		// Writers of different responses publish different bodies. Replacing the request
-		// manifest is the commit point. Readers holding the previous manifest still see its body.
+		// Bodies are named by hash, and replacing the manifest commits. A reader holding the old
+		// manifest still finds its body.
 		return is_string( $meta ) && strlen( $meta ) <= 24576 && self::publish( $dir, $hash . '.html', $body ) &&
 			self::publish( $dir, $key . '.json', $meta );
 	}
@@ -353,7 +351,6 @@ final class Orchard_Page_Store {
 			self::clean_files( $dir, '/^\.write-[a-zA-Z0-9]+$/D', false, $cutoff );
 		}
 
-		// Retire 1.0.0 data in its original private directory. It never participates in lookup.
 		$base = self::base_directory( defined( 'ORCHARD_CACHE_DIR' ) ? ORCHARD_CACHE_DIR : sys_get_temp_dir(), false );
 		$old = $base ? self::child_directory( $base, self::legacy_name(), false ) : false;
 		if ( $old && ( @fileperms( $old ) & 0077 ) === 0 ) {

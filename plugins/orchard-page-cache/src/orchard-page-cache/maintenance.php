@@ -39,7 +39,7 @@ function orchard_page_cache_invalidate( $force_edge = false ) {
 	}
 }
 
-// Hook arguments can be IDs, flags or objects. Only an explicit caller may force an edge purge.
+// Hooks pass IDs, flags or objects, so this wrapper never forces an edge purge.
 function orchard_page_cache_content_changed() {
 	orchard_page_cache_invalidate();
 }
@@ -111,8 +111,8 @@ function orchard_page_cache_purge_edge() {
 	}
 }
 
-// UUID epochs are never reused. Select obsolete rows against the database's current epoch
-// in the same statement, so a concurrent full invalidation cannot retire new metadata.
+// Compare against the current epoch inside the query, so a concurrent full invalidation
+// cannot retire rows written under the new epoch.
 function orchard_page_cache_prune_metadata() {
 	global $wpdb;
 	$prefix = 'orchard_pc_v2_';
@@ -140,7 +140,6 @@ function orchard_page_cache_prune_metadata() {
 	if ( false !== get_option( 'orchard_pc_recent' ) ) {
 		delete_option( 'orchard_pc_recent' );
 	}
-	// Old option-backed rows are redundant after migration. Delete bounded batches with cache invalidation.
 	if ( get_option( 'orchard_pc_index_version' ) === '1' && ! get_option( 'orchard_pc_legacy_pruned' ) ) {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$legacy = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM $wpdb->options WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s LIMIT 250",

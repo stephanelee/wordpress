@@ -77,7 +77,7 @@ final class Orchard_Page_Changes {
 	private static $before_terms = array();
 	private static $comment_parents = array();
 
-	// Reassignment can change published posts in SQL. Capture authorship before core removes it.
+	// Core reassigns or deletes the user's posts in SQL, so record authorship first.
 	public static function deleting_user( $id ) {
 		if ( orchard_page_cache_author_posts( $id, 1 ) ) {
 			self::$deleted_authors[ $id ] = true;
@@ -171,7 +171,7 @@ final class Orchard_Page_Changes {
 	}
 
 	public static function saved( $id, $post, $updated, $before ) {
-		// Also invalidate after deferred REST terms and additional fields have been saved.
+		// Runs again once REST terms and fields are saved.
 		self::committed( $id, $post, $before );
 	}
 
@@ -182,7 +182,7 @@ final class Orchard_Page_Changes {
 		$change = self::$deletions[ $id ];
 		unset( self::$deletions[ $id ] );
 		foreach ( $change['attachments'] as $attachment ) {
-			// Core reparents attachments with a bulk SQL update during parent deletion.
+			// Core reparents attachments in one SQL update that skips their caches.
 			clean_post_cache( $attachment );
 		}
 		if ( $change['sitewide'] ) {
@@ -201,7 +201,6 @@ final class Orchard_Page_Changes {
 
 	public static function changing_terms( $id, $tt_ids, $taxonomy ) {
 		if ( ! isset( self::$before_terms[ $taxonomy ][ $id ] ) && is_object_in_taxonomy( get_post_type( $id ), $taxonomy ) ) {
-			// Preserve the first permalink across a batch of term additions and removals.
 			self::$before_terms[ $taxonomy ][ $id ] = array( 'urls' => orchard_page_cache_post_urls( $id, true ), 'permalink' => get_permalink( $id ) );
 		}
 	}
@@ -228,7 +227,7 @@ final class Orchard_Page_Changes {
 	public static function term_changed( $id, $tt_id, $taxonomy ) {
 		$type = get_taxonomy( $taxonomy );
 		if ( $type && $type->public ) {
-			// Post bodies, navigation and arbitrary listings can all display a public term.
+			// Any page can display a public term.
 			orchard_page_cache_content_changed();
 		}
 	}
@@ -351,9 +350,10 @@ function orchard_page_cache_term_created( $id, $tt_id, $taxonomy ) {
 	orchard_page_cache_invalidate_urls( array(), array(), false, array( 'term-list-all/' . $taxonomy, 'term-list-all/' ), false );
 }
 
+const ORCHARD_PAGE_CACHE_SILENT_POST_META = array( '_edit_lock', '_edit_last', 'post_views_count' );
+
 function orchard_page_cache_post_meta( $meta, $id, $key ) {
-	// Sites displaying a live counter can opt it back in. Unknown metadata can affect public HTML.
-	$invalidate = ! in_array( $key, array( '_edit_lock', '_edit_last', 'post_views_count' ), true );
+	$invalidate = ! in_array( $key, ORCHARD_PAGE_CACHE_SILENT_POST_META, true );
 	if ( apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id, 'post' ) ) {
 		if ( ! $id ) {
 			orchard_page_cache_content_changed();
@@ -443,7 +443,7 @@ function orchard_page_cache_profile_updated( $id, $old ) {
 	if ( $old->user_nicename !== $user->user_nicename ) {
 		orchard_page_cache_author_changed( $id, $old->user_nicename );
 	} elseif ( $old->display_name !== $user->display_name || $old->user_url !== $user->user_url || $old->user_email !== $user->user_email ) {
-		// Email changes can change the public avatar.
+		// The email sets the Gravatar URL.
 		orchard_page_cache_author_changed( $id );
 	}
 }
@@ -459,7 +459,7 @@ function orchard_page_cache_register_changes() {
 	add_action( 'before_delete_post', array( 'Orchard_Page_Changes', 'before_delete' ), 10, 2 );
 	add_action( 'post_updated', array( 'Orchard_Page_Changes', 'committed' ), 10, 3 );
 	add_action( 'wp_insert_post', static function ( $id, $post, $update ) {
-		// A new row is committed even if the caller defers or never reaches wp_after_insert_post.
+		// wp_after_insert_post can be deferred or skipped after the row is committed.
 		if ( ! $update ) {
 			Orchard_Page_Changes::committed( $id, $post, null );
 		}

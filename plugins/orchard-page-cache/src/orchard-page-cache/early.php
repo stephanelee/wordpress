@@ -2,7 +2,7 @@
 defined( 'ABSPATH' ) || exit;
 
 ( static function () {
-	// The advanced-cache drop-in runs this at muplugins_loaded, before ordinary plugins and the query.
+	// Runs from the advanced-cache drop-in, before ordinary plugins and the main query.
 	if ( ! defined( 'WP_CACHE' ) || ! WP_CACHE || ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) ||
 		( defined( 'WP_CLI' ) && WP_CLI ) || ( defined( 'DOING_CRON' ) && DOING_CRON ) || headers_sent() ||
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Bypass every request with form data.

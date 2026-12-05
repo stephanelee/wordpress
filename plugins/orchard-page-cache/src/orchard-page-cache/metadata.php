@@ -1,7 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-// High-cardinality URL revisions, reverse dependencies and work queues share an indexed table.
 function orchard_page_cache_install_index() {
 	global $wpdb;
 	if ( get_option( 'orchard_pc_index_version' ) === '1' ) {
@@ -19,7 +18,7 @@ function orchard_page_cache_install_index() {
 	if ( false === $created ) {
 		return false;
 	}
-	// A retry must preserve any newer job already in the index.
+	// IGNORE keeps any newer job a retry finds in the index.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	$migrated = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->prefix}orchard_pc_index (option_name,option_value)
 		SELECT option_name,option_value FROM $wpdb->options WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",

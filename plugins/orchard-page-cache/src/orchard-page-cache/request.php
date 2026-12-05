@@ -5,7 +5,6 @@ require_once __DIR__ . '/metadata.php';
 
 const ORCHARD_CACHE_RELEASE = '1.2.21';
 
-// Only these exact names may share a public page. Functional parameters keep their usual behavior.
 const ORCHARD_CAMPAIGN_NAMES = array(
 	'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
 	'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic',
@@ -18,7 +17,7 @@ function orchard_page_cache_campaign_names( $excluded ) {
 	return $excluded === '' ? ORCHARD_CAMPAIGN_NAMES : array_diff( ORCHARD_CAMPAIGN_NAMES, orchard_page_cache_lines( $excluded ) );
 }
 
-// Cache eligibility compares request bytes exactly. Normalizing malformed input can turn a bypass into a hit.
+// Return raw bytes: normalizing malformed input could turn a bypass into a hit.
 function orchard_page_cache_request_value( $key, $default = '' ) {
 	if ( ! isset( $_SERVER[ $key ] ) ) {
 		return $default;
@@ -53,7 +52,7 @@ function orchard_page_cache_request_path( $campaigns, $excluded = '' ) {
 		return false;
 	}
 	$names = orchard_page_cache_campaign_names( $excluded );
-	// Inspect the wire names before PHP normalizes dots, brackets and encoded names.
+	// Read raw names: PHP rewrites dots, brackets and encoded names in $_GET.
 	foreach ( explode( '&', $query ) as $pair ) {
 		$name = explode( '=', $pair, 2 )[0];
 		if ( ! in_array( $name, $names, true ) ) {
@@ -154,7 +153,7 @@ function orchard_page_cache_cookies_ok( $names, $excluded = '' ) {
 	return ! array_diff( array_keys( $_COOKIE ), array_keys( $found ) );
 }
 
-// Performance plugins can append plain HTML comments after the document closes.
+// Allow trailing HTML comments that performance plugins append.
 function orchard_page_cache_complete_html( $html ) {
 	return 1 === preg_match( '~</html>\s*(?:<!--[^<>]*-->\s*)*$~iD', $html );
 }

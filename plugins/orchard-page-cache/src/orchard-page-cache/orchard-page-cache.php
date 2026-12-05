@@ -110,7 +110,7 @@ function orchard_page_cache_deactivate() {
 		if ( defined( 'WP_CLI' ) && WP_CLI ) {
 			WP_CLI::warning( $message );
 		} elseif ( is_admin() && ! wp_doing_ajax() ) {
-			// WordPress has saved the inactive plugin list by the time it redirects.
+			// By the redirect, WordPress has saved the plugin as inactive.
 			add_filter( 'wp_redirect', static function ( $location ) use ( $message ) {
 				if ( wp_parse_url( $location, PHP_URL_PATH ) === wp_parse_url( self_admin_url( 'plugins.php' ), PHP_URL_PATH ) ) {
 					wp_die( esc_html( $message ) . '<p><a href="' . esc_url( $location ) . '">' . esc_html__( 'Return to Plugins', 'orchard-page-cache' ) . '</a></p>',

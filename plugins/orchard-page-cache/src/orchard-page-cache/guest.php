@@ -54,7 +54,6 @@ function orchard_page_cache_guest_nonce_field( $action, $name = '_wpnonce' ) {
 function orchard_page_cache_guest_token() {
 	nocache_headers();
 	header( 'Cloudflare-CDN-Cache-Control: no-store' );
-	// This endpoint issues public guest tokens. Reject malformed names before matching the administrator's allowlist.
 	// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Public token bootstrap cannot require a prior nonce. The action is strictly allowlisted below and authenticated requests are rejected.
 	$action = isset( $_POST['guest_action'] ) && is_string( $_POST['guest_action'] ) ? wp_unslash( $_POST['guest_action'] ) : '';
 	$origin = orchard_page_cache_request_value( 'HTTP_ORIGIN' );

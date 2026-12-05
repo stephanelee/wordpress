@@ -1,10 +1,8 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-/** Apply source deferral only to the marked images that passed the main eligibility pass. */
 function orchard_page_cache_defer_images( $html ) {
-	// Match quoted attributes as a unit and skip raw-text/inert markup. A picture is an
-	// indivisible responsive image: its sources and fallback img must change together.
+	// Skip raw-text markup. A picture's sources and fallback img must change together.
 	$inside = '(?:"[^"]*"|\'[^\']*\'|[^\'"<>])*';
 	$pattern = '~<!--.*?-->|<(script|style|textarea|title|noscript|template|svg|math)\b' . $inside .
 		'>.*?</\1\s*>|<picture\b' . $inside . '>.*?</picture\s*>|</?[a-z][\w:-]*\b' . $inside . '/?>~is';
