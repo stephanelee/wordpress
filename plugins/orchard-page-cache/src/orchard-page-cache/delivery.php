@@ -300,10 +300,8 @@ final class Orchard_Page_Delivery {
 			self::private_response();
 			return;
 		}
-		// Diagnostic headers belong to the current response and are never replayed from disk.
-		$variant_headers = self::$initial;
-		unset( $variant_headers['server-timing'], $variant_headers['x-request-id'] );
-		self::$context['variant'] = hash( 'sha256', wp_json_encode( array( $variant_headers, determine_locale() ) ) );
+		$replayed_headers = array_diff_key( self::$initial, array_flip( array( 'server-timing', 'x-request-id' ) ) );
+		self::$context['variant'] = hash( 'sha256', wp_json_encode( array( $replayed_headers, determine_locale() ) ) );
 		self::$uniform_locale = self::uniform_locale();
 		$ttl = max( 0, min( DAY_IN_SECONDS, (int) self::$settings['ttl'] ) );
 		$entry = Orchard_Page_Store::lookup_variant( self::$context, $ttl, self::$key );
