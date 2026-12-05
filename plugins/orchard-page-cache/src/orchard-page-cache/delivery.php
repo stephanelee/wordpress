@@ -5,6 +5,9 @@ final class Orchard_Page_Delivery {
 	const FIELDS_BEFORE_WHOLE_OBJECT = 8;
 	const DEPENDENCY_LIMIT          = 512;
 	const STAGING = 'private, no-store, orchard-pending';
+	const HEX_TOKEN_WITH_LETTER = '/(?<![a-zA-Z0-9])(?=[0-9]{0,9}[a-f])[a-f0-9]{10}(?![a-zA-Z0-9])/';
+	const PUBLISHED_NUMBER_FIELDS = 'telephone|faxNumber|phone|timestamp|ts|time|created|modified';
+	const PUBLISHED_NUMBER_ATTRIBUTES = array( 'data-timestamp', 'data-ts', 'data-time', 'data-created', 'data-modified', 'data-telephone', 'data-phone' );
 	private static $key = '';
 	private static $settings = array();
 	private static $context = array();
@@ -440,23 +443,63 @@ final class Orchard_Page_Delivery {
 		if ( preg_match( '/(?:_wpnonce|wp-rest-nonce|csrf[_-]?token|\bnonce[\s\x22\x27]*[:=])/i', $html ) ) {
 			return true;
 		}
-		$token = '/(?<![a-zA-Z0-9])(?=[0-9]{0,9}[a-f])[a-f0-9]{10}(?![a-zA-Z0-9])/';
+		$token = '/(?<![a-zA-Z0-9])[a-f0-9]{10}(?![a-zA-Z0-9])/';
 		if ( ! preg_match( $token, $html ) ) {
 			return false;
 		}
 		$tags = new WP_HTML_Tag_Processor( $html );
 		while ( $tags->next_token() ) {
-			if ( preg_match( $token, $tags->get_modifiable_text() ) ) {
+			if ( '#text' === $tags->get_token_type() ) {
+				if ( preg_match( self::HEX_TOKEN_WITH_LETTER, $tags->get_modifiable_text() ) ) {
+					return true;
+				}
+				continue;
+			}
+			if ( preg_match( $token, self::without_published_numbers( $tags->get_modifiable_text() ) ) ) {
 				return true;
 			}
 			foreach ( $tags->get_attribute_names_with_prefix( '' ) ?? array() as $name ) {
 				$value = $tags->get_attribute( $name );
-				if ( is_string( $value ) && preg_match( $token, $value ) ) {
+				if ( ! is_string( $value ) || ! preg_match( $token, $value ) ) {
+					continue;
+				}
+				if ( in_array( $name, self::PUBLISHED_NUMBER_ATTRIBUTES, true ) && preg_match( '/^[0-9]{10}$/D', $value ) ) {
+					continue;
+				}
+				if ( 'A' === $tags->get_tag() && 'href' === $name && preg_match( '/^tel:\+?[0-9]{10}$/iD', $value ) ) {
+					continue;
+				}
+				if ( ( 'SCRIPT' === $tags->get_tag() && 'src' === $name ) || ( 'LINK' === $tags->get_tag() && 'href' === $name ) ) {
+					$value = self::without_asset_timestamp( $value );
+				}
+				if ( preg_match( $token, $value ) ) {
 					return true;
 				}
 			}
 		}
 		return $tags->paused_at_incomplete_token();
+	}
+
+	private static function without_published_numbers( $text ) {
+		return preg_replace( '/(["\'](?:' . self::PUBLISHED_NUMBER_FIELDS . ')["\']\s*:\s*["\']?)[0-9]{10}(?![a-zA-Z0-9])/i', '$1', $text );
+	}
+
+	private static function without_asset_timestamp( $url ) {
+		$uploads = wp_get_upload_dir();
+		$roots = array( get_template_directory_uri() => get_template_directory(),
+			get_stylesheet_directory_uri() => get_stylesheet_directory(), plugins_url() => WP_PLUGIN_DIR,
+			$uploads['baseurl'] => $uploads['basedir'] );
+		foreach ( $roots as $base => $dir ) {
+			$prefix = trailingslashit( $base );
+			if ( strpos( $url, $prefix ) !== 0 || ! preg_match( '~^([a-zA-Z0-9_/-]+(?:[.][a-zA-Z0-9_-]+)*[.](?:css|js))[?]ver=([0-9]{10})$~D', substr( $url, strlen( $prefix ) ), $asset ) ) {
+				continue;
+			}
+			$mtime = @filemtime( $dir . '/' . $asset[1] );
+			if ( false !== $mtime && (string) $mtime === $asset[2] ) {
+				return substr( $url, 0, -10 );
+			}
+		}
+		return $url;
 	}
 
 	private static function optimize( $html ) {
