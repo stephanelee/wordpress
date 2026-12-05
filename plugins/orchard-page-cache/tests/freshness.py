@@ -49,7 +49,7 @@ if (is_page((int)getenv('ORCHARD_LIST_ID'))) {
     echo esc_html(get_comment_meta((int)getenv('ORCHARD_COMMENT'), 'fixture_rating', true));
     echo esc_html(get_user_meta((int)getenv('ORCHARD_USER'), 'fixture_avatar', true));
     echo esc_html(get_user_meta((int)getenv('ORCHARD_USER'), 'directory-settings', true));
-    echo esc_html(get_user_meta((int)getenv('ORCHARD_USER'), 'dismissed_wp_pointers', true));
+    echo esc_html(get_user_meta((int)getenv('ORCHARD_USER'))['dismissed_wp_pointers'][0] ?? '');
     echo esc_html(get_post_meta((int)getenv('ORCHARD_OTHER_ID'), 'fixture_price', true)); echo do_blocks(get_post_field('post_content', get_queried_object_id())); }
 ?>
 </body></html>"""

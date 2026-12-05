@@ -314,18 +314,20 @@ function orchard_page_cache_object_meta_changed( $type, $id, $key ) {
 	}
 }
 
-function orchard_page_cache_key_readers_changed( $type, $id, $key ) {
+function orchard_page_cache_meta_readers( $type, $id, $key ) {
 	$prefix = orchard_page_cache_meta_prefix( $type );
 	$key = strtolower( $key );
+	return array( $prefix . 'meta/' . $id . '/' . $key, $prefix . 'meta/' . $id . '/',
+		$prefix . 'meta-query/' . $key, $prefix . 'meta-query/' );
+}
+
+function orchard_page_cache_key_readers_changed( $type, $id, $key ) {
 	orchard_page_cache_rotate_meta_serial( $type );
-	orchard_page_cache_invalidate_urls( array(), array(), false, array( $prefix . 'meta/' . $id . '/' . $key, $prefix . 'meta-query/' . $key ), false );
+	orchard_page_cache_invalidate_urls( array(), array(), false, orchard_page_cache_meta_readers( $type, $id, $key ), false );
 }
 
 function orchard_page_cache_related_meta( $type, $id, $key ) {
-	$prefix = orchard_page_cache_meta_prefix( $type );
-	$key = strtolower( $key );
-	$readers = array( $prefix . 'meta/' . $id . '/' . $key, $prefix . 'meta/' . $id . '/',
-		$prefix . 'meta-query/' . $key, $prefix . 'meta-query/' );
+	$readers = orchard_page_cache_meta_readers( $type, $id, $key );
 	$urls = array();
 	if ( 'term' === $type ) {
 		$term = get_term( $id );
