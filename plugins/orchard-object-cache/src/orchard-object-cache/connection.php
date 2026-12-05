@@ -1,7 +1,6 @@
 <?php
 namespace Orchard\ObjectCache;
 
-/** Binary-safe RESP2 connection for paired reads on hot string groups. */
 final class Orchard_Object_Connection {
 	private $stream;
 	private $socket;

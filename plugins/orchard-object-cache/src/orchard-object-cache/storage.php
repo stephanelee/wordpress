@@ -18,8 +18,8 @@ final class Orchard_Object_Store {
 	private $stage   = '';
 	private $signing_key;
 	private $dispatched = false;
-	// The release test checks this against cache.lua. Redis normally has the script.
-	private const SCRIPT_SHA = '69e6d20508725d9235c97897e7ae8082c1b49917';
+	// Must equal sha1 of cache.lua. The release test checks it.
+	private const SCRIPT_SHA = '5c88111eb5539c2132fac6273e30dabc9a62a568';
 	private $generations = array();
 	private $bootstrap_markers;
 	private $identity;
@@ -160,7 +160,7 @@ final class Orchard_Object_Store {
 		if ( null === $legacy && null === $claimed ) {
 			return;
 		}
-		// Invalidate the generation directory once per token. Concurrent workers must not evict new data twice.
+		// Invalidate once per token, so concurrent workers never evict new data twice.
 		if ( 1 !== $this->invalidate_and_queue_cleanup( $client, $this->acknowledgements( $legacy, $claimed ) ) ) {
 			throw new Orchard_Object_Store_Failure( 'Cache recovery could not be verified.' );
 		}
@@ -188,7 +188,7 @@ final class Orchard_Object_Store {
 		if ( null === $value ) {
 			return;
 		}
-		// If a new failure raced with us, leave it pending and bypass Redis for this request.
+		// A failure recorded meanwhile stays pending, and this request bypasses Redis.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$removed = $wpdb->delete( $wpdb->base_prefix . 'options', array( 'option_name' => $option, 'option_value' => $value ) );
 		if ( 0 === $removed && null === $this->read_marker( $option ) ) {
@@ -277,7 +277,7 @@ final class Orchard_Object_Store {
 		return hash_hmac( 'sha256', $message, $this->signing_key, true );
 	}
 
-	// Bind uninstall permission to the endpoint, database and namespace used by the installer.
+	// Uninstall may only clear the endpoint, database and namespace the installer used.
 	public function target_id(): string {
 		try {
 			$this->resolve_identity( false );
@@ -501,7 +501,6 @@ final class Orchard_Object_Store {
 					try {
 						$batch = $this->socket->get( $this->strings[ $scope ]['check'], $prefix . $args[0] );
 					} catch ( Orchard_Object_Store_Failure $e ) {
-						// Resolve the read against the current generation on the primary connection.
 						$this->socket = null;
 						$batch        = null;
 					}

@@ -1,7 +1,4 @@
 <?php
-/**
- * WordPress admin screens for Orchard Object Cache.
- */
 
 use Orchard\ObjectCache\Plugin;
 

@@ -1,5 +1,4 @@
 <?php
-/** Remove the installation identity, recovery records and per-site analytics preferences when WordPress deletes the plugin. */
 
 if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 	exit;
@@ -36,7 +35,7 @@ if ( 'changed' === $orchard_namespace ) {
 delete_site_option( 'orchard_object_cache_uninstall_root' );
 
 global $wpdb;
-// These bootstrap records are shared across blogs and are always read directly from SQL.
+// Bootstrap records are shared across blogs and read straight from SQL.
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->base_prefix}options WHERE option_name = %s OR option_name LIKE %s",
 	'orchard_object_cache_installation_id', $wpdb->esc_like( 'orchard_object_cache_recovery_' ) . '%' ) );
