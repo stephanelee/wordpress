@@ -222,12 +222,52 @@ function orchard_page_cache_cf( $method, $path, $data = null ) {
 	return $reply['result'] ?? array();
 }
 
-function orchard_page_cache_edge_cookie_condition( $names ) {
-	$cookie = '(?:' . implode( '|', $names ) . ')=[A-Za-z0-9._%~-]{0,256}';
-	return '(len(http.cookie) eq 0 or http.cookie matches ' . wp_json_encode( '^' . $cookie . '(?:;[ ]?' . $cookie . ')*$' ) . ')';
+function orchard_page_cache_edge_cookie_at( $name, $position, $count ) {
+	$pattern = str_repeat( '*; ', $position - 1 ) . $name . '=*' . str_repeat( '; *', $count - $position );
+	return 'http.cookie strict wildcard ' . wp_json_encode( $pattern );
 }
 
-function orchard_page_cache_rule_specs( $config, $edge_cookies = true ) {
+function orchard_page_cache_edge_cookie_count( $count, $names ) {
+	$positions = array( 'not http.cookie wildcard ' . wp_json_encode( '*' . str_repeat( ';*', $count ) ) );
+	foreach ( range( 1, $count ) as $position ) {
+		$named = array();
+		foreach ( $names as $name ) {
+			$named[] = orchard_page_cache_edge_cookie_at( $name, $position, $count );
+		}
+		$positions[] = '(' . implode( ' or ', $named ) . ')';
+	}
+	return '(' . implode( ' and ', $positions ) . ')';
+}
+
+function orchard_page_cache_edge_cookie_condition( $names, $most ) {
+	$counts = array( 'len(http.cookie) eq 0' );
+	foreach ( range( 1, $most ) as $count ) {
+		$counts[] = orchard_page_cache_edge_cookie_count( $count, $names );
+	}
+	return '(' . implode( ' or ', $counts ) . ')';
+}
+
+function orchard_page_cache_rules_fit( $specs ) {
+	foreach ( $specs as $spec ) {
+		if ( strlen( $spec['expression'] ) > 4096 ) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function orchard_page_cache_fitting_rule_specs( $config ) {
+	$most_edge_cookies = orchard_page_cache_edge_cookie_names( $config ) ? 4 : 0;
+	for ( $edge_cookies = $most_edge_cookies; $edge_cookies > 0; --$edge_cookies ) {
+		$specs = orchard_page_cache_rule_specs( $config, $edge_cookies );
+		if ( orchard_page_cache_rules_fit( $specs ) ) {
+			return array( $specs, $edge_cookies );
+		}
+	}
+	return array( orchard_page_cache_rule_specs( $config ), 0 );
+}
+
+function orchard_page_cache_rule_specs( $config, $edge_cookies = 0 ) {
 	$cookie_names = $edge_cookies ? orchard_page_cache_edge_cookie_names( $config ) : array();
 	$site = wp_parse_url( home_url( '/' ) );
 	$root = trailingslashit( $site['path'] ?? '/' );
@@ -280,7 +320,7 @@ function orchard_page_cache_rule_specs( $config, $edge_cookies = true ) {
 		'and (http.request.headers["accept"][0] eq "*/*" or http.request.headers["accept"][0] eq "text/html" or starts_with(http.request.headers["accept"][0],"text/html,")) ' .
 		'and not (lower(http.request.headers["accept"][0]) contains "json") ' .
 		'and not any(lower(http.request.headers.names[*])[*] in {' . $private_headers . '})' .
-		( $cookie_names ? ' and ' . orchard_page_cache_edge_cookie_condition( $cookie_names ) : '' ) . ')';
+		( $cookie_names ? ' and ' . orchard_page_cache_edge_cookie_condition( $cookie_names, $edge_cookies ) : '' ) . ')';
 	$scope = implode( ' and ', $conditions );
 	$public = $scope . ' and http.request.uri.query eq "" and ' . $query . ' and (http.request.method eq "PURGE" or ' . $navigation . ')';
 	$specs = array( 'public' => array( 'expression' => '(' . $public . ')',
@@ -309,19 +349,17 @@ function orchard_page_cache_sync_rules( $enable = null ) {
 		add_option( 'orchard_pc_rule_ref', 'orchard_' . str_replace( '-', '', wp_generate_uuid4() ), '', false );
 		$ref = get_option( 'orchard_pc_rule_ref' );
 	}
-	$specs = $enable ? orchard_page_cache_rule_specs( $config ) : array();
-	foreach ( $specs as $spec ) {
-		if ( strlen( $spec['expression'] ) > 4096 ) {
-			return orchard_page_cache_rule_status( 'The configured paths exceed the Cloudflare expression size limit.' );
-		}
+	list( $specs, $edge_cookies ) = $enable ? orchard_page_cache_fitting_rule_specs( $config ) : array( array(), 0 );
+	if ( ! orchard_page_cache_rules_fit( $specs ) ) {
+		return orchard_page_cache_rule_status( 'The configured paths exceed the Cloudflare expression size limit.' );
 	}
 	$cache = orchard_page_cache_sync_phase( $ref, $specs, false );
-	$cookies_skip_edge = false;
-	if ( is_wp_error( $cache ) && $specs && orchard_page_cache_edge_cookie_names( $config ) ) {
-		$specs = orchard_page_cache_rule_specs( $config, false );
+	if ( is_wp_error( $cache ) && $edge_cookies ) {
+		$specs = orchard_page_cache_rule_specs( $config, 0 );
 		$cache = orchard_page_cache_sync_phase( $ref, $specs, false );
-		$cookies_skip_edge = ! is_wp_error( $cache );
+		$edge_cookies = 0;
 	}
+	$cookies_skip_edge = $specs && ! $edge_cookies && orchard_page_cache_edge_cookie_names( $config );
 	// A failed cache rule must not enable a new rewrite. Still clean up a retired rewrite.
 	$rewrite = true;
 	if ( ( isset( $specs['campaign'] ) && ! is_wp_error( $cache ) ) ||
@@ -339,7 +377,7 @@ function orchard_page_cache_sync_rules( $enable = null ) {
 		return orchard_page_cache_rule_status( implode( ' ', $errors ) );
 	}
 	if ( $cookies_skip_edge ) {
-		return orchard_page_cache_rule_status( 'Synchronized. Cloudflare rejected the cookie allowlist rule, so requests with cookies skip the edge. Matching cookie names needs a Business or Enterprise plan.' );
+		return orchard_page_cache_rule_status( 'Synchronized. Cloudflare could not use the cookie allowlist in its rule, so requests with cookies skip the edge. Allow fewer cookie names.' );
 	}
 	return orchard_page_cache_rule_status( $specs ? 'Synchronized.' : ( $enable ? 'No eligible paths configured.' : 'Disabled.' ) );
 }
