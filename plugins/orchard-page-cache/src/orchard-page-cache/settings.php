@@ -3,7 +3,7 @@ defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/cloudflare-status.php';
 require_once __DIR__ . '/guide.php';
 
-// Stored statuses and rule ownership checks use stable English values. Translate for the current viewer.
+// Statuses are stored in English for ownership checks and translated on display.
 function orchard_page_cache_status_text( $status ) {
 	switch ( $status ) {
 		case 'Installed.':

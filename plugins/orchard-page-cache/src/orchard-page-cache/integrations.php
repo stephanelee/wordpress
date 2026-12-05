@@ -23,7 +23,7 @@ function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) 
 		}
 		if ( $hash !== $before ) {
 			if ( ! $enabled ) {
-				// A replacement with different contents belongs to the administrator.
+				// The administrator replaced the file, so stop claiming it.
 				delete_option( $option );
 			}
 			return 'An existing file belongs to another configuration. It was preserved.';
@@ -38,8 +38,7 @@ function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) 
 			delete_option( $option );
 			return 'Disabled.';
 		}
-		// Republish a private-mode owned rule through a fresh inode. An in-place chmod
-		// could change permissions on another file hard-linked to the old rule.
+		// Republish through a fresh inode: chmod would also change any hard link to the old file.
 		$mode_ok = basename( $path ) !== '.htaccess' || ( @fileperms( $path ) & 07777 ) === 0644;
 		if ( $mode_ok && $hash === hash( 'sha256', $contents ) ) {
 			return 'Installed.';
@@ -121,7 +120,6 @@ function orchard_page_cache_static_directories() {
 	return array_unique( array( WP_CONTENT_DIR . '/themes', WP_CONTENT_DIR . '/plugins', $upload['basedir'] ) );
 }
 
-// Keep previously managed directories discoverable if the upload path changes.
 function orchard_page_cache_previous_static_directories() {
 	return array_keys( (array) get_option( 'orchard_pc_static_status', array() ) );
 }
@@ -255,7 +253,7 @@ function orchard_page_cache_rule_specs( $config ) {
 		}
 		$conditions[] = 'http.request.uri.path in {' . implode( ' ', $paths ) . '}';
 	}
-	// Contact pages are an additional edge exclusion, even when eligible for origin caching.
+	// Contact pages skip the edge even when the origin caches them.
 	$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
 	$excluded = orchard_page_cache_lines( $config['exclusions'] );
 	foreach ( $protected as $path ) {
@@ -309,7 +307,7 @@ function orchard_page_cache_sync_rules( $enable = null ) {
 		}
 	}
 	$cache = orchard_page_cache_sync_phase( $ref, $specs, false );
-	// A failed cache rule must not enable a new rewrite. Still clean up a retired rewrite.
+	// Never enable a rewrite after the cache rule failed, but still remove a retired one.
 	$rewrite = true;
 	if ( ( isset( $specs['campaign'] ) && ! is_wp_error( $cache ) ) ||
 		( ! isset( $specs['campaign'] ) && get_option( 'orchard_pc_remote_campaign' ) ) ) {
@@ -354,7 +352,7 @@ function orchard_page_cache_sync_phase( $ref, $specs, $rewrite ) {
 			}
 		}
 	}
-	// The earlier two-rule format used the same public ref. Update it before retiring its bypass.
+	// The older two-rule format shares the public ref. Update it before removing its bypass.
 	foreach ( $rewrite ? array( 'campaign' ) : array( 'public', 'bypass' ) as $role ) {
 		$own = null;
 		foreach ( $ruleset['rules'] ?? array() as $rule ) {

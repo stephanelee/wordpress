@@ -87,7 +87,6 @@ function orchard_page_cache_ack( $row ) {
 		$wpdb->delete( $wpdb->prefix . 'orchard_pc_index', array( 'option_name' => $row->option_name, 'option_value' => $row->option_value ) );
 		return;
 	}
-	// Only acknowledge the exact revision sent. A concurrent content edit keeps its newer job.
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Compare and delete atomically so a concurrent replacement survives.
 	$wpdb->query( $wpdb->prepare( "DELETE FROM $wpdb->options WHERE option_name=%s AND option_value=%s", $row->option_name, $row->option_value ) );
 	wp_cache_delete( $row->option_name, 'options' );
@@ -131,7 +130,7 @@ function orchard_page_cache_child_prefix( $epoch, $parent ) {
 	return 'orchard_pc_v2_' . $epoch . '_p_' . hash( 'sha256', untrailingslashit( $parent ) ) . '_';
 }
 
-// An index parent distinct from every absolute pagination URL.
+// Not URLs, so they never collide with a page's pagination parent.
 const ORCHARD_PAGE_LIST_DEPENDENCY = 'core/page-list';
 const ORCHARD_POST_LIST_DEPENDENCY = 'core/post-listing';
 
@@ -160,7 +159,7 @@ function orchard_page_cache_register_dependency( $epoch, $parent, $url ) {
 	return false !== $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->prefix}orchard_pc_index (option_name,option_value) VALUES (%s,%s)", $name, $url ) );
 }
 
-// Record a child before it can be published, so edits can purge the exact URL at the edge.
+// Record a child before it is served, so edits can purge its exact URL at the edge.
 function orchard_page_cache_register_child( $epoch, $url ) {
 	global $wp_rewrite;
 	if ( is_singular() && ( (int) get_query_var( 'page' ) > 1 || (int) get_query_var( 'cpage' ) > 0 ) ) {
@@ -188,7 +187,6 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 		$all[ $url ] = true;
 	}
 	$parents = array_keys( $all );
-	// A public content change can change either membership or ordering in a core post listing.
 	if ( is_array( $dependencies ) ) {
 		$parents = array_merge( $parents, $dependencies );
 	} elseif ( $urls ) {

@@ -131,7 +131,7 @@ final class Orchard_Page_Delivery {
 
 	public static function observe_page_list( $args ) {
 		if ( ( $args['post_type'] ?? '' ) === 'page' ) {
-			// Register before get_pages() reads the list, including when it returns no pages.
+			// Register before the query, so an empty list still depends on pages.
 			self::$dependencies_registered = self::$dependencies_registered && orchard_page_cache_register_dependency(
 				self::$context['epoch'], ORCHARD_PAGE_LIST_DEPENDENCY, self::$context['url']
 			);
@@ -142,7 +142,7 @@ final class Orchard_Page_Delivery {
 
 	public static function observe_post_listing( $pre_render, $block ) {
 		if ( in_array( $block['blockName'] ?? '', array( 'core/query', 'core/latest-posts' ), true ) ) {
-			// Record the containing URL before the block selects its posts, even for an empty listing.
+			// Register before the query, so an empty listing still depends on posts.
 			self::$dependencies_registered = self::$dependencies_registered && orchard_page_cache_register_dependency(
 				self::$context['epoch'], ORCHARD_POST_LIST_DEPENDENCY, self::$context['url']
 			);
@@ -152,9 +152,8 @@ final class Orchard_Page_Delivery {
 	}
 
 	public static function observe_guest_nonce( $uid ) {
-		// Core prepares nonces for registered scripts even when it never prints those scripts.
-		// Only exempt direct calls inside those registration functions. A plugin running
-		// on a registration hook can still generate and encode its own nonce.
+		// Core makes nonces for registered scripts it may never print. Exempt only direct calls
+		// from those functions: a plugin on the same hook can still print its own nonce.
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Determine whether core registered a nonce or the response actually generated one. Arguments are excluded.
 		$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 10 );
 		foreach ( $frames as $index => $frame ) {
@@ -295,7 +294,6 @@ final class Orchard_Page_Delivery {
 	}
 
 	public static function start() {
-		// REST, feeds, sitemaps and other non-HTML endpoints own their response headers.
 		$headers = self::headers();
 		if ( is_feed() || is_robots() || is_trackback() || is_favicon() || get_query_var( 'sitemap' ) || get_query_var( 'sitemap-stylesheet' ) ||
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ! self::type( $headers ) ) {
@@ -343,7 +341,7 @@ final class Orchard_Page_Delivery {
 			self::private_response();
 			return;
 		}
-		// Only a clean render can fill the shared entry. Themes can echo campaign values.
+		// Themes can echo campaign values, so only a render without a query string is stored.
 		if ( ( orchard_page_cache_request_value( 'QUERY_STRING' ) ) !== '' ) {
 			if ( self::$settings['preload'] && ! orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $url ) ) ) {
 				orchard_page_cache_queue( 'warm', $url );
@@ -591,8 +589,7 @@ final class Orchard_Page_Delivery {
 		}
 		if ( $observe_video || strpos( $result, 'data-orchard-image' ) !== false ) {
 			$script = '<script defer src="' . esc_url( plugins_url( 'video.js', __FILE__ ) ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- Media is discovered in completed HTML after footer scripts have printed; keep the local URL escaped.
-			// The closing body tag is optional. Anchor at the document end so script
-			// text containing a literal closing tag cannot become the insertion point.
+			// Anchor at the document end: </body> is optional and can appear inside script text.
 			if ( ! preg_match( '~(?:</body>\s*(?:<!--[^<>]*-->\s*)*)?</html>\s*(?:<!--[^<>]*-->\s*)*$~iD', $result, $end, PREG_OFFSET_CAPTURE ) ) {
 				return $html;
 			}
