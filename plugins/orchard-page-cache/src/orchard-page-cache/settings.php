@@ -1,6 +1,7 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/cloudflare-status.php';
+require_once __DIR__ . '/guide.php';
 
 // Stored statuses and rule ownership checks use stable English values. Translate for the current viewer.
 function orchard_page_cache_status_text( $status ) {
@@ -95,6 +96,7 @@ function orchard_page_cache_status_text( $status ) {
 
 function orchard_page_cache_menu() {
 	add_options_page( __( 'Orchard Page Cache', 'orchard-page-cache' ), __( 'Orchard Page Cache', 'orchard-page-cache' ), 'manage_options', 'orchard-page-cache', 'orchard_page_cache_screen' );
+	orchard_page_cache_guide_menu();
 }
 
 function orchard_page_cache_flags() {
@@ -139,10 +141,6 @@ function orchard_page_cache_admin_form( $action, $label ) {
 	<?php
 }
 
-function orchard_page_cache_guide_url( $file ) {
-	return 'https://github.com/stephanelee/wordpress/blob/main/plugins/orchard-page-cache/src/orchard-page-cache/docs/' . $file;
-}
-
 function orchard_page_cache_screen() {
 	if ( ! current_user_can( 'manage_options' ) ) {
 		wp_die( esc_html__( 'Administrator access required.', 'orchard-page-cache' ), '', array( 'response' => 403 ) );
@@ -150,7 +148,8 @@ function orchard_page_cache_screen() {
 	$config = orchard_page_cache_settings();
 	?>
 	<div class="wrap"><h1><?php esc_html_e( 'Orchard Page Cache', 'orchard-page-cache' ); ?></h1>
-	<p><a href="<?php echo esc_url( orchard_page_cache_guide_url( 'settings.md' ) ); ?>"><?php esc_html_e( 'Orchard Page Cache settings guide', 'orchard-page-cache' ); ?></a></p>
+	<p><a href="<?php echo esc_url( orchard_page_cache_guide_url( 'settings.md' ) ); ?>"><?php esc_html_e( 'Orchard Page Cache settings guide', 'orchard-page-cache' ); ?></a>
+		(<a href="<?php echo esc_url( orchard_page_cache_guide_file_url( 'settings' ) ); ?>"><?php esc_html_e( 'Markdown file', 'orchard-page-cache' ); ?></a>)</p>
 	<?php // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only success notice after the admin redirect. ?>
 	<?php if ( isset( $_GET['updated'] ) ) : ?><div class="notice notice-success"><p><?php esc_html_e( 'Cache operation completed. Integration and worker results appear below.', 'orchard-page-cache' ); ?></p></div><?php endif; ?>
 	<h2><?php esc_html_e( 'Cloudflare CDN', 'orchard-page-cache' ); ?></h2>
