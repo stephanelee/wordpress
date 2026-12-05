@@ -4,7 +4,7 @@ Tags: page cache, performance, cdn
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.21
+Stable tag: 1.2.22
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,6 +49,12 @@ Open the site's private `wp-config.php`. Paste these two lines inside its existi
 In WordPress, open Settings > Orchard Page Cache. Enable **Enable Cloudflare HTML headers and purge on changes**. Select **Manage Orchard Cloudflare cache and campaign rules** only if the token has the rule permissions above. Save the settings. Under Cloudflare CDN, select **Check Cloudflare now**. A `CF-Cache-Status: HIT` confirms that Cloudflare served the public homepage from cache.
 
 == Changelog ==
+
+= 1.2.22 =
+* New installations and the recommended profile now use a one-day page lifetime.
+* Read the bundled settings and operations guides inside WordPress.
+* Refresh pages that depend on changed metadata while avoiding unnecessary refreshes of unrelated pages.
+* Recognize phone numbers and timestamps in named fields while continuing to bypass caching for pages containing nonce-like values.
 
 = 1.2.21 =
 * Open the bundled settings guide from Settings > Orchard Page Cache for defaults, examples and an explanation of each control.
