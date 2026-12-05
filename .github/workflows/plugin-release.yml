@@ -1,0 +1,74 @@
+name: Plugin release
+
+on:
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: Plugin to release
+        type: choice
+        options: [orchard-page-cache, orchard-object-cache]
+        required: true
+      version:
+        description: Next version (major.minor.patch)
+        required: true
+        type: string
+      notes:
+        description: User-facing changelog for the changes included in this release
+        required: true
+        type: string
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      PLUGIN: ${{ inputs.plugin }}
+      VERSION: ${{ inputs.version }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Prepare candidate and link to the release PR form
+        run: |
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.txt"
+          python3 .github/scripts/plugin-release.py prepare "$PLUGIN" "$VERSION" --notes-file "$RUNNER_TEMP/notes.txt"
+          branch="release/$PLUGIN/$VERSION"
+          git switch -c "$branch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- README.md "plugins/$PLUGIN"
+          git commit -m "Release $PLUGIN $VERSION"
+          git push origin "HEAD:refs/heads/$branch"
+          echo "[Open the release PR to run candidate CI]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1)" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    if: >-
+      github.event_name == 'pull_request' && github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      checks: read
+      pull-requests: read
+      statuses: read
+      actions: read
+    concurrency: publish-${{ github.event.pull_request.head.ref }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+      - name: Publish the tested ZIP at the merged commit
+        run: bash .github/scripts/publish-release.sh
