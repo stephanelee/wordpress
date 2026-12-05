@@ -126,6 +126,26 @@ function orchard_page_cache_safe_cookie_name( $name ) {
 		! preg_match( '/wordpress|wp[-_]|woocommerce|wc[-_]|sess|auth|login|user|member|pass|cart|token|nonce|csrf|customer|identity|account|comment|phpsess|sso|jwt|sid|logged|private|secure|access/i', $name );
 }
 
+function orchard_page_cache_cookie_excluded( $name, $excluded ) {
+	foreach ( orchard_page_cache_lines( $excluded ) as $pattern ) {
+		$prefix = substr( $pattern, -1 ) === '*';
+		if ( $prefix ? strpos( $name, substr( $pattern, 0, -1 ) ) === 0 : $name === $pattern ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function orchard_page_cache_edge_cookie_names( $config ) {
+	$names = array();
+	foreach ( orchard_page_cache_lines( $config['cookie_names'] ?? '' ) as $name ) {
+		if ( orchard_page_cache_safe_cookie_name( $name ) && ! orchard_page_cache_cookie_excluded( $name, $config['cookie_exclusions'] ?? '' ) ) {
+			$names[] = $name;
+		}
+	}
+	return array_values( array_unique( $names ) );
+}
+
 function orchard_page_cache_cookies_ok( $names, $excluded = '' ) {
 	$raw = orchard_page_cache_request_value( 'HTTP_COOKIE' );
 	if ( $raw === '' ) {
@@ -143,11 +163,8 @@ function orchard_page_cache_cookies_ok( $names, $excluded = '' ) {
 			isset( $found[ $name ] ) || ! preg_match( '/^[a-zA-Z0-9._%~-]{0,256}$/D', $pair[1] ) ) {
 			return false;
 		}
-		foreach ( orchard_page_cache_lines( $excluded ) as $pattern ) {
-			$prefix = substr( $pattern, -1 ) === '*';
-			if ( $prefix ? strpos( $name, substr( $pattern, 0, -1 ) ) === 0 : $name === $pattern ) {
-				return false;
-			}
+		if ( orchard_page_cache_cookie_excluded( $name, $excluded ) ) {
+			return false;
 		}
 		$found[ $name ] = true;
 	}

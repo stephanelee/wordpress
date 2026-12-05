@@ -11,6 +11,8 @@ function orchard_page_cache_status_text( $status ) {
 			return __( 'Disabled.', 'orchard-page-cache' );
 		case 'Synchronized.':
 			return __( 'Synchronized.', 'orchard-page-cache' );
+		case 'Synchronized. Cloudflare rejected the cookie allowlist rule, so requests with cookies skip the edge. Matching cookie names needs a Business or Enterprise plan.':
+			return __( 'Synchronized. Cloudflare rejected the cookie allowlist rule, so requests with cookies skip the edge. Matching cookie names needs a Business or Enterprise plan.', 'orchard-page-cache' );
 		case 'Unmanaged.':
 			return __( 'Unmanaged.', 'orchard-page-cache' );
 		case 'No eligible paths configured.':

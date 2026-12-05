@@ -222,7 +222,13 @@ function orchard_page_cache_cf( $method, $path, $data = null ) {
 	return $reply['result'] ?? array();
 }
 
-function orchard_page_cache_rule_specs( $config ) {
+function orchard_page_cache_edge_cookie_condition( $names ) {
+	$cookie = '(?:' . implode( '|', $names ) . ')=[A-Za-z0-9._%~-]{0,256}';
+	return '(len(http.cookie) eq 0 or http.cookie matches ' . wp_json_encode( '^' . $cookie . '(?:;[ ]?' . $cookie . ')*$' ) . ')';
+}
+
+function orchard_page_cache_rule_specs( $config, $edge_cookies = true ) {
+	$cookie_names = $edge_cookies ? orchard_page_cache_edge_cookie_names( $config ) : array();
 	$site = wp_parse_url( home_url( '/' ) );
 	$root = trailingslashit( $site['path'] ?? '/' );
 	$query = 'not (raw.http.request.uri contains "?")';
@@ -266,14 +272,15 @@ function orchard_page_cache_rule_specs( $config ) {
 		$private[] = 'starts_with(lower(http.request.uri.path),' . wp_json_encode( $prefix, JSON_UNESCAPED_SLASHES ) . ')';
 	}
 	$conditions[] = 'not (' . implode( ' or ', $private ) . ')';
-	$private_headers = '"cookie" "authorization" "proxy-authorization" "x-forwarded-authorization" "x-forwarded-host" "x-forwarded-user" ' .
+	$private_headers = ( $cookie_names ? '' : '"cookie" ' ) . '"authorization" "proxy-authorization" "x-forwarded-authorization" "x-forwarded-host" "x-forwarded-user" ' .
 		'"x-remote-user" "cf-access-jwt-assertion" "cf-access-authenticated-user-email" "x-api-key" "x-auth-token" "x-wp-nonce" ' .
 		'"range" "if-range" "if-match" "if-none-match" "if-modified-since" "if-unmodified-since" "x-requested-with" "origin" ' .
 		'"cache-control" "pragma" "x-http-method-override" "x-original-url" "x-rewrite-url" "transfer-encoding" "content-length"';
 	$navigation = '(http.request.method eq "GET" and not http.request.headers.truncated and len(http.request.headers["accept"]) eq 1 ' .
 		'and (http.request.headers["accept"][0] eq "*/*" or http.request.headers["accept"][0] eq "text/html" or starts_with(http.request.headers["accept"][0],"text/html,")) ' .
 		'and not (lower(http.request.headers["accept"][0]) contains "json") ' .
-		'and not any(lower(http.request.headers.names[*])[*] in {' . $private_headers . '}))';
+		'and not any(lower(http.request.headers.names[*])[*] in {' . $private_headers . '})' .
+		( $cookie_names ? ' and ' . orchard_page_cache_edge_cookie_condition( $cookie_names ) : '' ) . ')';
 	$scope = implode( ' and ', $conditions );
 	$public = $scope . ' and http.request.uri.query eq "" and ' . $query . ' and (http.request.method eq "PURGE" or ' . $navigation . ')';
 	$specs = array( 'public' => array( 'expression' => '(' . $public . ')',
@@ -309,6 +316,12 @@ function orchard_page_cache_sync_rules( $enable = null ) {
 		}
 	}
 	$cache = orchard_page_cache_sync_phase( $ref, $specs, false );
+	$cookies_skip_edge = false;
+	if ( is_wp_error( $cache ) && $specs && orchard_page_cache_edge_cookie_names( $config ) ) {
+		$specs = orchard_page_cache_rule_specs( $config, false );
+		$cache = orchard_page_cache_sync_phase( $ref, $specs, false );
+		$cookies_skip_edge = ! is_wp_error( $cache );
+	}
 	// A failed cache rule must not enable a new rewrite. Still clean up a retired rewrite.
 	$rewrite = true;
 	if ( ( isset( $specs['campaign'] ) && ! is_wp_error( $cache ) ) ||
@@ -324,6 +337,9 @@ function orchard_page_cache_sync_rules( $enable = null ) {
 			$errors[] = 'Campaign URL Rewrite Rule: ' . $rewrite->get_error_message();
 		}
 		return orchard_page_cache_rule_status( implode( ' ', $errors ) );
+	}
+	if ( $cookies_skip_edge ) {
+		return orchard_page_cache_rule_status( 'Synchronized. Cloudflare rejected the cookie allowlist rule, so requests with cookies skip the edge. Matching cookie names needs a Business or Enterprise plan.' );
 	}
 	return orchard_page_cache_rule_status( $specs ? 'Synchronized.' : ( $enable ? 'No eligible paths configured.' : 'Disabled.' ) );
 }

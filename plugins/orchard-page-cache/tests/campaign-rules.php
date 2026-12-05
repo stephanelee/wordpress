@@ -9,11 +9,12 @@ define( 'ORCHARD_CF_API_TOKEN', 'offline-fixture' );
 $sets = array();
 $writes = 0;
 $deny_rewrite = false;
+$deny_regex = false;
 $cache_phase = 'http_request_cache_settings';
 $rewrite_phase = 'http_request_transform';
 $config = array( 'edge' => 1, 'manage_rules' => 1, 'campaigns' => 1, 'all_public_routes' => 0, 'edge_paths' => '/' );
 add_filter( 'pre_option_orchard_page_cache_settings', static function () use ( &$config ) { return $config; } );
-add_filter( 'pre_http_request', static function ( $pre, $args, $url ) use ( &$sets, &$writes, &$deny_rewrite, $rewrite_phase ) {
+add_filter( 'pre_http_request', static function ( $pre, $args, $url ) use ( &$sets, &$writes, &$deny_rewrite, &$deny_regex, $rewrite_phase ) {
 	$path = explode( '/', trim( wp_parse_url( $url, PHP_URL_PATH ), '/' ) );
 	if ( ( $path[4] ?? '' ) !== 'rulesets' ) {
 		return new WP_Error( 'offline', 'Unexpected HTTP request' );
@@ -34,6 +35,8 @@ add_filter( 'pre_http_request', static function ( $pre, $args, $url ) use ( &$se
 		$id = $path[7] ?? $data['ref'];
 		if ( $phase === $rewrite_phase && $deny_rewrite ) {
 			$code = 403;
+		} elseif ( $deny_regex && strpos( $data['expression'] ?? '', ' matches ' ) !== false ) {
+			$code = 400;
 		} elseif ( $method === 'DELETE' ) {
 			unset( $sets[ $phase ]['rules'][ $id ] );
 			++$writes;
@@ -82,6 +85,30 @@ $deny_rewrite = true;
 campaign_check( strpos( orchard_page_cache_sync_rules(), '403' ) !== false && get_option( 'orchard_pc_remote_campaign' ), 'Failed removal must be retryable' );
 $deny_rewrite = false;
 campaign_check( orchard_page_cache_sync_rules() === 'Synchronized.' && $sets[ $rewrite_phase ]['rules'] === array( 'other' => $foreign ), 'Campaign disable must remove only its own rewrite' );
+$public_rule = static function () use ( &$sets, $cache_phase, $prefix ) {
+	return $sets[ $cache_phase ]['rules'][ $prefix . '_public' ]['expression'];
+};
+campaign_check( strpos( $public_rule(), '"cookie"' ) !== false && strpos( $public_rule(), ' matches ' ) === false, 'An empty allowlist let cookies reach the edge' );
+$config['cookie_names'] = "_ga\n_ga_ABC123\nwp_test";
+$config['cookie_exclusions'] = '_ga_*';
+campaign_check( orchard_page_cache_sync_rules() === 'Synchronized.', 'Cookie allowlist rule failed' );
+campaign_check( strpos( $public_rule(), '"cookie"' ) === false && preg_match( '/http\.cookie matches ("[^"]+")/', $public_rule(), $cookie_rule ), 'Allowlisted cookies still skip the edge' );
+$cookie_pattern = '/' . str_replace( '/', '\/', json_decode( $cookie_rule[1] ) ) . '/D';
+foreach ( array( '_ga=GA1.2.3.4' => 1, '_ga=1; _ga=2' => 1, '_ga=1;_ga=2' => 1, '_ga_ABC123=GS1.1' => 0, '_ga=1; wordpress_logged_in_x=y' => 0,
+	'wp_test=1' => 0, '_ga=a b' => 0, '_ga=1;' => 0, '' => 0 ) as $header => $edge ) {
+	campaign_check( $edge === preg_match( $cookie_pattern, $header ), 'Cookie allowlist pattern misjudged ' . $header );
+}
+$deny_regex = true;
+$config['cookie_names'] = "_ga\n_gid";
+$fallback = orchard_page_cache_sync_rules();
+campaign_check( strpos( $fallback, 'cookie allowlist' ) !== false && strpos( $public_rule(), '"cookie"' ) !== false && strpos( $public_rule(), ' matches ' ) === false,
+	'A rejected cookie rule did not fall back to cookie-free requests' );
+$count = $writes;
+campaign_check( orchard_page_cache_sync_rules() === $fallback && $writes === $count, 'Repeated fallback synchronization wrote rules' );
+$deny_regex = false;
+$config['cookie_names'] = '';
+$config['cookie_exclusions'] = '';
+campaign_check( orchard_page_cache_sync_rules() === 'Synchronized.' && strpos( $public_rule(), '"cookie"' ) !== false, 'Clearing the allowlist kept cookies at the edge' );
 $config['campaigns'] = 1;
 orchard_page_cache_sync_rules();
 campaign_check( orchard_page_cache_sync_rules( false ) === 'Disabled.' && empty( $sets[ $cache_phase ]['rules'] ) &&
