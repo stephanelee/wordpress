@@ -2,6 +2,7 @@
 namespace Orchard\ObjectCache;
 
 final class Orchard_Object_Cache {
+	private const ZERO_EXPIRY_RETENTION_SECONDS = 604800;
 	public $cache_hits   = 0;
 	public $cache_misses = 0;
 	private $local       = array();
@@ -156,7 +157,7 @@ final class Orchard_Object_Cache {
 		return \is_object( $value ) ? clone $value : $value;
 	}
 
-	// URL plans wrap raw values so useful URL hits can be counted separately.
+	// URL plans wrap raw values so their hits are counted separately.
 	private function take_ahead( $scope, $key ) {
 		$raw = $this->ahead[ $scope ][ $key ];
 		unset( $this->ahead[ $scope ][ $key ] );
@@ -252,8 +253,7 @@ final class Orchard_Object_Cache {
 	public function get( $key, $group = '', $force = false, &$found = null ) {
 		$group = $group ?: 'default';
 		$scope = $this->scope( $group );
-		// Only validated integer and string keys enter the local cache. A hit
-		// can skip trimming the same key on every get_option() or metadata read.
+		// Only valid int and string keys are cached locally, so a hit skips trimming the key.
 		$usable = ! $force || isset( $this->volatile[ $group ] ) || $this->store->error !== '';
 		if ( $usable && ( \is_string( $key ) || \is_int( $key ) ) && isset( $this->local[ $scope ][ $key ] ) ) {
 			$entry = $this->local[ $scope ][ $key ];
@@ -314,7 +314,6 @@ final class Orchard_Object_Cache {
 		return \is_object( $entry[0] ) ? clone $entry[0] : $entry[0];
 	}
 
-	/** Start learning after WordPress resolves a public route. Replay only raw cache entries. */
 	public function start_route( string $path, bool $rendering = true ) {
 		$id = hash( 'sha256', $path );
 		if ( null !== $this->route ) {
@@ -383,7 +382,6 @@ final class Orchard_Object_Cache {
 		}
 		$route = $this->route;
 		$this->route = null;
-		// All groups share the same replay, including groups with only one key.
 		if ( $route['rendering'] && $route['blog'] === $this->blog_prefix && $this->learned_count >= 3 ) {
 			ksort( $this->learned, SORT_STRING );
 			$keys = array_map( static function ( $group ) {
@@ -416,9 +414,8 @@ final class Orchard_Object_Cache {
 		return $seconds > 0 ? sprintf( '%.3F', \microtime( true ) + $seconds ) : 0;
 	}
 
-	// Keep zero-expiry objects on the seven-day Redis retention policy.
 	private function redis_expiry( $deadline ) {
-		return $deadline ? '@' . str_replace( '.', '', $deadline ) : 604800;
+		return $deadline ? '@' . str_replace( '.', '', $deadline ) : self::ZERO_EXPIRY_RETENTION_SECONDS;
 	}
 
 	private function write( string $op, array $data, $group, $expire ): array {

@@ -17,8 +17,8 @@ function uses_custom_prefix( array $config ): bool {
 	return isset( $config['prefix'] ) && is_string( $config['prefix'] ) && trim( $config['prefix'] ) !== '';
 }
 
-// The drop-in runs before the option API has a working object cache. All blogs
-// and PHP workers in one installation must use the same primary options table.
+// Runs before the option API has an object cache. Every blog and worker must read
+// the same primary options table.
 function automatic_identity(): array {
 	global $wpdb;
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Trusted base table. Bypass Redis at bootstrap.
@@ -29,7 +29,7 @@ function automatic_identity(): array {
 	}
 	$id = $rows['orchard_object_cache_installation_id']->option_value ?? '';
 	if ( '' === $id ) {
-		// Only one worker wins first use. Read back the winner, including after a concurrent insert.
+		// One worker wins the insert. Read back the winner either way.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->base_prefix}options (option_name, option_value, autoload) VALUES ('orchard_object_cache_installation_id', %s, 'no')", bin2hex( random_bytes( 16 ) ) ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -38,7 +38,7 @@ function automatic_identity(): array {
 	if ( ! is_string( $id ) || ! preg_match( '/^[0-9a-f]{32}$/D', $id ) ) {
 		return array_merge( array( null ), $markers );
 	}
-	// Site URL and deployment identity also distinguish typical clones of the same database.
+	// Site URL and deployment settings tell apart clones of the same database.
 	return array_merge( array( implode( "\0", array( $id, $rows['siteurl']->option_value, defined( 'WP_SITEURL' ) ? WP_SITEURL : '',
 		defined( 'WP_HOME' ) ? WP_HOME : '', defined( 'WP_ENVIRONMENT_TYPE' ) ? WP_ENVIRONMENT_TYPE : '',
 		defined( 'AUTH_KEY' ) ? hash( 'sha256', AUTH_KEY ) : '', DB_HOST, DB_NAME, $wpdb->base_prefix, ABSPATH ) ) ), $markers );

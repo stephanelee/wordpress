@@ -149,8 +149,7 @@ if op == 'record' or op == 'stats' then
     return {1}
 end
 
--- A byte at the first disallowed offset means the value cannot fit. The probe and
--- GET are atomic inside this script and use the same commands as existing installs.
+-- A byte at offset budget means the value is too large. The probe and GET are atomic here.
 local function bounded_string(key, budget)
     if redis.call('GETRANGE', key, budget, budget) == '' then
         local value = redis.call('GET', key)
@@ -170,7 +169,6 @@ local function bounded_field(group, field, budget)
     if size > 0 and size <= budget then return redis.call('HGET', group, field) end
 end
 
--- All groups in a public route share one round trip and one byte budget.
 if op == 'route_prime' then
     local reply, budget = {}, math.min(65536, tonumber(ARGV[4]))
     local i, remaining = 5, 64
@@ -285,8 +283,8 @@ end
 
 if hash then
     local group = root .. ':' .. generation
-    -- After two cold single reads, optionally bring a small group's other fields
-    -- across the wire. HSTRLEN bounds the response even when one field is huge.
+    -- After two cold reads, prefetch a small group's other fields. HSTRLEN bounds
+    -- the reply even when one field is huge.
     if op == 'prime' then
         local field = ARGV[4]
         local value = redis.call('HGET', group, field)
@@ -363,7 +361,7 @@ if hash then
         if #fields > 0 then
             redis.call(deadline and 'HPEXPIREAT' or 'HEXPIRE', group, deadline or ttl, 'FIELDS', #fields, unpack(fields))
         end
-        -- Every unconditional HSET succeeded; avoid sending one integer per field.
+        -- A full HSET needs no per-field results.
         return op == 'set' and tagged({}) or result
     end
 end
@@ -457,8 +455,8 @@ for i = 5, #ARGV, 2 do
         result[#result+1] = written and 1 or 0
     end
 end
--- A bounded directory of names helps a fresh worker batch its next cold reads.
--- Values and deadlines always come from the authoritative per-object keys.
+-- A bounded name directory lets a fresh worker batch cold reads. Values and
+-- deadlines still come from the per-object keys.
 if op == 'set' and #ARGV >= 8 then
     local sample = {}
     for i = 5, math.min(#ARGV, 515), 2 do
@@ -466,8 +464,7 @@ if op == 'set' and #ARGV >= 8 then
     end
     set_string(root .. ':sample:' .. id, cmsgpack.pack(sample))
 elseif op == 'add' or (op == 'set' and scope == 'g:translation_files') then
-    -- WordPress often populates groups with add/add_multiple. Remember only
-    -- names that were actually inserted. Failed adds need no metadata I/O.
+    -- Remember only names an add actually inserted.
     local sample, sample_key
     for i = 1, #result do
         local name = ARGV[3 + i * 2]
