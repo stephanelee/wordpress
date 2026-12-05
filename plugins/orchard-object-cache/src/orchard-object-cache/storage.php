@@ -19,7 +19,7 @@ final class Orchard_Object_Store {
 	private $signing_key;
 	private $dispatched = false;
 	// The release test checks this against cache.lua. Redis normally has the script.
-	private const SCRIPT_SHA = '306b3cf2dc08bbcab5a033a21d75fb8d20f8eacd';
+	private const SCRIPT_SHA = '69e6d20508725d9235c97897e7ae8082c1b49917';
 	private $generations = array();
 	private $bootstrap_markers;
 	private $identity;
@@ -295,7 +295,6 @@ final class Orchard_Object_Store {
 		return (string) $this->root;
 	}
 
-	// Unlinking the generation directory retires all objects in constant work.
 	public function retire_namespace(): bool {
 		return null !== $this->run( 'flush', '' );
 	}

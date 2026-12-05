@@ -8,7 +8,7 @@ A page can have three cached copies. The disk copy lets WordPress serve a page w
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| Disk lifetime in seconds (0 keeps the page until purge) | 0 | Keep the disk copy until a relevant edit or cache clear. Enter 1–86,400 for a time limit. For example, 3,600 expires a copy after one hour even if no edit occurs. A positive value also caps browser and Cloudflare freshness at the remaining disk lifetime. |
+| Disk lifetime in seconds (0 keeps the page until purge) | 86,400 (1 day) | How long a disk copy can be served without a relevant edit. Range 0–86,400. The limit refreshes pages that show changes the plugin can't detect, such as theme option panels. Use 0 to keep copies until a relevant edit or cache clear. A positive value also caps browser and Cloudflare freshness at the remaining disk lifetime. |
 | Public HTML browser lifetime in seconds (0 requests no-store) | 60 | How long a visitor’s browser can reuse eligible HTML. Range 0–31,536,000. Use 0 to request no browser storage. A site purge cannot recall a fresh copy already in a visitor’s browser. |
 | Cloudflare HTML lifetime in seconds | 31,536,000 (1 year) | How long Cloudflare can reuse eligible HTML when the Cloudflare integration is enabled. Range 1–31,536,000. A successful purge can remove a copy sooner. |
 
