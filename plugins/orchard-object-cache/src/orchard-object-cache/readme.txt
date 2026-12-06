@@ -24,7 +24,7 @@ Orchard Object Cache sends no telemetry to its developers. Aggregate cache metri
 
 Your host needs a writable standalone Redis server (6.0 or later) and the PhpRedis extension (5.3 or later) enabled for WordPress. If you use WP-CLI, enable PhpRedis for command-line PHP too.
 
-1. Check your Redis connection details. If WordPress can reach Redis at `127.0.0.1:6379` on database `0` without a password or TLS, skip configuration. For a different host, port, database, or security setting, define `ORCHARD_REDIS` in `wp-config.php` before WordPress loads.
+1. Check your Redis connection details. Use the unauthenticated localhost default only when every process with Redis access is trusted. On shared hosts, restrict Redis access with credentials and set a site-specific `signing_key` in `ORCHARD_REDIS`. For a different host, port, database, or security setting, define `ORCHARD_REDIS` in `wp-config.php` before WordPress loads.
 2. If another persistent object cache is active, use that plugin to remove its `object-cache.php` drop-in.
 3. Install and activate Orchard Object Cache from **Plugins**. On multisite, choose **Network Activate**.
 4. Open **Tools → Site Health → Status** to verify the Redis connection, or run `wp orchard-cache health`.
