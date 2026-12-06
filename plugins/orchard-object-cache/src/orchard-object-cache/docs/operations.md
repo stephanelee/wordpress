@@ -7,7 +7,7 @@ Orchard Object Cache persists WordPress objects in standalone Redis through PhpR
 Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+ and standalone Redis 6.0+. Enable the PHP extension for both the web server and WP-CLI.
 
 1. If another object cache is active, use its own disable control to remove its object-cache.php drop-in, then deactivate that plugin. WordPress loads one object cache per installation.
-2. Use the unauthenticated default at `127.0.0.1:6379`, database `0`, only when every process with Redis access is trusted. On shared hosts, restrict access with Redis credentials and configure a long random `signing_key` unique to this site. Supply the same secret to every WordPress worker and WP-CLI. Use TLS for remote Redis. For other connection details, define `ORCHARD_REDIS` in `wp-config.php` before WordPress loads. Include only the settings your host requires. The default timeout is 0.5 seconds.
+2. Skip this step if Redis is available at `127.0.0.1:6379` on database `0` without authentication or TLS. For other connection details, define `ORCHARD_REDIS` in `wp-config.php` before WordPress loads. Include only the settings your host requires. The default timeout is 0.5 seconds.
 3. Upload the Orchard Object Cache ZIP under **Plugins → Add Plugin → Upload Plugin** and activate it. Use network activation on multisite. Keep the folder name orchard-object-cache. Activation verifies a Redis write, read and delete, clears the Orchard Object Cache namespace and installs the loader in wp-content. The default installer needs write permission and hard-link support in that directory. An existing foreign drop-in stops installation.
 4. Open **Tools → Site Health → Status** or run `wp orchard-cache health`. A fresh WordPress request must pass the persistent write/read/delete check.
 
@@ -23,14 +23,13 @@ define('ORCHARD_REDIS', [
     'cafile'   => '/etc/ssl/certs/redis-ca.pem',
     'username' => 'wordpress',
     'password' => getenv('ORCHARD_REDIS_PASSWORD'),
-    'signing_key' => getenv('ORCHARD_REDIS_SIGNING_KEY'),
     'prefix'   => 'example-production',
     'timeout'  => 0.5,
     'log'      => true,
 ]);
 ```
 
-Use the DNS name on the server certificate. TLS verifies the chain and hostname and uses the system trust store if cafile and capath are omitted. For mutual TLS, set local_cert, local_pk and, if needed, passphrase. The database option selects a logical Redis database. Supply the password and signing key in the PHP-FPM and CLI environments when using the example.
+Use the DNS name on the server certificate. TLS verifies the chain and hostname and uses the system trust store if cafile and capath are omitted. For mutual TLS, set local_cert, local_pk and, if needed, passphrase. The database option selects a logical Redis database. Supply the password in the PHP-FPM and CLI environments when using the example.
 
 ### Redis namespace on a new website
 
