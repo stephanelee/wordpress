@@ -45,3 +45,7 @@ Merge the release PR when you are ready to publish. The **Plugin release → pub
 Tags are scoped to each plugin, for example `orchard-page-cache/v1.2.22` and `orchard-object-cache/v1.3.18`. Open the release under **GitHub → Releases** and use the named plugin ZIP under **Assets**. GitHub’s generated source archives contain the entire repository.
 
 If publication is interrupted after merge, inspect the failed step and rerun the failed job from that workflow run. It can resume a partially uploaded draft and verifies the asset before publishing. A conflicting tag or mismatched asset needs investigation. Use a new version for changes to an already published plugin.
+
+## Clean up a published release branch
+
+After publication, confirm the release PR is merged into `main` and the published GitHub Release contains the named plugin ZIP. Check that the branch has no newer commits or open PRs, then delete the merged `release/<plugin>/<version>` branch. Keep the version tag and release asset available for downloads.
