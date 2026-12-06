@@ -267,7 +267,7 @@ function orchard_page_cache_rule_specs( $config ) {
 	$private_headers = '"cookie" "authorization" "proxy-authorization" "x-forwarded-authorization" "x-forwarded-host" "x-forwarded-user" ' .
 		'"x-remote-user" "cf-access-jwt-assertion" "cf-access-authenticated-user-email" "x-api-key" "x-auth-token" "x-wp-nonce" ' .
 		'"range" "if-range" "if-match" "if-none-match" "if-modified-since" "if-unmodified-since" "x-requested-with" "origin" ' .
-		'"cache-control" "pragma" "x-http-method-override" "x-original-url" "x-rewrite-url" "transfer-encoding" "content-length"';
+		'"dnt" "sec-gpc" "cache-control" "pragma" "x-http-method-override" "x-original-url" "x-rewrite-url" "transfer-encoding" "content-length"';
 	$navigation = '(http.request.method eq "GET" and not http.request.headers.truncated and len(http.request.headers["accept"]) eq 1 ' .
 		'and (http.request.headers["accept"][0] eq "*/*" or http.request.headers["accept"][0] eq "text/html" or starts_with(http.request.headers["accept"][0],"text/html,")) ' .
 		'and not (lower(http.request.headers["accept"][0]) contains "json") ' .

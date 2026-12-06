@@ -161,7 +161,7 @@ function orchard_page_cache_complete_html( $html ) {
 function orchard_page_cache_browser_headers( $browser, $remaining ) {
 	$browser = $remaining ? min( $browser, $remaining ) : $browser;
 	if ( $browser > 0 ) {
-		header( 'Vary: Cookie, Authorization', false );
+		header( 'Vary: Cookie, Authorization, DNT, Sec-GPC', false );
 	}
 	header( 'Cache-Control: private, ' . ( $browser > 0 ? 'max-age=' . $browser : 'no-store' ) );
 }

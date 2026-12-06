@@ -190,6 +190,23 @@ function orchard_page_cache_screen() {
 	</div><?php
 }
 
+function orchard_page_cache_storage_notice() {
+	$screen = get_current_screen();
+	if ( ! $screen || ! in_array( $screen->id, array( 'plugins', 'settings_page_orchard-page-cache' ), true ) || ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+	$dir = orchard_page_cache_prepare_directory();
+	if ( $dir && wp_is_writable( $dir ) ) {
+		return;
+	}
+	$parent = defined( 'ORCHARD_CACHE_DIR' ) ? ORCHARD_CACHE_DIR : WP_CONTENT_DIR;
+	echo '<div class="notice notice-warning"><p>' . esc_html( sprintf(
+		/* translators: %s: configured parent of the page cache directory. */
+		__( 'Orchard Page Cache cannot prepare writable disk storage under %s. Check directory permissions and the .htaccess guard. Creating the guard requires hard-link support. You can set ORCHARD_CACHE_DIR to a writable private parent on a filesystem that supports hard links.', 'orchard-page-cache' ),
+		is_string( $parent ) ? $parent : 'ORCHARD_CACHE_DIR'
+	) ) . '</p></div>';
+}
+
 function orchard_page_cache_require_admin_post() {
 	if ( ! current_user_can( 'manage_options' ) || ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'POST' ) {
 		wp_die( esc_html__( 'Administrator POST required.', 'orchard-page-cache' ), '', array( 'response' => 403 ) );

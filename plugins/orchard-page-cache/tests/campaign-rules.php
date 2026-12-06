@@ -54,6 +54,11 @@ $prefix = get_option( 'orchard_pc_rule_ref' );
 $id = $prefix . '_campaign';
 $rule = $sets[ $rewrite_phase ]['rules'][ $id ];
 campaign_check( $rule['action'] === 'rewrite' && $rule['enabled'] && isset( $sets[ $cache_phase ]['rules'][ $prefix . '_public' ] ), 'Both rules must exist' );
+foreach ( array( $rule, $sets[ $cache_phase ]['rules'][ $prefix . '_public' ] ) as $managed_rule ) {
+	foreach ( array( 'dnt', 'sec-gpc' ) as $signal ) {
+		campaign_check( strpos( $managed_rule['expression'], '"' . $signal . '"' ) !== false, 'Missing privacy header exclusion: ' . $signal );
+	}
+}
 $query = $rule['action_parameters']['uri']['query']['expression'];
 foreach ( ORCHARD_CAMPAIGN_NAMES as $name ) {
 	campaign_check( strpos( $query, '"' . $name . '"' ) !== false, 'Missing campaign parameter' );

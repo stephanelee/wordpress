@@ -137,6 +137,7 @@ if ( ! is_multisite() ) {
 	add_action( 'orchard_page_cache_maintenance', 'orchard_page_cache_check_cdn', 20 );
 	add_action( 'admin_post_orchard_page_cache_check_cdn', 'orchard_page_cache_check_cdn_now' );
 	add_action( 'admin_menu', 'orchard_page_cache_menu' );
+	add_action( 'admin_notices', 'orchard_page_cache_storage_notice' );
 	add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), static function ( $links ) {
 		if ( current_user_can( 'manage_options' ) ) {
 			$url = admin_url( 'options-general.php?page=orchard-page-cache' );
