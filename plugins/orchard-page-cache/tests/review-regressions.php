@@ -663,6 +663,61 @@ try {
 }
 $leaf = orchard_page_cache_prepare_directory();
 orchard_test_expect( is_string( $leaf ) && is_dir( $leaf ), 'The cache directory could not be prepared' );
+require_once ABSPATH . 'wp-admin/includes/admin.php';
+set_current_screen( 'plugins' );
+wp_set_current_user( $admins[0] );
+$guard = $leaf . '/.htaccess';
+orchard_test_expect( ! file_exists( $guard ), 'Expected an inherited storage guard' );
+try {
+	file_put_contents( $guard, '# custom guard' );
+	ob_start();
+	orchard_page_cache_storage_notice();
+	$notice = ob_get_clean();
+	orchard_test_expect( false !== strpos( $notice, 'ORCHARD_CACHE_DIR' ) && '# custom guard' === file_get_contents( $guard ), 'Storage failure was silent or replaced an existing guard' );
+} finally {
+	wp_delete_file( $guard );
+}
+ob_start();
+orchard_page_cache_storage_notice();
+orchard_test_expect( '' === ob_get_clean(), 'Storage warning persisted after recovery' );
+wp_set_current_user( 0 );
+
+// A fresh variant can sit behind an expired or collected manifest with the same starting slot.
+$ctx = array( 'url' => home_url( '/variant-fixture/' ), 'epoch' => wp_generate_uuid4(), 'rev' => '', 'variant' => 'aa' );
+$key = '';
+Orchard_Page_Store::lookup_variant( $ctx, 0, $key );
+$first = $key;
+orchard_test_expect( Orchard_Page_Store::write( $first, 'first', 'text/html', $ctx ), 'First variant write failed' );
+$ctx['variant'] = 'ab';
+Orchard_Page_Store::lookup_variant( $ctx, 0, $key );
+$second = $key;
+orchard_test_expect( $second !== $first && Orchard_Page_Store::write( $second, 'second', 'text/html', $ctx ), 'Colliding variant write failed' );
+$manifest = $leaf . '/' . $first . '.json';
+$expired = json_decode( file_get_contents( $manifest ), true );
+$expired['at'] -= 120;
+file_put_contents( $manifest, wp_json_encode( $expired ) );
+foreach ( array( 'expired', 'removed' ) as $state ) {
+	if ( 'removed' === $state ) {
+		wp_delete_file( $manifest );
+	}
+	$entry = Orchard_Page_Store::lookup_variant( $ctx, 60, $key );
+	orchard_test_expect( $second === $key && 'second' === ( $entry[0] ?? '' ), 'A ' . $state . ' slot hid a fresh variant' );
+}
+$ctx['variant'] = 'ac';
+orchard_test_expect( false === Orchard_Page_Store::lookup_variant( $ctx, 60, $key ) && $first === $key, 'A miss did not select the first reusable slot' );
+
+$old_home = get_option( 'home' );
+file_put_contents( $leaf . '/notes.txt', 'not ours' );
+try {
+	update_option( 'home', $old_home . '/moved' );
+	orchard_test_expect( ! is_file( $leaf . '/' . $second . '.json' ) && is_file( $leaf . '/notes.txt' ), 'Home change missed the old cache or removed a foreign file' );
+	$moved = orchard_page_cache_prepare_directory();
+	orchard_test_expect( $moved && $moved !== $leaf, 'New home reused its previous cache path' );
+} finally {
+	update_option( 'home', $old_home );
+	wp_delete_file( $leaf . '/notes.txt' );
+	orchard_page_cache_prepare_directory();
+}
 try {
 	file_put_contents( $leaf . '/' . str_repeat( 'a', 64 ) . '.html', 'cached' );
 	file_put_contents( $leaf . '/notes.txt', 'not ours' );

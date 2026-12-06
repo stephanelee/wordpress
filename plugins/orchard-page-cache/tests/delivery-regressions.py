@@ -17,12 +17,6 @@ define( 'WP_CACHE', true );
 define( 'WP_USE_THEMES', true );
 define( 'ORCHARD_CACHE_DIR', __DIR__ );
 require_once getenv( 'ORCHARD_WP' ) . '/wp-includes/plugin.php';
-add_action( 'plugins_loaded', static function () {
-    if ( isset( $_SERVER['HTTP_DNT'] ) || isset( $_SERVER['HTTP_SEC_GPC'] ) ) {
-        define( 'DONOTCACHEPAGE', true );
-        header( 'X-Fixture-Consent: declined' );
-    }
-} );
 if ( getenv( 'ORCHARD_CASE' ) === 'baseline' ) {
     add_filter( 'pre_option_active_plugins', static function () { return array(); } );
 }
@@ -153,13 +147,21 @@ with tempfile.TemporaryDirectory() as work:
     # A different variant keeps the following normal cold/hit test independent.
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: accept-encoding'))
     Path(work, 'template.php').write_text(template)
+    consent = '<?php if (isset($_SERVER["HTTP_DNT"]) || isset($_SERVER["HTTP_SEC_GPC"])) { echo "<p>privacy requested</p>"; } ?>'
+    Path(work, 'template.php').write_text(template.replace('<img', consent + '<img'))
+    def check_privacy(case, signal):
+        headers, body = response(script, case, extra={signal: "1"})
+        assert headers["X-Orchard-Cache"] == "BYPASS" and b"<p>privacy requested</p>" in body, (case, signal, headers)
+        assert headers["Cache-Control"] == "private, no-store" and headers["Cloudflare-CDN-Cache-Control"] == "no-store"
+    for signal in ("HTTP_DNT", "HTTP_SEC_GPC"):
+        check_privacy("normal", signal)
     for case, state in (("normal", "MISS"), ("normal", "HIT"), ("early", "EARLY-HIT")):
         headers, body = response(script, case)
         assert headers["X-Orchard-Cache"] == state, (case, headers, body[:180])
         vary = {v.strip().lower() for h in headers.get_all("Vary", []) for v in h.split(",")}
-        assert {"accept-encoding", "cookie", "authorization"} <= vary, vary
+        assert {"accept-encoding", "cookie", "authorization", "dnt", "sec-gpc"} <= vary, vary
         assert headers["Cache-Control"] == "private, max-age=60"
-        assert b'data-orchard-src="/apple.png"' in body
+        assert b'data-orchard-src="/apple.png"' in body and b"<p>privacy requested</p>" not in body
         assert body.count(b"video.js") == 1 and body.index(b"video.js") < body.index(b"</html>")
     proxy = {"HTTP_X_FORWARDED_FOR": "203.0.113.7", "HTTP_X_FORWARDED_PROTO": "https", "HTTP_X_FORWARDED_PORT": "443", "HTTP_X_REAL_IP": "203.0.113.7",
              "HTTP_CF_CONNECTING_IP": "203.0.113.7", "HTTP_CF_RAY": "8f0000000000abcd-YYZ", "HTTP_VIA": "1.1 proxy",
@@ -183,8 +185,8 @@ with tempfile.TemporaryDirectory() as work:
         headers, _ = response(script, case, extra={'HTTP_CACHE_CONTROL': 'no-store'})
         assert headers['X-Orchard-Cache'] == 'BYPASS'
     for signal in ("HTTP_DNT", "HTTP_SEC_GPC"):
-        headers, _ = response(script, "early", extra={signal: "1"})
-        assert headers["X-Orchard-Cache"] != "EARLY-HIT" and headers["X-Fixture-Consent"] == "declined", (signal, headers)
+        check_privacy("normal", signal)
+        check_privacy("early", signal)
     headers, _ = response(script, "early", extra={"HTTP_X_FIXTURE_UNKNOWN": "1"})
     assert headers["X-Orchard-Cache"] == "HIT", headers
     headers, body = response(script, "status")
