@@ -500,16 +500,22 @@ msgstr ""
 msgid "Early delivery —"
 msgstr ""
 
-#: settings.php:195
+#. translators: %s: configured parent of the page cache directory.
+#: settings.php:205
+#, php-format
+msgid "Orchard Page Cache cannot prepare writable disk storage under %s. Check directory permissions and the .htaccess guard. Creating the guard requires hard-link support. You can set ORCHARD_CACHE_DIR to a writable private parent on a filesystem that supports hard links."
+msgstr ""
+
+#: settings.php:212
 msgid "Administrator POST required."
 msgstr ""
 
 #. translators: %s: setting label.
-#: settings.php:241
+#: settings.php:258
 #, php-format
 msgid "Invalid value for %s"
 msgstr ""
 
-#: settings.php:249
+#: settings.php:266
 msgid "Set the Cloudflare zone and API token constants before enabling this integration."
 msgstr ""

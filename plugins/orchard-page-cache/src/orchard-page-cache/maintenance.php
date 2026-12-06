@@ -197,6 +197,12 @@ function orchard_page_cache_option_change( $name, $old = null, $new = null ) {
 function orchard_page_cache_register_maintenance() {
 	orchard_page_cache_register_changes();
 	add_action( 'orchard_page_cache_warm', 'orchard_page_cache_warm' );
+	// WordPress still resolves the old home directory here, including a custom cache root.
+	add_action( 'update_option', static function ( $name ) {
+		if ( 'home' === $name ) {
+			Orchard_Page_Store::remove_all();
+		}
+	} );
 	add_action( 'updated_option', 'orchard_page_cache_option_change', 10, 3 );
 	add_action( 'added_option', 'orchard_page_cache_added_option', 10, 2 );
 	add_action( 'deleted_option', 'orchard_page_cache_option_change', 10, 1 );

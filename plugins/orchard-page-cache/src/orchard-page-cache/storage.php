@@ -155,17 +155,24 @@ final class Orchard_Page_Store {
 		$dir = self::directory( false );
 		$base = wp_json_encode( array( ORCHARD_CACHE_RELEASE, $context['url'], $context['epoch'], $context['rev'] ) );
 		$start = hexdec( $context['variant'][0] );
+		$key = '';
 		for ( $i = 0; $i < 16; ++$i ) {
-			$key = hash( 'sha256', $base . ':' . ( ( $start + $i ) % 16 ) );
-			$meta = $dir ? self::manifest( $dir, $key, $ttl ) : false;
-			if ( ! $meta ) {
+			$slot = hash( 'sha256', $base . ':' . ( ( $start + $i ) % 16 ) );
+			if ( ! $dir ) {
+				$key = $slot;
 				return false;
 			}
-			if ( ( $meta['context']['variant'] ?? '' ) === $context['variant'] ) {
+			$meta = self::manifest( $dir, $slot, $ttl );
+			if ( ! $meta ) {
+				// A previous occupant may have expired before a later, colliding variant.
+				if ( '' === $key ) {
+					$key = $slot;
+				}
+			} elseif ( ( $meta['context']['variant'] ?? '' ) === $context['variant'] ) {
+				$key = $slot;
 				return self::read_body( $dir, $meta );
 			}
 		}
-		$key = '';
 		return false;
 	}
 
