@@ -407,7 +407,8 @@ final class Orchard_Page_Delivery {
 			wp_enqueue_style( 'orchard-page-cache-media', plugins_url( 'media.css', __FILE__ ), array(), ORCHARD_CACHE_RELEASE );
 		}
 		if ( self::$settings['backgrounds'] ) {
-			wp_enqueue_script( 'orchard-page-cache-backgrounds', plugins_url( 'backgrounds.js', __FILE__ ), array(), ORCHARD_CACHE_RELEASE );
+			// Enable the observer CSS before the browser discovers background images.
+			wp_enqueue_script( 'orchard-page-cache-backgrounds', plugins_url( 'backgrounds.js', __FILE__ ), array(), ORCHARD_CACHE_RELEASE, false );
 		}
 	}
 
