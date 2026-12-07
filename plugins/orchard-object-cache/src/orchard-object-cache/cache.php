@@ -7,6 +7,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class Orchard_Object_Cache {
 	private const ZERO_EXPIRY_RETENTION_SECONDS = 604800;
+	private const MAX_DECOMPRESSED_BYTES        = 33554432;
 	public $cache_hits   = 0;
 	public $cache_misses = 0;
 	private $local       = array();
@@ -25,6 +26,7 @@ final class Orchard_Object_Cache {
 	private $compress;
 	private $compressed = 0;
 	private $bytes_saved = 0;
+	private $decompressed_bytes = 0;
 	private $route;
 	private $route_groups = array( 'posts' => true, 'post_meta' => true, 'terms' => true, 'term_meta' => true, 'options' => true, 'post-queries' => true, 'term-queries' => true, 'category_relationships' => true, 'post_tag_relationships' => true, 'post_format_relationships' => true );
 	private $learned = array();
@@ -103,16 +105,31 @@ final class Orchard_Object_Cache {
 		return $wire;
 	}
 
-	private function decode( string $wire, string $scope, $key ): ?array {
-		$wire = $this->verified_payload( $wire, $scope, $key );
+	private function decode( string $wire, string $scope, $key, bool &$discard = true ): ?array {
+		$discard = true;
+		$wire    = $this->verified_payload( $wire, $scope, $key );
 		if ( null === $wire ) {
 			return null;
 		}
 		if ( str_starts_with( $wire, "\x00OCZ1" ) ) {
-			$wire = function_exists( 'gzuncompress' ) ? @gzuncompress( substr( $wire, 5 ), 8388608 ) : false;
-			if ( false === $wire ) {
+			if ( ! function_exists( 'gzuncompress' ) ) {
+				$discard = false;
 				return null;
 			}
+			$remaining = self::MAX_DECOMPRESSED_BYTES - $this->decompressed_bytes;
+			if ( $remaining <= 0 ) {
+				$discard = false;
+				return null;
+			}
+			$limit = min( 8388608, $remaining );
+			$wire  = @gzuncompress( substr( $wire, 5 ), $limit );
+			if ( false === $wire ) {
+				if ( $remaining < 8388608 ) {
+					$discard = false;
+				}
+				return null;
+			}
+			$this->decompressed_bytes += strlen( $wire );
 		}
 		try {
 			$entry = @unserialize( $wire );
@@ -126,8 +143,9 @@ final class Orchard_Object_Cache {
 	}
 
 	private function read_entry( $scope, $key, string $wire ): ?array {
-		$entry = $this->decode( $wire, $scope, $key );
-		if ( null === $entry ) {
+		$discard = true;
+		$entry   = $this->decode( $wire, $scope, $key, $discard );
+		if ( null === $entry && $discard ) {
 			$this->store->run( 'discard', $scope, array( $key, $wire ) );
 		}
 		return $entry;
@@ -414,8 +432,12 @@ final class Orchard_Object_Cache {
 
 	private function deadline( $expire ) {
 		$seconds = (int) $expire;
-		// A decimal string keeps millisecond precision under any PHP serialize_precision setting.
-		return $seconds > 0 ? sprintf( '%.3F', \microtime( true ) + $seconds ) : 0;
+		if ( $seconds > 0 ) {
+			// A decimal string keeps millisecond precision under any PHP serialize_precision setting.
+			return sprintf( '%.3F', \microtime( true ) + $seconds );
+		}
+		// Signed zero-expiry entries bind the retention ceiling inside the authenticated envelope.
+		return $this->store->is_signed() ? sprintf( '%.3F', \microtime( true ) + self::ZERO_EXPIRY_RETENTION_SECONDS ) : 0;
 	}
 
 	private function redis_expiry( $deadline ) {
