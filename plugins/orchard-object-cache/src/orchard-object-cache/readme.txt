@@ -1,7 +1,7 @@
 === Orchard Object Cache ===
 Contributors: orchardp
 Tags: object cache, redis, performance
-Requires at least: 6.1
+Requires at least: 6.9
 Tested up to: 7.1
 Stable tag: 1.3.19
 Requires PHP: 8.0

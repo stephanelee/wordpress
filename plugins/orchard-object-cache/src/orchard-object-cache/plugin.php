@@ -15,13 +15,16 @@ final class Orchard_Object_Plugin {
 		if ( ! is_file( $target ) || is_link( $target ) ) {
 			return false;
 		}
-		$installed = hash_file( 'sha256', $target );
+		$installed = @hash_file( 'sha256', $target );
+		if ( false === $installed ) {
+			return false;
+		}
 		// Recognize previously shipped loaders when deactivating after an upgrade.
 		return in_array( $installed, array(
 			'cd94f26953e97609c72682ca8b4391393402055586ea8478db77380030dbeca5',
 			'a62734cab76329474d53b303f429ed5da8bca31d4b2116bd77dabe77b1de6733',
 			'c57d2bee10716c5baf2a9a856df248c02c86c316c634158a3bce7663321fb1f7',
-			hash_file( 'sha256', __DIR__ . '/drop-in.php' ),
+			@hash_file( 'sha256', __DIR__ . '/drop-in.php' ),
 		), true );
 	}
 

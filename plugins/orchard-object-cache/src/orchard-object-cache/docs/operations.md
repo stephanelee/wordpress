@@ -4,7 +4,7 @@ Orchard Object Cache persists WordPress objects in standalone Redis through PhpR
 
 ## Install
 
-Requires WordPress 6.1+, PHP 8.0+, PhpRedis 5.3+ and standalone Redis 6.0+. Enable the PHP extension for both the web server and WP-CLI.
+Requires WordPress 6.9+, PHP 8.0+, PhpRedis 5.3+ and standalone Redis 6.0+. Enable the PHP extension for both the web server and WP-CLI.
 
 1. If another object cache is active, use its own disable control to remove its object-cache.php drop-in, then deactivate that plugin. WordPress loads one object cache per installation.
 2. Use the unauthenticated default at `127.0.0.1:6379`, database `0`, only when every process with Redis access is trusted. On shared hosts, restrict access with Redis credentials and configure a long random `signing_key` unique to this site. Supply the same secret to every WordPress worker and WP-CLI. Use TLS for remote Redis. For other connection details, define `ORCHARD_REDIS` in `wp-config.php` before WordPress loads. Include only the settings your host requires. The default timeout is 0.5 seconds.
