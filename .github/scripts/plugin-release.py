@@ -24,6 +24,24 @@ def source_files(root):
     return {path.relative_to(root.parent).as_posix(): path for path in files}
 
 
+def superseded_archives(ref, folder, slug, stable):
+    directory = folder / "releases"
+    paths = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", ref, "--", str(directory)], text=True
+    ).splitlines()
+    retained = directory / f"{slug}-{stable}.zip"
+    if str(retained) not in paths:
+        fail(f"Missing previous release ZIP: {retained}")
+    obsolete = []
+    for path in map(Path, paths):
+        match = re.fullmatch(rf"{re.escape(slug)}-({VERSION})\.zip", path.name)
+        if path.parent == directory and match and path != retained:
+            if tuple(map(int, match[1].split("."))) >= tuple(map(int, stable.split("."))):
+                fail(f"Unexpected release ZIP newer than the stable tag: {path}")
+            obsolete.append(path)
+    return obsolete
+
+
 def pack(archive, files):
     # Stable ordering, timestamps and permissions make the ZIP reproducible.
     temporary = archive.with_suffix(".zip.tmp")
@@ -78,13 +96,16 @@ def main():
         if not previous or tuple(map(int, version.split("."))) <= tuple(map(int, previous[1].split("."))):
             fail("The candidate must advance this plugin's version.")
         changed_zips = subprocess.check_output(
-            ["git", "diff", "--name-only", args.base, "HEAD", "--", ":(glob)plugins/*/releases/*.zip"], text=True
+            ["git", "diff", "--no-renames", "--name-status", args.base, "HEAD", "--", ":(glob)plugins/*/releases/*.zip"], text=True
         ).splitlines()
-        if changed_zips != [str(archive)] or subprocess.check_output(["git", "ls-tree", args.base, "--", str(archive)]):
-            fail("A release PR must add exactly one new ZIP and preserve every earlier archive.")
+        obsolete = superseded_archives(args.base, folder, slug, previous[1])
+        expected = {f"A\t{archive}", *(f"D\t{path}" for path in obsolete)}
+        if set(changed_zips) != expected:
+            fail("Add the candidate ZIP, retain the previous ZIP unchanged, and remove only superseded ZIPs for this plugin.")
     if args.operation == "prepare":
         if tuple(map(int, version.split("."))) <= tuple(map(int, old.split("."))) or archive.exists():
             fail("Choose a version newer than the current release and an unused ZIP name.")
+        obsolete = superseded_archives("HEAD", folder, slug, old)
         notes = args.notes_file.read_text().strip() if args.notes_file else ""
         if not notes or any(line.startswith("=") for line in notes.splitlines()):
             fail("Supply changelog text without section headings.")
@@ -122,6 +143,9 @@ def main():
                 fail(f"ZIP differs from source: {name}. Repack and rerun candidate CI.")
     if args.write_notes:
         args.write_notes.write_text(notes + "\n")
+    if args.operation == "prepare":
+        for path in obsolete:
+            path.unlink(missing_ok=True)
     print(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive}")
 
 

@@ -17,7 +17,7 @@ Merge feature and fix PRs to `main` as they are ready. Keep the current plugin v
 3. Open the completed workflow run and follow **Open the release PR to run candidate CI** in its summary. Create the PR against `main` with your GitHub account. This step starts the PR checks.
 4. Check the diff. The release updates the selected plugin’s version header, WordPress.org stable tag, changelog, translation metadata, download links and ZIP. Orchard Page Cache also has a runtime release constant.
 
-The release branch is named `release/<plugin>/<version>`. Keep that name through merge. Each version gets a new ZIP under `plugins/<plugin>/releases/`.
+The release branch is named `release/<plugin>/<version>`. Keep that name through merge. Each plugin’s `releases/` directory keeps its two most recent versions. Preparing a release adds the candidate ZIP, retains the previous stable ZIP for upgrade testing and rollback, and removes older ZIPs for that plugin. Published assets remain available on GitHub Releases.
 
 ## 2. Test the exact ZIP
 
