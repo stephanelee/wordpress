@@ -88,11 +88,12 @@ function orchard_page_cache_early_dir_valid( $dir ) {
 	if ( is_link( $guard_file ) || @file_get_contents( $guard_file ) !== Orchard_Page_Store::GUARD ) {
 		return false;
 	}
-	if ( is_link( $dir . '/.htaccess' ) || file_exists( $dir . '/.htaccess' ) ) {
-		return false;
-	}
-	if ( ! $override && ( is_link( dirname( $dir ) . '/.htaccess' ) || file_exists( dirname( $dir ) . '/.htaccess' ) ) ) {
-		return false;
+	$children = $override ? array( $dir ) : array( dirname( $dir ), $dir );
+	foreach ( $children as $child ) {
+		$htaccess = $child . '/.htaccess';
+		if ( is_link( $htaccess ) || ( file_exists( $htaccess ) && @file_get_contents( $htaccess ) !== Orchard_Page_Store::GUARD ) ) {
+			return false;
+		}
 	}
 	return true;
 }

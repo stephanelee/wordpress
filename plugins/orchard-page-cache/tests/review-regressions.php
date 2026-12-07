@@ -1021,20 +1021,27 @@ try {
 	@rmdir( dirname( $outside_dir ) );
 }
 $orig_perms = fileperms( $prepared_dir ) & 0777;
+$leaf_htaccess = $prepared_dir . '/.htaccess';
+$saved_htaccess = is_file( $leaf_htaccess ) && ! is_link( $leaf_htaccess ) ? file_get_contents( $leaf_htaccess ) : null;
 try {
 	chmod( $prepared_dir, 0770 );
 	orchard_test_expect( ! orchard_page_cache_early_dir_valid( $prepared_dir ), 'Early directory validation accepted a group-writable directory' );
 	chmod( $prepared_dir, $orig_perms );
-	$dangling = $prepared_dir . '/.htaccess';
-	if ( function_exists( 'symlink' ) && @symlink( '/nonexistent-orchard-target', $dangling ) ) {
-		try {
-			orchard_test_expect( ! orchard_page_cache_early_dir_valid( $prepared_dir ), 'Early directory validation accepted a dangling .htaccess symlink' );
-		} finally {
-			@unlink( $dangling );
-		}
+	file_put_contents( $leaf_htaccess, '# allow override' );
+	orchard_test_expect( ! orchard_page_cache_early_dir_valid( $prepared_dir ), 'Early directory validation accepted a modified child .htaccess' );
+	@unlink( $leaf_htaccess );
+	if ( function_exists( 'symlink' ) && @symlink( '/nonexistent-orchard-target', $leaf_htaccess ) ) {
+		orchard_test_expect( ! orchard_page_cache_early_dir_valid( $prepared_dir ), 'Early directory validation accepted a dangling .htaccess symlink' );
+		@unlink( $leaf_htaccess );
 	}
 } finally {
 	chmod( $prepared_dir, $orig_perms );
+	if ( is_link( $leaf_htaccess ) || file_exists( $leaf_htaccess ) ) {
+		@unlink( $leaf_htaccess );
+	}
+	if ( null !== $saved_htaccess ) {
+		file_put_contents( $leaf_htaccess, $saved_htaccess );
+	}
 }
 
 // Guest Origin comparison normalizes scheme/host case and omits default ports.
