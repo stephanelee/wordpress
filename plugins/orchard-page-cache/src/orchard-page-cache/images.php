@@ -1,6 +1,20 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
+function orchard_page_cache_head_end( $html ) {
+	$inside = '(?:"[^"]*"|\'[^\']*\'|[^\'"<>])*';
+	$pattern = '~<!--.*?-->|<(script|style|textarea|title|noscript|template|svg|math)\b' . $inside .
+		'>.*?</\1\s*>|(</head\s*>)~is';
+	if ( preg_match_all( $pattern, $html, $matches, PREG_OFFSET_CAPTURE ) ) {
+		foreach ( $matches[2] as $match ) {
+			if ( '' !== $match[0] && -1 !== $match[1] ) {
+				return $match[1];
+			}
+		}
+	}
+	return false;
+}
+
 function orchard_page_cache_defer_images( $html ) {
 	// Skip raw-text markup. A picture's sources and fallback img must change together.
 	$inside = '(?:"[^"]*"|\'[^\']*\'|[^\'"<>])*';
@@ -8,7 +22,8 @@ function orchard_page_cache_defer_images( $html ) {
 		'>.*?</\1\s*>|<picture\b' . $inside . '>.*?</picture\s*>|</?[a-z][\w:-]*\b' . $inside . '/?>~is';
 	$result = preg_replace_callback( $pattern, function ( $match ) {
 		$original = $match[0];
-		if ( ! preg_match( '~^<(img|picture)\b~i', $original ) || stripos( $original, 'data-orchard-image' ) === false ) {
+		if ( ! preg_match( '~^<(img|picture)\b~i', $original ) || stripos( $original, 'data-orchard-image' ) === false ||
+			stripos( $original, '</noscript' ) !== false ) {
 			return $original;
 		}
 		$test = new WP_HTML_Tag_Processor( $original );
@@ -51,6 +66,6 @@ function orchard_page_cache_defer_images( $html ) {
 	if ( ! is_string( $result ) || $result === $html ) {
 		return $html;
 	}
-	$end = stripos( $result, '</head>' );
+	$end = orchard_page_cache_head_end( $result );
 	return false === $end ? $html : substr_replace( $result, '<noscript><style>[data-orchard-delayed]{display:none!important}</style></noscript>', $end, 0 );
 }

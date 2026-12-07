@@ -84,7 +84,7 @@ defined( 'ABSPATH' ) || exit;
 		file_exists( $dir . '/.htaccess' ) || ( $guard !== dirname( $dir ) && file_exists( dirname( $dir ) . '/.htaccess' ) ) ) {
 		return;
 	}
-	$ttl = max( 0, (int) ( $config['ttl'] ?? 0 ) );
+	$ttl = max( 0, min( DAY_IN_SECONDS, (int) ( $config['ttl'] ?? DAY_IN_SECONDS ) ) );
 	$entry = Orchard_Page_Store::read_at( $dir, $key, $ttl );
 	if ( ! $entry || ( $entry[3]['release'] ?? '' ) !== ORCHARD_CACHE_RELEASE || $entry[3]['url'] !== $url || $entry[3]['rev'] !== $rev || $entry[3]['epoch'] !== $epoch ) {
 		return;

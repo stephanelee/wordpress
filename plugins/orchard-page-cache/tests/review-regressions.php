@@ -813,4 +813,79 @@ orchard_page_cache_apply_profile();
 orchard_test_expect( DAY_IN_SECONDS === orchard_page_cache_settings()['ttl'], 'The recommended profile keeps pages without a lifetime' );
 false === $saved_settings ? delete_option( 'orchard_page_cache_settings' ) : update_option( 'orchard_page_cache_settings', $saved_settings, true );
 
+// Deferred warm retries must move behind due jobs instead of blocking the queue.
+$warm_fail = home_url( '/warm-retry-fail/' );
+$warm_ok = home_url( '/warm-retry-ok/' );
+$warm_handler = static function ( $pre, $args, $url ) use ( $warm_fail, $warm_ok ) {
+	if ( $url === $warm_fail ) {
+		return array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => 500, 'message' => 'Error' ), 'cookies' => array(), 'filename' => null );
+	}
+	if ( $url === $warm_ok ) {
+		return array( 'headers' => array( 'x-orchard-cache' => 'MISS', 'content-type' => 'text/html' ), 'body' => '<html><body>ok</body></html>',
+			'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+	}
+	return $pre;
+};
+$warm_one = static function ( $settings ) {
+	$settings['warm_batch'] = 1;
+	$settings['edge'] = 0;
+	return $settings;
+};
+add_filter( 'option_orchard_page_cache_settings', $warm_one );
+add_filter( 'pre_http_request', $warm_handler, 20, 3 );
+try {
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_warm_' ) . '%' ) ); // phpcs:ignore
+	orchard_page_cache_queue( 'warm', $warm_fail );
+	orchard_page_cache_queue( 'warm', $warm_ok );
+	orchard_page_cache_warm( true );
+	orchard_test_expect( (bool) orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $warm_fail ) ), 'Failed warm job was not kept for retry' );
+	orchard_test_expect( (bool) orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $warm_ok ) ), 'Batch limit was exceeded' );
+	orchard_page_cache_warm( true );
+	orchard_test_expect( null === orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $warm_ok ) ), 'Deferred retry blocked a due warm job behind it' );
+} finally {
+	remove_filter( 'pre_http_request', $warm_handler, 20 );
+	remove_filter( 'option_orchard_page_cache_settings', $warm_one );
+	delete_option( 'orchard_pc_manual_warming' );
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_warm_' ) . '%' ) ); // phpcs:ignore
+}
+
+// Media optimizer counts only eligible images, skips <template>, protects </noscript, and locates the real </head>.
+$optimize = new ReflectionMethod( 'Orchard_Page_Delivery', 'optimize' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$optimize->setAccessible( true );
+}
+$delivery_state( 'settings', array(
+	'media' => 1, 'lazy_images' => 1, 'fixed_skip' => 1, 'eager_images' => 1, 'image_mode' => 'observer',
+	'lazy_videos' => 0, 'lazy_iframes' => 0, 'backgrounds' => 1,
+) );
+$sample_html = '<html><head><!-- </head> --><script>var x = "</head>";</script></head><body>' .
+	'<img class="site-logo" src="/logo.png"><img src="/lead.jpg"><img src="/below.jpg">' .
+	'<template><img src="/in-template.jpg"></template>' .
+	'<img src="/quoted.jpg" alt="bad</noscript>">' .
+	'<div data-orchard-background="/bg.webp"></div></body></html>';
+$optimized = $optimize->invoke( null, $sample_html );
+orchard_test_expect( false === strpos( $optimized, 'data-orchard-src="/logo.png"' ) && false === strpos( $optimized, 'data-orchard-src="/lead.jpg"' ),
+	'Ineligible logo consumed the eager-image allowance' );
+orchard_test_expect( false !== strpos( $optimized, 'data-orchard-src="/below.jpg"' ), 'Eligible below-the-fold image was not deferred' );
+orchard_test_expect( false !== strpos( $optimized, '<template><img src="/in-template.jpg"></template>' ), 'Template image was altered' );
+orchard_test_expect( false === strpos( $optimized, 'data-orchard-src="/quoted.jpg"' ), 'Image containing </noscript was wrapped inside noscript' );
+orchard_test_expect( false !== strpos( $optimized, '<script>var x = "</head>";</script>' ), 'Script containing </head> was corrupted by head injection' );
+$template_only = '<html><head></head><body><template><img src="/only-template.jpg"></template></body></html>';
+orchard_test_expect( false === strpos( $optimize->invoke( null, $template_only ), 'video.js' ), 'Template-only image triggered video.js injection' );
+
+// Updating shared content must rotate the epoch once, not twice across post_updated and wp_after_insert_post.
+$shared_block = orchard_test_post( 'wp_block', 'publish' );
+$epoch_rotations = 0;
+$count_epoch = static function () use ( &$epoch_rotations ) {
+	++$epoch_rotations;
+};
+add_action( 'update_option_orchard_page_cache_epoch', $count_epoch );
+try {
+	wp_update_post( array( 'ID' => $shared_block, 'post_content' => 'Updated once' ) );
+} finally {
+	remove_action( 'update_option_orchard_page_cache_epoch', $count_epoch );
+	wp_delete_post( $shared_block, true );
+}
+orchard_test_expect( 1 === $epoch_rotations, "Shared content edit rotated the epoch $epoch_rotations times" );
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

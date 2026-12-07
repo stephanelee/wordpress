@@ -77,7 +77,7 @@ Normal WordPress delivery keeps up to 16 response-header and locale variants per
 
 ```php
 add_filter( 'orchard_page_cache_negotiated_locale', function ( $negotiated, $path ) {
-	return $negotiated || '/' === $path || str_starts_with( $path, '/shop/' );
+	return $negotiated || '/' === $path || 0 === strpos( $path, '/shop/' );
 }, 10, 2 );
 ```
 

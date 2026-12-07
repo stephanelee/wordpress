@@ -541,8 +541,16 @@ final class Orchard_Page_Delivery {
 		$images = 0;
 		$observe_video = false;
 		$background_rules = array();
-		while ( $tags->next_tag() ) {
+		$template_depth = 0;
+		while ( $tags->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
 			$name = $tags->get_tag();
+			if ( 'TEMPLATE' === $name ) {
+				$template_depth = $tags->is_tag_closer() ? max( 0, $template_depth - 1 ) : $template_depth + 1;
+				continue;
+			}
+			if ( $tags->is_tag_closer() || $template_depth > 0 ) {
+				continue;
+			}
 			$background = $tags->get_attribute( 'data-orchard-background' );
 			if ( self::$settings['backgrounds'] && is_string( $background ) &&
 				preg_match( '~^/(?!/)[a-z0-9_./%-]+\.(?:avif|jpe?g|png|gif|webp)$~iD', $background ) &&
@@ -553,15 +561,17 @@ final class Orchard_Page_Delivery {
 				$background_rules[ $class ] = '.' . $class . '{background-image:url("' . $background . '")}';
 			}
 			if ( $name === 'IMG' ) {
-				++$images;
 				$loading = $tags->get_attribute( 'loading' );
 				$eligible_loading = $loading === null || ( self::$settings['image_mode'] === 'observer' && strtolower( (string) $loading ) === 'lazy' );
-				if ( self::$settings['lazy_images'] && $images > ( self::$settings['fixed_skip'] ? (int) self::$settings['eager_images'] : 0 ) && $eligible_loading && $tags->get_attribute( 'data-orchard-keep' ) === null &&
+				if ( self::$settings['lazy_images'] && $eligible_loading && $tags->get_attribute( 'data-orchard-keep' ) === null &&
 					strtolower( (string) $tags->get_attribute( 'fetchpriority' ) ) !== 'high' &&
 					! preg_match( '/hero|logo|banner|above-fold|skip-lazy/i', (string) $tags->get_attribute( 'class' ) ) ) {
-					$tags->set_attribute( 'loading', 'lazy' );
-					if ( self::$settings['image_mode'] === 'observer' ) {
-						$tags->set_attribute( 'data-orchard-image', '' );
+					++$images;
+					if ( $images > ( self::$settings['fixed_skip'] ? (int) self::$settings['eager_images'] : 0 ) ) {
+						$tags->set_attribute( 'loading', 'lazy' );
+						if ( self::$settings['image_mode'] === 'observer' ) {
+							$tags->set_attribute( 'data-orchard-image', '' );
+						}
 					}
 				}
 			} elseif ( $name === 'IFRAME' && self::$settings['lazy_iframes'] && $tags->get_attribute( 'loading' ) === null &&
@@ -582,12 +592,12 @@ final class Orchard_Page_Delivery {
 		if ( self::$settings['image_mode'] === 'observer' && strpos( $result, 'data-orchard-image' ) !== false ) {
 			$result = orchard_page_cache_defer_images( $result );
 		}
-		if ( $background_rules && false !== ( $head = stripos( $result, '</head>' ) ) ) {
+		if ( $background_rules && false !== ( $head = orchard_page_cache_head_end( $result ) ) ) {
 			$style = '<style>' . implode( '', $background_rules ) . '.orchard-observe-bg .orchard-deferred-bg:not([data-orchard-ready]){background-image:none!important}</style>';
 			$script = '<script src="' . esc_url( plugins_url( 'backgrounds.js', __FILE__ ) ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- Media is discovered in completed HTML after footer scripts have printed; keep the local URL escaped.
 			$result = substr_replace( $result, $style . $script, $head, 0 );
 		}
-		if ( $observe_video || strpos( $result, 'data-orchard-image' ) !== false ) {
+		if ( $observe_video || strpos( $result, 'data-orchard-delayed' ) !== false ) {
 			$script = '<script defer src="' . esc_url( plugins_url( 'video.js', __FILE__ ) ) . '"></script>'; // phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript -- Media is discovered in completed HTML after footer scripts have printed; keep the local URL escaped.
 			// Anchor at the document end: </body> is optional and can appear inside script text.
 			if ( ! preg_match( '~(?:</body>\s*(?:<!--[^<>]*-->\s*)*)?</html>\s*(?:<!--[^<>]*-->\s*)*$~iD', $result, $end, PREG_OFFSET_CAPTURE ) ) {

@@ -113,10 +113,13 @@ function orchard_page_cache_retry_warm( $row, $job ) {
 		return false;
 	}
 	$job['due'] = time() + 30 * $job['attempts'];
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Retry only if the original job is still current.
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}orchard_pc_index SET option_value=%s WHERE option_name=%s AND option_value=%s",
-		wp_json_encode( $job ), $row->option_name, $row->option_value ) );
-	wp_cache_delete( $row->option_name, 'options' );
+	// Re-insert so a deferred retry moves behind due jobs in the queue.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Retry only if the original job is still current.
+	$removed = $wpdb->delete( $wpdb->prefix . 'orchard_pc_index', array( 'option_name' => $row->option_name, 'option_value' => $row->option_value ) );
+	if ( 1 === $removed ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Preserve any newer job inserted concurrently.
+		$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->prefix}orchard_pc_index (option_name,option_value) VALUES (%s,%s)", $row->option_name, wp_json_encode( $job ) ) );
+	}
 	return true;
 }
 
@@ -268,12 +271,18 @@ function orchard_page_cache_warm( $manual = false ) {
 		orchard_page_cache_schedule( 'orchard_page_cache_warm', 30 );
 		return;
 	}
-	$rows = orchard_page_cache_jobs( 'warm', min( 8, max( 1, (int) $config['warm_batch'] ) ) );
+	$limit = min( 8, max( 1, (int) $config['warm_batch'] ) );
+	$rows = orchard_page_cache_jobs( 'warm', 100 );
+	$processed = 0;
 	foreach ( $rows as $row ) {
+		if ( $processed >= $limit ) {
+			break;
+		}
 		$job = json_decode( $row->option_value, true );
 		if ( ( $job['due'] ?? 0 ) > time() ) {
 			continue;
 		}
+		++$processed;
 		$url = orchard_page_cache_url( $job['url'] ?? false );
 		$status = 'Skipped an ineligible URL.';
 		if ( $url ) {

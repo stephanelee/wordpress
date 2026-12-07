@@ -11,9 +11,11 @@
 				location.assign(link.href);
 			}
 		});
-		async function refresh() {
-			ready = false;
-			link.hidden = false;
+		async function refresh(invalidate = false) {
+			if (invalidate) {
+				ready = false;
+				link.hidden = false;
+			}
 			try {
 				const response = await fetch(slot.dataset.endpoint, {
 					method: 'POST', mode: 'same-origin', credentials: 'omit', cache: 'no-store',
@@ -33,8 +35,8 @@
 				// Keep the live link when refresh fails.
 			}
 		}
-		refresh();
-		window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
-		setInterval(refresh, 30 * 60 * 1000);
+		refresh(true);
+		window.addEventListener('pageshow', event => { if (event.persisted) refresh(true); });
+		setInterval(() => refresh(false), 30 * 60 * 1000);
 	}
 })();

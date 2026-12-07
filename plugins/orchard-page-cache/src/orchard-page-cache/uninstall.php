@@ -8,6 +8,12 @@ $orchard_page_cache_kept = orchard_page_cache_settle_failed_cleanup( WP_UNINSTAL
 require_once __DIR__ . '/storage.php';
 Orchard_Page_Store::remove_all();
 
+wp_clear_scheduled_hook( 'orchard_page_cache_warm' );
+wp_clear_scheduled_hook( 'orchard_page_cache_maintenance' );
+wp_clear_scheduled_hook( 'orchard_page_cache_sync_cloudflare_rules' );
+wp_clear_scheduled_hook( 'orchard_page_cache_purge_edge' );
+wp_unschedule_hook( 'orchard_page_cache_author_batch' );
+
 global $wpdb;
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Only the plugin-owned URL index.
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}orchard_pc_index" );
