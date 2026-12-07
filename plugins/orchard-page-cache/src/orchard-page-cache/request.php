@@ -40,12 +40,14 @@ function orchard_page_cache_reload_headers_ok() {
 	return true;
 }
 
-function orchard_page_cache_forwarded_headers_ok( $home = null ) {
+function orchard_page_cache_forwarded_headers_ok( $home = null, $server_slashed = false ) {
 	$scheme = is_ssl() ? 'https' : 'http';
 	if ( strtolower( orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PROTO', $scheme ) ) !== $scheme ) {
 		return false;
 	}
-	$visitor = json_decode( orchard_page_cache_request_value( 'HTTP_CF_VISITOR', '{"scheme":"' . $scheme . '"}' ), true );
+	// WordPress adds slashes to server variables after early delivery and before template delivery.
+	$json = orchard_page_cache_request_value( 'HTTP_CF_VISITOR', '{"scheme":"' . $scheme . '"}' );
+	$visitor = json_decode( $server_slashed ? wp_unslash( $json ) : $json, true );
 	if ( ! is_array( $visitor ) || ( $visitor['scheme'] ?? '' ) !== $scheme ) {
 		return false;
 	}
