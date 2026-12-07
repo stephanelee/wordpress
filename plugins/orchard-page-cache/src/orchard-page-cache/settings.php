@@ -108,7 +108,7 @@ function orchard_page_cache_flags() {
 		'lazy_iframes' => __( 'Lazy-load eligible iframes', 'orchard-page-cache' ), 'backgrounds' => __( 'Defer marked background images', 'orchard-page-cache' ),
 		'edge' => __( 'Enable Cloudflare HTML headers and purge on changes', 'orchard-page-cache' ), 'manage_rules' => __( 'Manage Orchard Cloudflare cache and campaign rules', 'orchard-page-cache' ),
 		'all_public_routes' => __( 'Apply the rule to eligible public pages across this site', 'orchard-page-cache' ),
-		'early' => __( 'Install the Orchard early-delivery drop-in', 'orchard-page-cache' ), 'static_headers' => __( 'Install Apache browser-cache rules for public static assets', 'orchard-page-cache' ),
+		'early' => __( 'Install the Orchard early-delivery drop-in', 'orchard-page-cache' ), 'static_headers' => __( 'Show Apache browser-cache rules for public static assets', 'orchard-page-cache' ),
 	);
 }
 
@@ -173,6 +173,12 @@ function orchard_page_cache_screen() {
 			<a href="<?php echo esc_url( orchard_page_cache_guide_url( 'operations.md' ) ); ?>"><?php esc_html_e( 'Review the operations guide before enabling early delivery, token refresh, server rules or Cloudflare settings.', 'orchard-page-cache' ); ?></a></p>
 		<?php submit_button( __( 'Save settings', 'orchard-page-cache' ) ); ?>
 	</form>
+	<?php if ( $config['static_headers'] ) : ?>
+		<h2><?php esc_html_e( 'Apache rules for public static assets', 'orchard-page-cache' ); ?></h2>
+		<p><?php esc_html_e( 'Apply these rules through your server configuration for directories containing only public assets. Review each directory before applying the rules.', 'orchard-page-cache' ); ?></p>
+		<ul><?php foreach ( orchard_page_cache_static_directories() as $dir ) : ?><li><code><?php echo esc_html( $dir ); ?></code></li><?php endforeach; ?></ul>
+		<pre><?php echo esc_html( orchard_page_cache_static_rules( $config ) ); ?></pre>
+	<?php endif; ?>
 	<h2><?php esc_html_e( 'Operations', 'orchard-page-cache' ); ?></h2>
 	<?php orchard_page_cache_admin_form( 'orchard_page_cache_clear', __( 'Clear all cached pages', 'orchard-page-cache' ) ); ?>
 	<?php orchard_page_cache_admin_form( 'orchard_page_cache_warm_now', __( 'Warm public pages now', 'orchard-page-cache' ) ); ?>
@@ -199,7 +205,7 @@ function orchard_page_cache_storage_notice() {
 	if ( $dir && wp_is_writable( $dir ) ) {
 		return;
 	}
-	$parent = defined( 'ORCHARD_CACHE_DIR' ) ? ORCHARD_CACHE_DIR : WP_CONTENT_DIR;
+	$parent = defined( 'ORCHARD_CACHE_DIR' ) ? ORCHARD_CACHE_DIR : WP_CONTENT_DIR . '/cache';
 	echo '<div class="notice notice-warning"><p>' . esc_html( sprintf(
 		/* translators: %s: configured parent of the page cache directory. */
 		__( 'Orchard Page Cache cannot prepare writable disk storage under %s. Check directory permissions and the .htaccess guard. Creating the guard requires hard-link support. You can set ORCHARD_CACHE_DIR to a writable private parent on a filesystem that supports hard links.', 'orchard-page-cache' ),
@@ -285,7 +291,7 @@ function orchard_page_cache_warm_now() {
 function orchard_page_cache_sync() {
 	orchard_page_cache_authorize( 'orchard_page_cache_sync' );
 	orchard_page_cache_sync_early();
-	orchard_page_cache_static_rules();
+	orchard_page_cache_remove_static_rules();
 	orchard_page_cache_sync_rules();
 	orchard_page_cache_admin_done();
 }

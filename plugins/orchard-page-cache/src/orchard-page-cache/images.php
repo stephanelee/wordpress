@@ -1,20 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-function orchard_page_cache_head_end( $html ) {
-	$inside = '(?:"[^"]*"|\'[^\']*\'|[^\'"<>])*';
-	$pattern = '~<!--.*?-->|<(script|style|textarea|title|noscript|template|svg|math)\b' . $inside .
-		'>.*?</\1\s*>|(</head\s*>)~is';
-	if ( preg_match_all( $pattern, $html, $matches, PREG_OFFSET_CAPTURE ) ) {
-		foreach ( $matches[2] as $match ) {
-			if ( '' !== $match[0] && -1 !== $match[1] ) {
-				return $match[1];
-			}
-		}
-	}
-	return false;
-}
-
 function orchard_page_cache_defer_images( $html ) {
 	// Skip raw-text markup. A picture's sources and fallback img must change together.
 	$inside = '(?:"[^"]*"|\'[^\']*\'|[^\'"<>])*';
@@ -63,9 +49,5 @@ function orchard_page_cache_defer_images( $html ) {
 		}
 		return $tags->get_updated_html() . '<noscript>' . $original . '</noscript>';
 	}, $html );
-	if ( ! is_string( $result ) || $result === $html ) {
-		return $html;
-	}
-	$end = orchard_page_cache_head_end( $result );
-	return false === $end ? $html : substr_replace( $result, '<noscript><style>[data-orchard-delayed]{display:none!important}</style></noscript>', $end, 0 );
+	return is_string( $result ) ? $result : $html;
 }

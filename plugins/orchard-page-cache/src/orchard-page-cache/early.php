@@ -79,6 +79,15 @@ defined( 'ABSPATH' ) || exit;
 	if ( ! is_string( $dir ) || $dir === '' || realpath( $dir ) !== $dir || basename( $dir ) !== 'disk_cache' ) {
 		return;
 	}
+	// Pluggable functions used to derive a custom cache name load after this hook.
+	if ( defined( 'ORCHARD_CACHE_DIR' ) ) {
+		if ( ! is_string( ORCHARD_CACHE_DIR ) || dirname( $dir, 2 ) !== realpath( ORCHARD_CACHE_DIR ) ||
+			! preg_match( '/^orchard-[a-f0-9]{32}$/D', basename( dirname( $dir ) ) ) ) {
+			return;
+		}
+	} elseif ( $dir !== Orchard_Page_Store::directory( false ) ) {
+		return;
+	}
 	$guard = defined( 'ORCHARD_CACHE_DIR' ) ? dirname( $dir ) : dirname( $dir, 2 );
 	if ( is_link( $guard . '/.htaccess' ) || @file_get_contents( $guard . '/.htaccess' ) !== Orchard_Page_Store::GUARD ||
 		file_exists( $dir . '/.htaccess' ) || ( $guard !== dirname( $dir ) && file_exists( dirname( $dir ) . '/.htaccess' ) ) ) {
