@@ -27,7 +27,12 @@ final class Orchard_Object_Connection {
 			throw new Orchard_Object_Store_Failure( 'Redis connection failed.' );
 		}
 		try {
-			stream_set_timeout( $this->stream, (int) $timeout, (int) ( ( $timeout - (int) $timeout ) * 1000000 ) );
+			$sec  = (int) $timeout;
+			$usec = (int) ( ( $timeout - $sec ) * 1000000 );
+			if ( 0 === $sec && 0 === $usec ) {
+				$usec = 1;
+			}
+			stream_set_timeout( $this->stream, $sec, $usec );
 			if ( '' !== $config['password'] ) {
 				$args = '' === $config['username'] ? array( 'AUTH', $config['password'] ) : array( 'AUTH', $config['username'], $config['password'] );
 				$this->send( self::command( $args ) );
@@ -40,8 +45,8 @@ final class Orchard_Object_Connection {
 			if ( ! $config['tls'] && function_exists( 'socket_import_stream' ) ) {
 				$socket = socket_import_stream( $this->stream );
 				$limit  = array(
-					'sec'  => (int) $timeout,
-					'usec' => \max( 1, (int) ( ( $timeout - (int) $timeout ) * 1000000 ) ),
+					'sec'  => $sec,
+					'usec' => $usec,
 				);
 				if ( $socket && socket_set_option( $socket, SOL_SOCKET, SO_RCVTIMEO, $limit ) && socket_set_option( $socket, SOL_SOCKET, SO_SNDTIMEO, $limit ) ) {
 					$this->socket = $socket;

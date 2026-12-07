@@ -53,6 +53,7 @@ if op == 'collect' or op == 'protect' or op == 'sweep' then
     if entry then
         if (redis.call('HGET', progress, entry) or '') ~= ARGV[7] then return {'stale'} end
         redis.call('EXPIRE', progress, 86400)
+        redis.call('EXPIRE', root .. ':pending-sweeps', 86400)
     end
     if scope == '' and redis.call('EXPIRE', scratch, 86400) == 0 then
         if not entry then return redis.error_reply('Orchard Object Cache flush inventory expired') end
@@ -462,7 +463,7 @@ if op == 'set' and #ARGV >= 8 then
     for i = 5, math.min(#ARGV, 515), 2 do
         if #ARGV[i] <= 128 then sample[#sample+1] = ARGV[i] end
     end
-    set_string(root .. ':sample:' .. id, cmsgpack.pack(sample))
+    redis.call('SET', root .. ':sample:' .. id, cmsgpack.pack(sample), 'EX', 86400)
 elseif op == 'add' or (op == 'set' and scope == 'g:translation_files') then
     -- Remember only names an add actually inserted.
     local sample, sample_key
@@ -484,7 +485,7 @@ elseif op == 'add' or (op == 'set' and scope == 'g:translation_files') then
         end
     end
     if sample then
-        set_string(sample_key, cmsgpack.pack(sample))
+        redis.call('SET', sample_key, cmsgpack.pack(sample), 'EX', 86400)
     end
 end
 return op == 'set' and tagged({}) or result

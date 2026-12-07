@@ -293,7 +293,7 @@ final class Orchard_Object_Plugin {
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) || wp_doing_ajax() || wp_doing_cron() ||
 			! in_array( $_SERVER['REQUEST_METHOD'] ?? '', array( 'GET', 'HEAD' ), true ) ||
 			! $path ||
-			! empty( $_COOKIE ) || ! empty( $_SERVER['HTTP_AUTHORIZATION'] ) || ! empty( $_SERVER['PHP_AUTH_USER'] ) ||
+			! empty( $_COOKIE ) || ! empty( $_SERVER['HTTP_AUTHORIZATION'] ) || ! empty( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) || ! empty( $_SERVER['PHP_AUTH_USER'] ) || ! empty( $_SERVER['REMOTE_USER'] ) || ! empty( $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION'] ) ||
 			is_user_logged_in() || is_admin() || is_feed() || is_preview() || is_search() ||
 			! ( is_singular() || is_archive() || is_home() || is_front_page() ) ) {
 			return;

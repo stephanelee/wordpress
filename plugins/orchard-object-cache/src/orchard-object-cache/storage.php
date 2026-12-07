@@ -23,7 +23,7 @@ final class Orchard_Object_Store {
 	private $signing_key;
 	private $dispatched = false;
 	// Must equal sha1 of cache.lua. The release test checks it.
-	private const SCRIPT_SHA = 'c469894d0907bb233504a268d8eab7a95324ebfa';
+	private const SCRIPT_SHA = '2e736ab07800accb55ad9cd52cac5c468c29679a';
 	private $generations = array();
 	private $bootstrap_markers;
 	private $identity;
@@ -240,8 +240,13 @@ final class Orchard_Object_Store {
 		if ( ! class_exists( 'Redis' ) ) {
 			throw new Orchard_Object_Store_Failure( 'PhpRedis is unavailable.' );
 		}
+		$valid_port = is_int( $c['port'] ) || ( is_string( $c['port'] ) && ctype_digit( $c['port'] ) );
+		$valid_db   = is_int( $c['database'] ) || ( is_string( $c['database'] ) && ctype_digit( $c['database'] ) );
+		$valid_time = ( is_int( $c['timeout'] ) || is_float( $c['timeout'] ) ) && is_finite( (float) $c['timeout'] );
 		if ( ! is_bool( $c['tls'] ) || ! is_string( $c['host'] ) || ! self::valid_host( $c['host'] ) ||
-			$c['timeout'] <= 0 || $c['port'] < 1 || $c['port'] > 65535 || $c['database'] < 0 ) {
+			! is_string( $c['password'] ) || ! is_string( $c['username'] ) ||
+			! $valid_port || ! $valid_db || ! $valid_time ||
+			$c['timeout'] <= 0 || (int) $c['port'] < 1 || (int) $c['port'] > 65535 || (int) $c['database'] < 0 ) {
 			throw new Orchard_Object_Store_Failure( 'Invalid Redis connection settings.' );
 		}
 		$ssl         = array_intersect_key( $c, array_flip( array( 'cafile', 'capath', 'local_cert', 'local_pk', 'passphrase' ) ) );
@@ -279,6 +284,10 @@ final class Orchard_Object_Store {
 		$this->resolve_identity( true );
 		$this->recover( $client );
 		$this->redis  = $client;
+	}
+
+	public function is_signed(): bool {
+		return null !== $this->signing_key;
 	}
 
 	public function signature( string $scope, string $key, string $payload ): ?string {
@@ -431,12 +440,15 @@ final class Orchard_Object_Store {
 
 	private function invalidate_and_queue_cleanup( $client, array $acknowledgements ): int {
 		$job    = bin2hex( random_bytes( 16 ) );
-		$script = "local fresh = false for i = 4, #KEYS do if redis.call('EXISTS', KEYS[i]) == 0 then fresh = true end end " .
+		$script = "local fresh = false for i = 5, #KEYS do if redis.call('EXISTS', KEYS[i]) == 0 then fresh = true end end " .
 			"if fresh then redis.call('UNLINK', KEYS[1]) " .
+			"local tail = redis.call('LRANGE', KEYS[3], -1, -1)[1] " .
+			"if tail and tail:sub(1, 1) == '|' and not redis.call('HGET', KEYS[4], tail) then " .
+			"redis.call('EXPIRE', KEYS[3], 86400) else " .
 			"redis.call('HSET', KEYS[2], 'pending', '1') redis.call('EXPIRE', KEYS[2], 86400) " .
-			"redis.call('RPUSH', KEYS[3], ARGV[1]) redis.call('EXPIRE', KEYS[3], 86400) end " .
-			"for i = 4, #KEYS do redis.call('SET', KEYS[i], '1', 'EX', 86400) end return 1";
-		$keys   = array_merge( array( $this->root, $this->root . ':cleanup:' . $job, $this->pending_sweeps() ), $acknowledgements );
+			"redis.call('RPUSH', KEYS[3], ARGV[1]) redis.call('EXPIRE', KEYS[3], 86400) end end " .
+			"for i = 5, #KEYS do redis.call('SET', KEYS[i], '1', 'EX', 86400) end return 1";
+		$keys   = array_merge( array( $this->root, $this->root . ':cleanup:' . $job, $this->pending_sweeps(), $this->sweep_progress() ), $acknowledgements );
 		return (int) $client->eval( $script, array_merge( $keys, array( '|' . $job ) ), count( $keys ) );
 	}
 
