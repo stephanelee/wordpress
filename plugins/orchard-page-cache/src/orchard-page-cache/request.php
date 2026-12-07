@@ -40,6 +40,63 @@ function orchard_page_cache_reload_headers_ok() {
 	return true;
 }
 
+function orchard_page_cache_forwarded_headers_ok( $home = null ) {
+	$scheme = is_ssl() ? 'https' : 'http';
+	if ( strtolower( orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PROTO', $scheme ) ) !== $scheme ) {
+		return false;
+	}
+	$visitor = json_decode( orchard_page_cache_request_value( 'HTTP_CF_VISITOR', '{"scheme":"' . $scheme . '"}' ), true );
+	if ( ! is_array( $visitor ) || ( $visitor['scheme'] ?? '' ) !== $scheme ) {
+		return false;
+	}
+	if ( null === $home ) {
+		$home = wp_parse_url( home_url( '/' ) );
+	}
+	if ( ! is_array( $home ) || empty( $home['scheme'] ) ) {
+		return false;
+	}
+	$public_port = (string) ( $home['port'] ?? ( 'https' === $home['scheme'] ? 443 : 80 ) );
+	return orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PORT', $public_port ) === $public_port;
+}
+
+function orchard_page_cache_early_dir_valid( $dir ) {
+	if ( ! is_string( $dir ) || '' === $dir || realpath( $dir ) !== $dir || 'disk_cache' !== basename( $dir ) ) {
+		return false;
+	}
+	$override = defined( 'ORCHARD_CACHE_DIR' );
+	$parent   = $override ? ORCHARD_CACHE_DIR : WP_CONTENT_DIR;
+	$base     = is_string( $parent ) && '' !== $parent ? realpath( $parent ) : false;
+	if ( ! $base ) {
+		return false;
+	}
+	$guard = $override ? dirname( $dir ) : dirname( $dir, 2 );
+	if ( dirname( $guard ) !== $base ) {
+		return false;
+	}
+	if ( $override ? ! preg_match( '/^orchard-[0-9a-f]{32}$/D', basename( $guard ) ) : 'orchard-page-cache' !== basename( $guard ) ) {
+		return false;
+	}
+	$dirs = $override ? array( $guard, $dir ) : array( $guard, dirname( $dir ), $dir );
+	foreach ( $dirs as $path ) {
+		clearstatcache( true, $path );
+		$stat = @lstat( $path );
+		if ( ! $stat || ( $stat['mode'] & 0170000 ) !== 0040000 || ( $stat['mode'] & 0022 ) !== 0 ) {
+			return false;
+		}
+	}
+	$guard_file = $guard . '/.htaccess';
+	if ( is_link( $guard_file ) || @file_get_contents( $guard_file ) !== Orchard_Page_Store::GUARD ) {
+		return false;
+	}
+	if ( is_link( $dir . '/.htaccess' ) || file_exists( $dir . '/.htaccess' ) ) {
+		return false;
+	}
+	if ( ! $override && ( is_link( dirname( $dir ) . '/.htaccess' ) || file_exists( dirname( $dir ) . '/.htaccess' ) ) ) {
+		return false;
+	}
+	return true;
+}
+
 function orchard_page_cache_request_path( $campaigns, $excluded = '' ) {
 	$uri = orchard_page_cache_request_value( 'REQUEST_URI' );
 	$parts = explode( '?', $uri, 2 );

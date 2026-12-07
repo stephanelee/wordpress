@@ -321,7 +321,8 @@ function orchard_page_cache_meta_readers( $type, $id, $key ) {
 }
 
 function orchard_page_cache_key_readers_changed( $type, $id, $key ) {
-	orchard_page_cache_rotate_meta_serial( $type );
+	$serial_type = orchard_page_cache_private_meta_key( $type, $key ) ? $type . '_private' : $type;
+	orchard_page_cache_rotate_meta_serial( $serial_type );
 	orchard_page_cache_invalidate_urls( array(), array(), false, orchard_page_cache_meta_readers( $type, $id, $key ), false );
 }
 
@@ -403,6 +404,9 @@ function orchard_page_cache_author_changed( $id, $old_slug = '', $after = 0 ) {
 	$after = max( 0, (int) $after );
 	$posts = orchard_page_cache_author_posts( $id, 50, $after );
 	if ( ! $posts ) {
+		if ( 0 === $after ) {
+			orchard_page_cache_invalidate_urls( array(), array(), false, array( 'author/' . $id ), false );
+		}
 		return;
 	}
 	$urls = array();

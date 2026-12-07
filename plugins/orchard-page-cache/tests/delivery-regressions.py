@@ -258,4 +258,34 @@ with tempfile.TemporaryDirectory() as work:
     headers, body = response(script, 'draft-read')
     assert headers['X-Orchard-Cache'] == 'HIT' and b'<p>new hours</p>' in body, (headers, body[:300])
     wp(f'wp_delete_post({draft}, true);')
+    # Standard delivery must bypass on mismatched or spoofing forwarding/method-override headers.
+    Path(work, 'index.php').write_text(bootstrap)
+    Path(work, 'template.php').write_text(template)
+    for bad_header in (
+        {'HTTP_X_FORWARDED_PROTO': 'http'},
+        {'HTTP_CF_VISITOR': '{"scheme":"http"}'},
+        {'HTTP_X_FORWARDED_PORT': '8443'},
+        {'HTTP_FORWARDED': 'for=192.0.2.1;proto=http'},
+        {'HTTP_X_HOST': 'spoof.invalid'},
+        {'HTTP_X_ORIGINAL_HOST': 'spoof.invalid'},
+        {'HTTP_X_FORWARDED_PREFIX': '/alt'},
+        {'HTTP_X_FORWARDED_SCHEME': 'http'},
+        {'HTTP_X_METHOD_OVERRIDE': 'POST'},
+        {'HTTP_X_HTTP_METHOD': 'DELETE'},
+    ):
+        headers, _ = response(script, 'normal', extra=bad_header)
+        assert headers['X-Orchard-Cache'] == 'BYPASS', (bad_header, headers)
+    # Templates that branch on wp_is_mobile() must not store a single shared HTML variant.
+    wp('orchard_page_cache_content_changed();')
+    Path(work, 'template.php').write_text(template.replace('<img', '<?php echo wp_is_mobile() ? "<p>mobile</p>" : "<p>desktop</p>"; ?><img'))
+    headers, body = response(script, 'normal')
+    assert headers['X-Orchard-Cache'] == 'BYPASS' and headers['X-Orchard-Bypass'] == 'mobile' and b'<p>mobile</p>' in body, (headers, body[:300])
+    # With Cloudflare edge enabled, early-returned non-HTML routes emit Cloudflare-CDN-Cache-Control: no-store.
+    Path(work, 'index.php').write_text(bootstrap.replace("'edge' => 0", "'edge' => 1"))
+    headers, _ = response(script, 'normal', '/?feed=rss2')
+    assert headers['Cloudflare-CDN-Cache-Control'] == 'no-store', headers
+    # Authenticated REST and AJAX requests register shutdown edge purges; unauthenticated AJAX does not.
+    assert wp("add_filter('wp_doing_ajax', '__return_true'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '0'
+    assert wp("$admins = get_users(array('role'=>'administrator','fields'=>'ID','number'=>1)); wp_set_current_user($admins[0]); add_filter('wp_doing_ajax', '__return_true'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '1'
+    assert wp("define('REST_REQUEST', true); $admins = get_users(array('role'=>'administrator','fields'=>'ID','number'=>1)); wp_set_current_user($admins[0]); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '1'
 print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag, maintenance status and metadata listings.")

@@ -38,14 +38,6 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
-	$scheme = is_ssl() ? 'https' : 'http';
-	if ( strtolower( orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PROTO', $scheme ) ) !== $scheme ) {
-		return;
-	}
-	$visitor = json_decode( orchard_page_cache_request_value( 'HTTP_CF_VISITOR', '{"scheme":"' . $scheme . '"}' ), true );
-	if ( ! is_array( $visitor ) || ( $visitor['scheme'] ?? '' ) !== $scheme ) {
-		return;
-	}
 	$accept = orchard_page_cache_request_value( 'HTTP_ACCEPT', '*/*' );
 	if ( $accept !== '*/*' && ( ! preg_match( '~^text/html(?:,|$)~i', $accept ) || stripos( $accept, 'json' ) !== false ) ) {
 		return;
@@ -57,11 +49,8 @@ defined( 'ABSPATH' ) || exit;
 	}
 	$home = wp_parse_url( get_option( 'home' ) );
 	$host = $home['host'] . ( isset( $home['port'] ) ? ':' . $home['port'] : '' );
-	if ( strcasecmp( $host, orchard_page_cache_request_value( 'HTTP_HOST' ) ) !== 0 || $home['scheme'] !== ( is_ssl() ? 'https' : 'http' ) ) {
-		return;
-	}
-	$public_port = (string) ( $home['port'] ?? ( 'https' === $home['scheme'] ? 443 : 80 ) );
-	if ( orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PORT', $public_port ) !== $public_port ) {
+	if ( strcasecmp( $host, orchard_page_cache_request_value( 'HTTP_HOST' ) ) !== 0 || $home['scheme'] !== ( is_ssl() ? 'https' : 'http' ) ||
+		! orchard_page_cache_forwarded_headers_ok( $home ) ) {
 		return;
 	}
 	$url = $home['scheme'] . '://' . $host . $path;
@@ -76,12 +65,7 @@ defined( 'ABSPATH' ) || exit;
 	}
 	$key = orchard_page_cache_early_key( array( 'epoch' => $epoch, 'url' => $url, 'rev' => $rev ) );
 	$dir = get_option( 'orchard_pc_early_dir', '' );
-	if ( ! is_string( $dir ) || $dir === '' || realpath( $dir ) !== $dir || basename( $dir ) !== 'disk_cache' ) {
-		return;
-	}
-	$guard = defined( 'ORCHARD_CACHE_DIR' ) ? dirname( $dir ) : dirname( $dir, 2 );
-	if ( is_link( $guard . '/.htaccess' ) || @file_get_contents( $guard . '/.htaccess' ) !== Orchard_Page_Store::GUARD ||
-		file_exists( $dir . '/.htaccess' ) || ( $guard !== dirname( $dir ) && file_exists( dirname( $dir ) . '/.htaccess' ) ) ) {
+	if ( ! orchard_page_cache_early_dir_valid( $dir ) ) {
 		return;
 	}
 	$ttl = max( 0, min( DAY_IN_SECONDS, (int) ( $config['ttl'] ?? DAY_IN_SECONDS ) ) );

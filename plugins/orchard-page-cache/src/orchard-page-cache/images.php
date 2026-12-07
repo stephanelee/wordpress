@@ -2,8 +2,8 @@
 defined( 'ABSPATH' ) || exit;
 
 function orchard_page_cache_head_end( $html ) {
-	$inside = '(?:"[^"]*"|\'[^\']*\'|[^\'"<>])*';
-	$pattern = '~<!--.*?-->|<(script|style|textarea|title|noscript|template|svg|math)\b' . $inside .
+	$inside = '(?:"[^"]*"|\'[^\']*\'|[^\'"<>]++)*';
+	$pattern = '~<!--.*?--!?>|<(script|style|textarea|title|noscript|template|svg|math)\b' . $inside .
 		'>.*?</\1\s*>|(</head\s*>)~is';
 	if ( preg_match_all( $pattern, $html, $matches, PREG_OFFSET_CAPTURE ) ) {
 		foreach ( $matches[2] as $match ) {
@@ -17,8 +17,8 @@ function orchard_page_cache_head_end( $html ) {
 
 function orchard_page_cache_defer_images( $html ) {
 	// Skip raw-text markup. A picture's sources and fallback img must change together.
-	$inside = '(?:"[^"]*"|\'[^\']*\'|[^\'"<>])*';
-	$pattern = '~<!--.*?-->|<(script|style|textarea|title|noscript|template|svg|math)\b' . $inside .
+	$inside = '(?:"[^"]*"|\'[^\']*\'|[^\'"<>]++)*';
+	$pattern = '~<!--.*?--!?>|<(script|style|textarea|title|noscript|template|svg|math)\b' . $inside .
 		'>.*?</\1\s*>|<picture\b' . $inside . '>.*?</picture\s*>|</?[a-z][\w:-]*\b' . $inside . '/?>~is';
 	$result = preg_replace_callback( $pattern, function ( $match ) {
 		$original = $match[0];

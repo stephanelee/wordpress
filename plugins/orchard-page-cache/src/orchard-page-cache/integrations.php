@@ -256,20 +256,27 @@ function orchard_page_cache_rule_specs( $config ) {
 	// Contact pages skip the edge even when the origin caches them.
 	$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
 	$excluded = orchard_page_cache_lines( $config['exclusions'] );
-	foreach ( $protected as $path ) {
-		$excluded[] = $root . $path;
-	}
 	$private = array();
 	$exact = array();
+	$exclude_all = false;
 	foreach ( array_unique( array_map( 'strtolower', $excluded ) ) as $prefix ) {
 		if ( '/' === $prefix ) {
 			$private = array( 'starts_with(lower(http.request.uri.path),"/")' );
 			$exact = array();
+			$exclude_all = true;
 			break;
 		}
 		$base = rtrim( $prefix, '/' );
 		$exact[ $base ] = wp_json_encode( $base, JSON_UNESCAPED_SLASHES );
 		$private[ $base . '/' ] = 'starts_with(lower(http.request.uri.path),' . wp_json_encode( $base . '/', JSON_UNESCAPED_SLASHES ) . ')';
+	}
+	if ( ! $exclude_all ) {
+		foreach ( array_unique( array_map( 'strtolower', $protected ) ) as $segment ) {
+			$base = rtrim( $root . $segment, '/' );
+			$exact[ $base ] = wp_json_encode( $base, JSON_UNESCAPED_SLASHES );
+			unset( $private[ $base . '/' ] );
+			$private[ 'contains:/' . $segment . '/' ] = 'lower(http.request.uri.path) contains ' . wp_json_encode( '/' . $segment . '/', JSON_UNESCAPED_SLASHES );
+		}
 	}
 	if ( $exact ) {
 		array_unshift( $private, 'lower(http.request.uri.path) in {' . implode( ' ', $exact ) . '}' );
@@ -278,7 +285,8 @@ function orchard_page_cache_rule_specs( $config ) {
 	$private_headers = '"cookie" "authorization" "proxy-authorization" "x-forwarded-authorization" "x-forwarded-host" "x-forwarded-user" ' .
 		'"x-remote-user" "cf-access-jwt-assertion" "cf-access-authenticated-user-email" "x-api-key" "x-auth-token" "x-wp-nonce" ' .
 		'"range" "if-range" "if-match" "if-none-match" "if-modified-since" "if-unmodified-since" "x-requested-with" "origin" ' .
-		'"dnt" "sec-gpc" "cache-control" "pragma" "x-http-method-override" "x-original-url" "x-rewrite-url" "transfer-encoding" "content-length"';
+		'"dnt" "sec-gpc" "cache-control" "pragma" "x-http-method-override" "x-method-override" "x-http-method" ' .
+		'"forwarded" "x-host" "x-original-host" "x-forwarded-prefix" "x-forwarded-scheme" "x-original-url" "x-rewrite-url" "transfer-encoding" "content-length"';
 	$navigation = '(http.request.method eq "GET" and not http.request.headers.truncated and len(http.request.headers["accept"]) eq 1 ' .
 		'and (http.request.headers["accept"][0] eq "*/*" or http.request.headers["accept"][0] eq "text/html" or starts_with(http.request.headers["accept"][0],"text/html,")) ' .
 		'and not (lower(http.request.headers["accept"][0]) contains "json") ' .

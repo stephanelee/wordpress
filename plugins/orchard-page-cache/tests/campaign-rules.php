@@ -121,15 +121,21 @@ campaign_check( false === get_option( 'orchard_pc_rule_ref' ) && false === get_o
 	'Successful cleanup must allow uninstall to remove the ownership records' );
 campaign_check( ! is_wp_error( activate_plugin( $plugin ) ), 'Could not restore the disposable installation' );
 
-// Cloudflare exclusions must match exact path or trailing-slash boundary, not arbitrary prefixes.
+// Cloudflare exclusions must match exact path or trailing-slash boundary, cover nested protected segments, and stay under 4096 bytes.
 $boundary_specs = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array(
 	'all_public_routes' => 1, 'campaigns' => 1, 'exclusions' => "/members/\n/private",
 ) ) );
 foreach ( $boundary_specs as $role => $spec ) {
 	$expr = $spec['expression'];
-	campaign_check( strlen( $expr ) <= 4096, "Boundary expression for $role exceeded 4096 bytes" );
-	campaign_check( false !== strpos( $expr, '"/contact"' ) && false !== strpos( $expr, 'starts_with(lower(http.request.uri.path),"/contact/")' ) &&
+	campaign_check( strlen( $expr ) <= 4096, "Boundary expression for $role exceeded 4096 bytes (" . strlen( $expr ) . ')' );
+	campaign_check( false !== strpos( $expr, '"/contact"' ) && false !== strpos( $expr, 'lower(http.request.uri.path) contains "/contact/"' ) &&
 		false === strpos( $expr, 'starts_with(lower(http.request.uri.path),"/contact")' ), "Contact exclusion lacks path boundary in $role" );
+	foreach ( array( 'cart', 'checkout', 'feed', 'my-account', 'wp-json' ) as $seg ) {
+		campaign_check( false !== strpos( $expr, 'lower(http.request.uri.path) contains "/' . $seg . '/"' ), "Protected segment $seg does not match nested paths in $role" );
+	}
+	foreach ( array( 'forwarded', 'x-host', 'x-original-host', 'x-forwarded-prefix', 'x-forwarded-scheme', 'x-method-override', 'x-http-method' ) as $hdr ) {
+		campaign_check( false !== strpos( $expr, '"' . $hdr . '"' ), "Missing forwarding/override header exclusion $hdr in $role" );
+	}
 	campaign_check( false !== strpos( $expr, '"/members"' ) && false !== strpos( $expr, 'starts_with(lower(http.request.uri.path),"/members/")' ),
 		"User exclusion trailing slash was not normalized in $role" );
 }
