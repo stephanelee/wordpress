@@ -6,6 +6,8 @@
 
 Request the same public permalink twice through the origin, with a regular GET, no cookies and no request cache-control headers. Look at `X-Orchard-Cache`. A successful write reports `MISS`, then the second visit reports `HIT`. A request with a cookie should report `BYPASS`. A forced reload that sends `Cache-Control: max-age=0` or `no-cache` is still served from the cache.
 
+Orchard uses the template enhancement buffer introduced in WordPress 6.9 to store a newly rendered page. If the site disables that buffer for streaming, a cold request renders normally and leaves the page uncached.
+
 For example, set `page_url` to a public page on your installation and run:
 
 ```sh

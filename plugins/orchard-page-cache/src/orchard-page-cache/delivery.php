@@ -12,7 +12,6 @@ final class Orchard_Page_Delivery {
 	private static $settings = array();
 	private static $context = array();
 	private static $initial = array();
-	private static $template;
 	private static $guest_nonce = false;
 	private static $dependencies_registered = true;
 
@@ -357,11 +356,7 @@ final class Orchard_Page_Delivery {
 		if ( self::$settings['media'] ) {
 			add_action( 'wp_enqueue_scripts', array( __CLASS__, 'enqueue_media' ) );
 		}
-		if ( function_exists( 'wp_start_template_enhancement_output_buffer' ) ) {
-			add_filter( 'wp_template_enhancement_output_buffer', array( __CLASS__, 'finish' ), PHP_INT_MAX, 1 );
-		} else {
-			add_filter( 'template_include', array( __CLASS__, 'capture_template' ), PHP_INT_MAX );
-		}
+		add_filter( 'wp_template_enhancement_output_buffer', array( __CLASS__, 'finish' ), PHP_INT_MAX );
 	}
 
 	public static function enqueue_media() {
@@ -375,19 +370,6 @@ final class Orchard_Page_Delivery {
 		if ( self::$settings['backgrounds'] ) {
 			wp_enqueue_script( 'orchard-page-cache-backgrounds', plugins_url( 'backgrounds.js', __FILE__ ), array(), ORCHARD_CACHE_RELEASE );
 		}
-	}
-
-	public static function capture_template( $template ) {
-		// Keep core's normal top-level template scope on WordPress 6.5–6.8.
-		if ( ! is_string( $template ) || ! is_file( $template ) || ! is_readable( $template ) ) {
-			return $template;
-		}
-		self::$template = $template;
-		return __DIR__ . '/capture-template.php';
-	}
-
-	public static function selected_template() {
-		return self::$template;
 	}
 
 	private static function register_metadata() {

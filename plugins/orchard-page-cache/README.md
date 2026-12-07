@@ -1,6 +1,6 @@
 # Orchard Page Cache
 
-A single-site WordPress plugin for full-page disk caching, Cloudflare integration, nonce-safe delivery and lazy media loading.
+Full-page disk caching, Cloudflare integration, nonce-safe delivery and lazy media loading for single-site WordPress 6.9+ and PHP 7.4+.
 
 New installations keep eligible pages on disk for up to one day. Relevant WordPress edits invalidate affected pages earlier. Cloudflare HTML caching is optional and disabled by default.
 

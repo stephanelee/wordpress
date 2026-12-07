@@ -1,7 +1,7 @@
 === Orchard Page Cache ===
 Contributors: orchardp
 Tags: page cache, performance, cdn
-Requires at least: 6.5
+Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Stable tag: 1.2.23

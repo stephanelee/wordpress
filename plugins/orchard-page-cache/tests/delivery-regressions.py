@@ -17,6 +17,9 @@ define( 'WP_CACHE', true );
 define( 'WP_USE_THEMES', true );
 define( 'ORCHARD_CACHE_DIR', __DIR__ );
 require_once getenv( 'ORCHARD_WP' ) . '/wp-includes/plugin.php';
+if ( getenv( 'ORCHARD_CASE' ) === 'stream' ) {
+    add_filter( 'wp_should_output_buffer_template_for_enhancement', '__return_false' );
+}
 if ( getenv( 'ORCHARD_CASE' ) === 'baseline' ) {
     add_filter( 'pre_option_active_plugins', static function () { return array(); } );
 }
@@ -68,7 +71,7 @@ require getenv( 'ORCHARD_WP' ) . '/wp-blog-header.php';
 media_head = ("<?php do_action('wp_enqueue_scripts'); "
              "wp_print_styles(array('orchard-page-cache-media')); "
              "wp_print_scripts(array('orchard-page-cache-media')); ?>")
-template = '<?php if (realpath($template) !== __FILE__) { throw new RuntimeException("Unexpected template scope"); } ?><html><head>' + media_head + '<title>Fixture</title></head><body><img src="/apple.png"></html>'
+template = '<html><head>' + media_head + '<title>Fixture</title></head><body><img src="/apple.png"></html>'
 
 
 def response(script, case, uri="/", extra=None):
@@ -273,11 +276,8 @@ with tempfile.TemporaryDirectory() as work:
     finally:
         wp("orchard_page_cache_sync_early(false);")
 
-    if wp("echo (int) function_exists('wp_start_template_enhancement_output_buffer');") == '0':
-        for suffix in ('<?php exit; ?>', '<?php ob_start(); ?>', '<?php ob_flush(); ?>'):
-            wp("orchard_page_cache_content_changed();")
-            Path(work, 'template.php').write_text(template + suffix)
-            for _ in range(2):
-                headers, body = response(script, 'normal')
-                assert headers['X-Orchard-Cache'] == 'BYPASS' and b'</html>' in body, (suffix, headers, body[:300])
+    wp("orchard_page_cache_content_changed();")
+    for _ in range(2):
+        headers, body = response(script, 'stream')
+        assert headers['X-Orchard-Cache'] == 'BYPASS' and b'<img src="/apple.png">' in body, (headers, body[:300])
 print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag, maintenance status and metadata listings.")

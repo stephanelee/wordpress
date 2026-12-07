@@ -66,7 +66,7 @@ jobs:
             redis: '6.2'
           - plugin: orchard-page-cache
             php: '7.4'
-            wordpress: '6.5'
+            wordpress: '6.9'
     services:
       database:
         image: mariadb:10.11
