@@ -8,6 +8,7 @@
  * License: GPL-3.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-3.0.html
  * Text Domain: orchard-page-cache
+ * Domain Path: /languages
  */
 defined( 'ABSPATH' ) || exit;
 

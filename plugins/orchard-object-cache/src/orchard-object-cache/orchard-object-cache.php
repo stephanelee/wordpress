@@ -9,6 +9,7 @@
  * License: GPL-3.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-3.0.html
  * Text Domain: orchard-object-cache
+ * Domain Path: /languages
  */
 use Orchard\ObjectCache\Plugin;
 
@@ -25,6 +26,8 @@ add_action( 'admin_post_orchard_object_cache_flush', 'orchard_object_cache_handl
 add_action( 'wp_ajax_orchard_object_cache_size', 'orchard_object_cache_size_ajax' );
 add_action( is_multisite() ? 'network_admin_menu' : 'admin_menu', 'orchard_object_cache_menu' );
 if ( is_multisite() ) {
+	// WordPress 6.9 skips Domain Path registration for network-activated plugins.
+	$GLOBALS['wp_textdomain_registry']->set_custom_path( 'orchard-object-cache', __DIR__ . '/languages' );
 	add_action( 'admin_menu', 'orchard_object_cache_site_analytics_menu' );
 }
 add_action( 'admin_init', 'orchard_object_cache_register_settings' );

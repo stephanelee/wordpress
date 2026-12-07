@@ -194,7 +194,7 @@ function orchard_object_cache_settings_page() {
 		echo '<dt><strong>' . esc_html__( 'Estimated site cache size in Redis', 'orchard-object-cache' ) . '</strong></dt><dd>';
 		if ( $cache && '' === $issue ) {
 			wp_enqueue_script( 'orchard-object-cache-size', plugins_url( 'cache-size.js', __FILE__ ), array( 'wp-i18n' ), substr( hash_file( 'sha256', __DIR__ . '/cache-size.js' ), 0, 12 ), true );
-			wp_set_script_translations( 'orchard-object-cache-size', 'orchard-object-cache' );
+			wp_set_script_translations( 'orchard-object-cache-size', 'orchard-object-cache', __DIR__ . '/languages' );
 			echo '<button type="button" id="orchard-object-cache-measure" class="button hide-if-no-js">' . esc_html__( 'Measure size', 'orchard-object-cache' ) . '</button> ';
 			echo '<span id="orchard-object-cache-size" role="status" data-nonce="' . esc_attr( wp_create_nonce( 'orchard_object_cache_size' ) ) . '"></span>';
 			echo '<noscript>' . esc_html__( 'Enable JavaScript to measure cache size.', 'orchard-object-cache' ) . '</noscript>';

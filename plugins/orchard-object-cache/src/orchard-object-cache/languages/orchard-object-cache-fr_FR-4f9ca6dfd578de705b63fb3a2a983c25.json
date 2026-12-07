@@ -1,0 +1,52 @@
+{
+    "translation-revision-date": "2026-12-07 10:00-0500",
+    "generator": "WP-CLI\/3.0.1",
+    "source": "cache-size.js",
+    "domain": "messages",
+    "locale_data": {
+        "messages": {
+            "": {
+                "domain": "messages",
+                "lang": "fr_FR",
+                "plural-forms": "nplurals=2; plural=(n > 1);"
+            },
+            "Measuring\u2026": [
+                "Mesure en cours\u2026"
+            ],
+            "%s byte": [
+                "%s octet",
+                "%s octets"
+            ],
+            "Partial estimate: %s": [
+                "Estimation partielle\u00a0: %s"
+            ],
+            "Continue measuring": [
+                "Poursuivre la mesure"
+            ],
+            "Unavailable. Check the Redis connection and permissions for SCAN and MEMORY USAGE.": [
+                "Indisponible. V\u00e9rifiez la connexion \u00e0 Redis et les droits d\u2019ex\u00e9cution de SCAN et de MEMORY USAGE."
+            ],
+            "B": [
+                "o"
+            ],
+            "KiB": [
+                "Kio"
+            ],
+            "MiB": [
+                "Mio"
+            ],
+            "GiB": [
+                "Gio"
+            ],
+            "TiB": [
+                "Tio"
+            ],
+            "PiB": [
+                "Pio"
+            ],
+            "%1$s %2$s": [
+                "%1$s\u00a0%2$s"
+            ]
+        }
+    }
+}
