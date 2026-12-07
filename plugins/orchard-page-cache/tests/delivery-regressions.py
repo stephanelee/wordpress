@@ -280,10 +280,13 @@ with tempfile.TemporaryDirectory() as work:
     Path(work, 'template.php').write_text(template.replace('<img', '<?php echo wp_is_mobile() ? "<p>mobile</p>" : "<p>desktop</p>"; ?><img'))
     headers, body = response(script, 'normal')
     assert headers['X-Orchard-Cache'] == 'BYPASS' and headers['X-Orchard-Bypass'] == 'mobile' and b'<p>mobile</p>' in body, (headers, body[:300])
-    # With Cloudflare edge enabled, early-returned non-HTML routes emit Cloudflare-CDN-Cache-Control: no-store.
+    # With Cloudflare edge enabled, canonical non-HTML routes emit Cloudflare-CDN-Cache-Control: no-store,
+    # while canonical redirects stay uncached redirects without X-Orchard-Cache.
     Path(work, 'index.php').write_text(bootstrap.replace("'edge' => 0", "'edge' => 1"))
     headers, _ = response(script, 'normal', '/feed/')
     assert headers['Cloudflare-CDN-Cache-Control'] == 'no-store', headers
+    redirect_headers, _ = response(script, 'normal', '/?feed=rss2')
+    assert redirect_headers['Status'].startswith('301') and redirect_headers['X-Orchard-Cache'] is None, redirect_headers
     # Authenticated REST and AJAX requests register shutdown edge purges; unauthenticated AJAX does not.
     assert wp("add_filter('wp_doing_ajax', '__return_true'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '0'
     assert wp("$admins = get_users(array('role'=>'administrator','fields'=>'ID','number'=>1)); wp_set_current_user($admins[0]); add_filter('wp_doing_ajax', '__return_true'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '1'

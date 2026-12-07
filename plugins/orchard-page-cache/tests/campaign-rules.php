@@ -121,23 +121,70 @@ campaign_check( false === get_option( 'orchard_pc_rule_ref' ) && false === get_o
 	'Successful cleanup must allow uninstall to remove the ownership records' );
 campaign_check( ! is_wp_error( activate_plugin( $plugin ) ), 'Could not restore the disposable installation' );
 
-// Cloudflare exclusions must match exact path or trailing-slash boundary, cover nested protected segments, and stay under 4096 bytes.
+// Cloudflare exclusions must cover root, nested, and terminal protected segments without trailing slashes,
+// allow ordinary prefix-sharing paths like /shop/cartoon, and stay under Cloudflare Free's 4096-byte limit.
 $boundary_specs = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array(
 	'all_public_routes' => 1, 'campaigns' => 1, 'exclusions' => "/members/\n/private",
 ) ) );
+$eval_cf_exclusions = static function ( $expr, $path ) {
+	$end = strpos( $expr, ')&&http.request.uri.query==""' );
+	if ( false === $end ) {
+		$end = strpos( $expr, ')&&(http.request.method=="GET"' );
+	}
+	$head  = false === $end ? '' : substr( $expr, 0, $end );
+	$start = strrpos( $head, '&&!(' );
+	if ( false === $end || false === $start ) {
+		throw new RuntimeException( 'Could not locate path exclusion clause in Cloudflare expression' );
+	}
+	$clause = substr( $head, $start + 4 );
+	$lower  = strtolower( $path );
+	foreach ( explode( '||', $clause ) as $term ) {
+		if ( preg_match( '/^lower\(http\.request\.uri\.path\) in \{(.+)\}$/', $term, $m ) ) {
+			preg_match_all( '/"([^"]*)"/', $m[1], $items );
+			if ( in_array( $lower, $items[1], true ) ) {
+				return true;
+			}
+		} elseif ( preg_match( '/^http\.request\.uri\.path wildcard "([^"]*)"$/', $term, $m ) ) {
+			$regex = '/^' . str_replace( '\*', '.*', preg_quote( $m[1], '/' ) ) . '$/iD';
+			if ( 1 === preg_match( $regex, $path ) ) {
+				return true;
+			}
+		} elseif ( preg_match( '/^starts_with\(lower\(http\.request\.uri\.path\),"([^"]*)"\)$/', $term, $m ) ) {
+			if ( 0 === strpos( $lower, $m[1] ) ) {
+				return true;
+			}
+		} else {
+			throw new RuntimeException( 'Unexpected exclusion term: ' . $term );
+		}
+	}
+	return false;
+};
 foreach ( $boundary_specs as $role => $spec ) {
 	$expr = $spec['expression'];
 	campaign_check( strlen( $expr ) <= 4096, "Boundary expression for $role exceeded 4096 bytes (" . strlen( $expr ) . ')' );
-	campaign_check( false !== strpos( $expr, '"/contact"' ) && false !== strpos( $expr, 'lower(http.request.uri.path) contains "/contact/"' ) &&
-		false === strpos( $expr, 'starts_with(lower(http.request.uri.path),"/contact")' ), "Contact exclusion lacks path boundary in $role" );
-	foreach ( array( 'cart', 'checkout', 'feed', 'my-account', 'wp-json' ) as $seg ) {
-		campaign_check( false !== strpos( $expr, 'lower(http.request.uri.path) contains "/' . $seg . '/"' ), "Protected segment $seg does not match nested paths in $role" );
+	foreach ( array( 'cart', 'checkout', 'feed', 'my-account', 'wp-json', 'contact' ) as $seg ) {
+		campaign_check( false !== strpos( $expr, 'http.request.uri.path wildcard "*/' . $seg . '/*"' ) &&
+			false !== strpos( $expr, 'http.request.uri.path wildcard "*/' . $seg . '"' ),
+			"Protected segment $seg missing nested or terminal wildcard exclusion in $role" );
+	}
+	foreach ( array(
+		'/cart', '/cart/', '/shop/cart', '/shop/cart/', '/shop/CART', '/shop/cart/step-1',
+		'/contact', '/contact/', '/en/contact', '/en/contact/', '/en/contact/form',
+		'/checkout', '/shop/checkout', '/shop/checkout/', '/blog/post/feed', '/blog/post/feed/',
+		'/en/my-account', '/en/my-account/', '/en/wp-json', '/en/wp-json/v1',
+		'/members', '/members/', '/members/area', '/private', '/private/doc',
+	) as $blocked_path ) {
+		campaign_check( $eval_cf_exclusions( $expr, $blocked_path ), "Expected $blocked_path to be excluded in $role" );
+	}
+	foreach ( array(
+		'/', '/shop/', '/shop/cartoon', '/shop/cartoon/', '/shop/cart-deals/', '/my-cart',
+		'/contact-us', '/contact-us/', '/feedback/', '/memberships/', '/private-tour/',
+	) as $allowed_path ) {
+		campaign_check( ! $eval_cf_exclusions( $expr, $allowed_path ), "Ordinary path $allowed_path was falsely excluded in $role" );
 	}
 	foreach ( array( 'forwarded', 'x-host', 'x-original-host', 'x-forwarded-prefix', 'x-forwarded-scheme', 'x-method-override', 'x-http-method' ) as $hdr ) {
 		campaign_check( false !== strpos( $expr, '"' . $hdr . '"' ), "Missing forwarding/override header exclusion $hdr in $role" );
 	}
-	campaign_check( false !== strpos( $expr, '"/members"' ) && false !== strpos( $expr, 'starts_with(lower(http.request.uri.path),"/members/")' ),
-		"User exclusion trailing slash was not normalized in $role" );
 }
 
 // A confirmed full purge must drop all >30 covered URL purges, and an empty/malformed batch must not POST files:[].
