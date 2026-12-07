@@ -16,7 +16,7 @@ Requires single-site WordPress 6.5+ and PHP 7.4+.
 2. Before activation, disable other full-page cache plugins and [configure private cache storage](plugins/orchard-page-cache/src/orchard-page-cache/docs/operations.md#storage-and-invalidation). In WordPress, open **Plugins → Add Plugin → Upload Plugin**, select the ZIP, click **Install Now**, then **Activate Plugin**.
 3. Open **Settings → Orchard Page Cache** for the settings and operations guides. New installations use a one-day disk lifetime. If you enable Cloudflare HTML caching, select **Check Cloudflare now** to verify the homepage.
 
-WordPress creates the plugin folder during installation. On activation, Orchard creates its disk cache under `wp-content/orchard-page-cache/<site>/disk_cache/`. PHP needs write access to the cache location.
+WordPress creates the plugin folder during installation. Version 1.2.23 stores pages under `wp-content/orchard-page-cache/<site>/disk_cache/`. The current source uses `wp-content/cache/orchard-page-cache/<site>/disk_cache/`. PHP needs write access to the cache location. Update server access rules for the new location before upgrading.
 
 ### Verify page caching
 

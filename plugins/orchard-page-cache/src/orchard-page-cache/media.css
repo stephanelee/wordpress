@@ -1,0 +1,9 @@
+.orchard-deferred-bg {
+	background-image: var(--orchard-background);
+}
+.orchard-observe-bg .orchard-deferred-bg:not([data-orchard-ready]) {
+	background-image: none !important;
+}
+@media (scripting: none) {
+	[data-orchard-delayed] { display: none !important; }
+}

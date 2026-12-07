@@ -20,7 +20,9 @@ curl -sS -A "$ua" -D - -o /dev/null -H 'Cookie: test=1' "$page_url"
 
 The default disk lifetime of **86,400** seconds (1 day) refreshes pages at least daily, even when a change happens somewhere the plugin can't see. A lifetime of **0** keeps valid pages until a relevant change or manual purge. Upgrades preserve the configured lifetime, and **Apply recommended cache profile** sets it to 1 day. Use **Clear all cached pages** after editing template files directly. Media optimization is enabled by default.
 
-Orchard prepares `WP_CONTENT_DIR/orchard-page-cache/<site>/disk_cache/` on activation and again when a cache write needs it. For a site whose home URL is `https://www.example.com/`, the directory is `wp-content/orchard-page-cache/www.example.com/disk_cache/`. The site name comes from the configured home URL. A nonstandard port adds `@<port>`, and a home URL in a subdirectory adds `+` and the first 24 hexadecimal characters of the directory path's SHA-256 digest. IPv6 addresses and very long site names use filesystem-safe identifiers.
+Orchard prepares `WP_CONTENT_DIR/cache/orchard-page-cache/<site>/disk_cache/` on activation and again when a cache write needs it. For a site whose home URL is `https://www.example.com/`, the directory is `wp-content/cache/orchard-page-cache/www.example.com/disk_cache/`. The site name comes from the configured home URL. A nonstandard port adds `@<port>`, and a home URL in a subdirectory adds `+` and the first 24 hexadecimal characters of the directory path's SHA-256 digest. IPv6 addresses and very long site names use filesystem-safe identifiers.
+
+Before upgrading from 1.2.23 or earlier, apply the server access restriction below to the new location. The upgrade removes recognized cache files from the old default directory for the current site and rebuilds them on demand.
 
 Changing the WordPress home URL through Settings or the Options API cleans the current cache directory before the address changes. For migrations performed by editing configuration or importing a database, deactivate Orchard before the move to clear its page files. If a previous migration left files behind, verify that the old directory belongs exclusively to the retired site before removing it.
 
@@ -28,10 +30,10 @@ Disk usage depends on the number and size of cached pages. Orchard limits each p
 
 Each 64-character `.html` filename is the SHA-256 checksum of its complete HTML response. The file contains the exact response bytes, including whitespace. A separate JSON manifest records the body checksum, content type and time for a particular request key. Orchard publishes the body with a same-directory rename, then atomically replaces the manifest. A missing, expired, damaged or incomplete entry renders normally. The site also renders normally when storage preparation or a write fails.
 
-**Web server access.** Keep the cache tree inaccessible through HTTP. The initializer installs a complete Apache deny rule at `wp-content/orchard-page-cache/.htaccess` before publishing pages. Apache must honor authorization directives in that directory. Existing custom configuration is preserved. Orchard declines storage if a different `.htaccess` at the cache root, site or leaf could change access, or if a generated directory is a symbolic link or writable by group/other users. Set up the web server's equivalent denial for servers that ignore `.htaccess`. For Nginx, put this location in the site's server block, adapt the URL prefix if the public content directory differs, and reload the checked configuration:
+**Web server access.** Keep the cache tree inaccessible through HTTP. The initializer installs a complete Apache deny rule at `wp-content/cache/orchard-page-cache/.htaccess` before publishing pages. Apache must honor authorization directives in that directory. Existing custom configuration is preserved. Orchard declines storage if a different `.htaccess` at the cache root, site or leaf could change access, or if a generated directory is a symbolic link or writable by group/other users. Set up the web server's equivalent denial for servers that ignore `.htaccess`. For Nginx, put this location in the site's server block, adapt the URL prefix if the public content directory differs, and reload the checked configuration:
 
 ```nginx
-location ^~ /wp-content/orchard-page-cache/ {
+location ^~ /wp-content/cache/orchard-page-cache/ {
     deny all;
 }
 ```
@@ -152,9 +154,9 @@ The namespace is reserved for public guest actions. Keep authorization and submi
 
 ## Optional public static headers
 
-WordPress file-modification policy applies to the optional early-delivery drop-in and Apache rules. If removal fails during deactivation or deletion, the plugin lists the affected paths and keeps their ownership records. Restore permissions or have your deployment administrator remove the verified plugin-owned files, then retry.
+WordPress file-modification policy applies to the optional early-delivery drop-in and removal of legacy Apache rules. If removal fails during deactivation or deletion, the plugin lists the affected paths and keeps their ownership records. Restore permissions or have your deployment administrator remove the verified plugin-owned files, then retry.
 
-Enable **Install Apache browser-cache rules for public static assets** only if the physical theme, plugin and upload asset directories contain public files for the matched extensions. Orchard installs a scoped `.htaccess` in each available root, preserves an existing foreign/modified file, and reports each directory's status. Reconciliation updates only recognized owned files. Apache 2.4 with `mod_headers` and a compatible `AllowOverride` policy is required. The rules use `setifempty` on physical files so an existing Cache-Control value takes precedence. Verify a real static asset and private/excluded paths after installation. File contents and URLs are unchanged; use versioned static asset URLs when using long browser lifetimes.
+Enable **Show Apache browser-cache rules for public static assets** to preview rules using your configured lifetimes. Review the listed WordPress theme, plugin and upload directories. Apply the rules through your server configuration only where the matched files are public. On upgrade Orchard removes legacy rules it can verify by their saved hash. Administrator-edited files are preserved. Apache 2.4 with `mod_headers` and a compatible `AllowOverride` policy is required. The rules use `setifempty` on physical files so an existing Cache-Control value takes precedence. Verify a real static asset and private/excluded paths after installation. File contents and URLs are unchanged; use versioned static asset URLs when using long browser lifetimes.
 
 For Nginx, configure equivalent locations in the site's server block, adapted to your actual public paths and any pre-existing access restrictions. Keep private uploads outside the listed locations. The separate deny rule for Orchard's page-cache directory still applies.
 

@@ -429,17 +429,20 @@ orchard_test_expect( strpos( $rules['public']['expression'], '/contact' ) !== fa
 
 $path = get_temp_dir() . 'orchard-' . wp_generate_uuid4();
 $option = 'orchard_test_managed_hash';
+$source = $path . '-source';
+file_put_contents( $source, 'first' );
 $deny = static function ( $allowed, $context ) {
 	return 'orchard_page_cache_integrations' === $context ? false : $allowed;
 };
 try {
 	add_filter( 'file_mod_allowed', $deny, 10, 2 );
-	orchard_page_cache_managed_file( $path, 'first', true, $option );
+	orchard_page_cache_managed_file( $path, $source, true, $option );
 	orchard_test_expect( ! file_exists( $path ) && ! get_option( $option ), 'Policy allowed integration creation' );
 	remove_filter( 'file_mod_allowed', $deny, 10 );
-	orchard_page_cache_managed_file( $path, 'first', true, $option );
+	orchard_page_cache_managed_file( $path, $source, true, $option );
 	add_filter( 'file_mod_allowed', $deny, 10, 2 );
-	orchard_page_cache_managed_file( $path, 'second', true, $option );
+	file_put_contents( $source, 'second' );
+	orchard_page_cache_managed_file( $path, $source, true, $option );
 	orchard_page_cache_managed_file( $path, '', false, $option );
 	orchard_test_expect( file_get_contents( $path ) === 'first' && get_option( $option ) === hash( 'sha256', 'first' ), 'Blocked update or removal lost file ownership' );
 	file_put_contents( $path, 'administrator replacement' );
@@ -448,6 +451,7 @@ try {
 } finally {
 	remove_filter( 'file_mod_allowed', $deny, 10 );
 	wp_delete_file( $path );
+	wp_delete_file( $source );
 	delete_option( $option );
 }
 
@@ -474,6 +478,7 @@ remove_filter( 'orchard_page_cache_negotiated_locale', $negotiated, 10 );
 $dropin = WP_CONTENT_DIR . '/advanced-cache.php';
 $early_before = (bool) get_option( 'orchard_pc_dropin_hash' );
 orchard_page_cache_sync_early( true );
+orchard_test_expect( hash_file( 'sha256', $dropin ) === hash_file( 'sha256', WP_PLUGIN_DIR . '/orchard-page-cache/drop-ins/advanced-cache.php' ), 'Installed drop-in differs from bundled file' );
 try {
 	add_filter( 'file_mod_allowed', $deny, 10, 2 );
 	$failed = orchard_page_cache_remove_integrations();
@@ -492,7 +497,8 @@ $former_option = 'orchard_pc_static_' . hash( 'sha256', $former_uploads );
 wp_mkdir_p( $former_uploads );
 $status_before = get_option( 'orchard_pc_static_status', array() );
 try {
-	orchard_page_cache_managed_file( $former_rule, '# former rule', true, $former_option );
+	file_put_contents( $former_rule, '# former rule' );
+	update_option( $former_option, hash_file( 'sha256', $former_rule ) );
 	update_option( 'orchard_pc_static_status', array( $former_uploads => 'Installed.' ), false );
 	add_filter( 'file_mod_allowed', $deny, 10, 2 );
 	$kept = orchard_page_cache_keep_cleanup_record( orchard_page_cache_remove_integrations() );
@@ -663,6 +669,9 @@ try {
 }
 $leaf = orchard_page_cache_prepare_directory();
 orchard_test_expect( is_string( $leaf ) && is_dir( $leaf ), 'The cache directory could not be prepared' );
+if ( ! defined( 'ORCHARD_CACHE_DIR' ) ) {
+	orchard_test_expect( dirname( $leaf, 2 ) === realpath( WP_CONTENT_DIR ) . '/cache/orchard-page-cache', 'Incorrect default cache root' );
+}
 require_once ABSPATH . 'wp-admin/includes/admin.php';
 set_current_screen( 'plugins' );
 wp_set_current_user( $admins[0] );
@@ -883,7 +892,15 @@ $sample_html = '<html><head><!-- </head> --><script>var x = "</head>";</script><
 	'<template><img src="/in-template.jpg"></template>' .
 	'<img src="/quoted.jpg" alt="bad</noscript>">' .
 	'<div data-orchard-background="/bg.webp"></div></body></html>';
+orchard_test_expect( false === strpos( $optimize->invoke( null, $sample_html ), 'data-orchard-src=' ), 'Image sources removed without the media script' );
+Orchard_Page_Delivery::enqueue_media();
+ob_start();
+wp_print_styles( 'orchard-page-cache-media' );
+wp_print_scripts( array( 'orchard-page-cache-media', 'orchard-page-cache-backgrounds' ) );
+$assets = ob_get_clean();
+orchard_test_expect( 1 === substr_count( $assets, 'video.js' ) && 1 === substr_count( $assets, 'backgrounds.js' ) && 1 === substr_count( $assets, 'media.css' ), 'Media assets were not printed once' );
 $optimized = $optimize->invoke( null, $sample_html );
+orchard_test_expect( false !== strpos( $optimized, '--orchard-background:' ), 'Marked background lost its image' );
 orchard_test_expect( false === strpos( $optimized, 'data-orchard-src="/logo.png"' ) && false === strpos( $optimized, 'data-orchard-src="/lead.jpg"' ),
 	'Ineligible logo consumed the eager-image allowance' );
 orchard_test_expect( false !== strpos( $optimized, 'data-orchard-src="/below.jpg"' ), 'Eligible below-the-fold image was not deferred' );

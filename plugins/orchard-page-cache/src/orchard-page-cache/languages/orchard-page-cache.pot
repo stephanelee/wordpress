@@ -361,7 +361,7 @@ msgid "Install the Orchard early-delivery drop-in"
 msgstr ""
 
 #: settings.php:111
-msgid "Install Apache browser-cache rules for public static assets"
+msgid "Show Apache browser-cache rules for public static assets"
 msgstr ""
 
 #: settings.php:117
@@ -518,4 +518,12 @@ msgstr ""
 
 #: settings.php:266
 msgid "Set the Cloudflare zone and API token constants before enabling this integration."
+msgstr ""
+
+#: settings.php
+msgid "Apache rules for public static assets"
+msgstr ""
+
+#: settings.php
+msgid "Apply these rules through your server configuration for directories containing only public assets. Review each directory before applying the rules."
 msgstr ""

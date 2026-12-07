@@ -36,11 +36,11 @@ final class Orchard_Page_Store {
 		return 'orchard-' . substr( hash_hmac( 'sha256', ABSPATH . home_url(), wp_salt() ), 0, 32 );
 	}
 
-	private static function child_directory( $parent, $name, $create ) {
+	private static function child_directory( $parent, $name, $create, $mode = 0700 ) {
 		$path = rtrim( $parent, '/\\' ) . DIRECTORY_SEPARATOR . $name;
 		clearstatcache( true, $path );
 		if ( $create && ! file_exists( $path ) && ! is_link( $path ) ) {
-			@mkdir( $path, 0700 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private before publishing any cache files.
+			@mkdir( $path, $mode ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private before publishing any cache files.
 			clearstatcache( true, $path );
 		}
 		$stat = @lstat( $path );
@@ -111,8 +111,15 @@ final class Orchard_Page_Store {
 	}
 
 	public static function directory( $create ) {
+		return self::site_directory( $create, false );
+	}
+
+	private static function site_directory( $create, $old_default ) {
 		$override = defined( 'ORCHARD_CACHE_DIR' );
 		$base = self::base_directory( $override ? ORCHARD_CACHE_DIR : WP_CONTENT_DIR, $override && $create );
+		if ( $base && ! $override && ! $old_default ) {
+			$base = self::child_directory( $base, 'cache', $create, 0755 );
+		}
 		if ( ! $base ) {
 			return false;
 		}
@@ -301,8 +308,13 @@ final class Orchard_Page_Store {
 		return false;
 	}
 
-	public static function remove_all() {
-		$leaf = self::directory( false );
+	public static function clean_old_default() {
+		if ( ! defined( 'ORCHARD_CACHE_DIR' ) ) {
+			self::remove_site_files( self::site_directory( false, true ) );
+		}
+	}
+
+	private static function remove_site_files( $leaf ) {
 		if ( $leaf ) {
 			self::clean_files( $leaf, '/^(?:[0-9a-f]{64}\.(?:html|json)|\.write-[a-zA-Z0-9]+)$/D', true, 0 );
 			$site = dirname( $leaf );
@@ -312,6 +324,11 @@ final class Orchard_Page_Store {
 				self::remove_directory( dirname( $site ) );
 			}
 		}
+	}
+
+	public static function remove_all() {
+		self::clean_old_default();
+		self::remove_site_files( self::directory( false ) );
 		$base = self::base_directory( defined( 'ORCHARD_CACHE_DIR' ) ? ORCHARD_CACHE_DIR : sys_get_temp_dir(), false );
 		$old = $base ? self::child_directory( $base, self::legacy_name(), false ) : false;
 		if ( $old && ( @fileperms( $old ) & 0077 ) === 0 ) {

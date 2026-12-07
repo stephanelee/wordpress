@@ -3,10 +3,14 @@ defined( 'ABSPATH' ) || exit;
 
 const ORCHARD_EARLY_LANGUAGES = 4;
 
-function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) {
+function orchard_page_cache_managed_file( $path, $source, $enabled, $option ) {
 	$before = get_option( $option, '' );
 	if ( ! $enabled && ! $before ) {
 		return 'Disabled.';
+	}
+	$source_hash = $enabled ? @hash_file( 'sha256', $source ) : false;
+	if ( $enabled && ! $source_hash ) {
+		return 'The file could not be verified.';
 	}
 	clearstatcache( true, $path );
 	$parent = dirname( $path );
@@ -38,9 +42,7 @@ function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) 
 			delete_option( $option );
 			return 'Disabled.';
 		}
-		// Republish through a fresh inode: chmod would also change any hard link to the old file.
-		$mode_ok = basename( $path ) !== '.htaccess' || ( @fileperms( $path ) & 07777 ) === 0644;
-		if ( $mode_ok && $hash === hash( 'sha256', $contents ) ) {
+		if ( $hash === $source_hash ) {
 			return 'Installed.';
 		}
 	} elseif ( ! $enabled ) {
@@ -55,7 +57,7 @@ function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) 
 	if ( ! $tmp ) {
 		return 'The target directory is unavailable.';
 	}
-	$ok = dirname( $tmp ) === $dir && @file_put_contents( $tmp, $contents ) === strlen( $contents ) && @chmod( $tmp, 0644 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set permissions on the private temporary inode before publication.
+	$ok = dirname( $tmp ) === $dir && @copy( $source, $tmp ) && @hash_file( 'sha256', $tmp ) === $source_hash && @chmod( $tmp, 0644 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set permissions on the private temporary inode before publication.
 	if ( $ok ) {
 		$ok = isset( $hash ) ? ( @hash_file( 'sha256', $path ) === $hash && @rename( $tmp, $path ) ) // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomically replace an ownership-checked file in the same directory.
 			: ( function_exists( 'link' ) && @link( $tmp, $path ) );
@@ -64,7 +66,7 @@ function orchard_page_cache_managed_file( $path, $contents, $enabled, $option ) 
 		wp_delete_file( $tmp );
 	}
 	if ( $ok ) {
-		update_option( $option, hash( 'sha256', $contents ), false );
+		update_option( $option, $source_hash, false );
 	}
 	return $ok ? 'Installed.' : 'The owned file could not be published.';
 }
@@ -73,11 +75,7 @@ function orchard_page_cache_sync_early( $enabled = null ) {
 	$config = orchard_page_cache_settings();
 	$enabled = $enabled === null ? (bool) $config['early'] : (bool) $enabled;
 	$file = WP_CONTENT_DIR . '/advanced-cache.php';
-	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Quote the installation path as a PHP string literal in the owned drop-in.
-	$runtime = var_export( __DIR__ . '/early.php', true );
-	$code = "<?php\n// Orchard Page Cache owned drop-in, format 1.\ndefined( 'ABSPATH' ) || exit;\n";
-	$code .= "add_action( 'muplugins_loaded', static function () { if ( is_file( $runtime ) ) { require $runtime; } }, PHP_INT_MAX );\n";
-	$status = orchard_page_cache_managed_file( $file, $code, $enabled, 'orchard_pc_dropin_hash' );
+	$status = orchard_page_cache_managed_file( $file, __DIR__ . '/drop-ins/advanced-cache.php', $enabled, 'orchard_pc_dropin_hash' );
 	if ( $enabled && $status === 'Installed.' && ( ! defined( 'WP_CACHE' ) || ! WP_CACHE ) ) {
 		$status = 'Installed. Set WP_CACHE to true in wp-config.php to enable early reads.';
 	}
@@ -117,16 +115,17 @@ function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
 
 function orchard_page_cache_static_directories() {
 	$upload = wp_get_upload_dir();
-	return array_unique( array( WP_CONTENT_DIR . '/themes', WP_CONTENT_DIR . '/plugins', $upload['basedir'] ) );
+	global $wp_theme_directories;
+	return array_unique( array_merge( (array) $wp_theme_directories, array( WP_PLUGIN_DIR, $upload['basedir'] ) ) );
 }
 
 function orchard_page_cache_previous_static_directories() {
 	return array_keys( (array) get_option( 'orchard_pc_static_status', array() ) );
 }
 
-function orchard_page_cache_remove_integrations() {
-	$paths = array( WP_CONTENT_DIR . '/advanced-cache.php' => 'orchard_pc_dropin_hash' );
-	foreach ( array_unique( array_merge( orchard_page_cache_static_directories(), orchard_page_cache_previous_static_directories() ) ) as $dir ) {
+function orchard_page_cache_remove_static_rules() {
+	$paths = array();
+	foreach ( array_unique( array_merge( orchard_page_cache_previous_static_directories(), orchard_page_cache_static_directories() ) ) as $dir ) {
 		$paths[ $dir . '/.htaccess' ] = 'orchard_pc_static_' . hash( 'sha256', $dir );
 	}
 	$failed = array();
@@ -135,6 +134,17 @@ function orchard_page_cache_remove_integrations() {
 		if ( get_option( $option ) ) {
 			$failed[ $path ] = $option;
 		}
+	}
+	orchard_page_cache_keep_cleanup_record( $failed );
+	return $failed;
+}
+
+function orchard_page_cache_remove_integrations() {
+	$failed = orchard_page_cache_remove_static_rules();
+	$path = WP_CONTENT_DIR . '/advanced-cache.php';
+	orchard_page_cache_managed_file( $path, '', false, 'orchard_pc_dropin_hash' );
+	if ( get_option( 'orchard_pc_dropin_hash' ) ) {
+		$failed[ $path ] = 'orchard_pc_dropin_hash';
 	}
 	return $failed;
 }
@@ -178,10 +188,7 @@ function orchard_page_cache_refuse_deletion( $plugin, $message ) {
 	wp_die( esc_html( $message ), esc_html__( 'Plugin deletion stopped', 'orchard-page-cache' ), array( 'back_link' => true, 'response' => 500 ) );
 }
 
-function orchard_page_cache_static_rules( $enabled = null ) {
-	$config = orchard_page_cache_settings();
-	$enabled = $enabled === null ? (bool) $config['static_headers'] : (bool) $enabled;
-	$dirs = orchard_page_cache_static_directories();
+function orchard_page_cache_static_rules( $config ) {
 	$css = max( 0, min( YEAR_IN_SECONDS, (int) $config['static_ttl'] ) );
 	$media = max( 0, min( YEAR_IN_SECONDS, (int) $config['media_ttl'] ) );
 	$rules = "# Orchard Page Cache public static assets\n<IfModule mod_headers.c>\n";
@@ -189,17 +196,7 @@ function orchard_page_cache_static_rules( $enabled = null ) {
 		$rules .= '<FilesMatch "(?i)\\.(?:' . $extensions . ')$">' . "\n" .
 			'<If "-f %{REQUEST_FILENAME}">' . "\nHeader setifempty Cache-Control \"public, max-age=" . $ttl . "\"\n</If>\n</FilesMatch>\n";
 	}
-	$rules .= "</IfModule>\n";
-	$statuses = array();
-	foreach ( array_unique( array_merge( $dirs, orchard_page_cache_previous_static_directories() ) ) as $dir ) {
-		$key = 'orchard_pc_static_' . hash( 'sha256', $dir );
-		if ( ( ! in_array( $dir, $dirs, true ) || ! is_dir( $dir ) || is_link( $dir ) ) && ! get_option( $key ) ) {
-			continue;
-		}
-		$statuses[ $dir ] = orchard_page_cache_managed_file( $dir . '/.htaccess', $rules, $enabled && in_array( $dir, $dirs, true ), $key );
-	}
-	update_option( 'orchard_pc_static_status', $statuses, false );
-	return $statuses;
+	return $rules . "</IfModule>\n";
 }
 
 function orchard_page_cache_cf( $method, $path, $data = null ) {
