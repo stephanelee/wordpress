@@ -8,7 +8,7 @@ msgstr ""
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "MIME-Version: 1.0\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
-"POT-Creation-Date: 2026-12-04T01:58:49+00:00\n"
+"POT-Creation-Date: 2026-12-07T14:51:28+00:00\n"
 "Project-Id-Version: Orchard Object Cache 1.3.20\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/orchard-object-cache\n"
 "X-Domain: orchard-object-cache\n"
@@ -16,11 +16,14 @@ msgstr ""
 
 #. Plugin Name of the plugin
 #: orchard-object-cache.php:3
-#: plugin.php:162
-#: settings.php:50
-#: settings.php:55
-#: settings.php:67
-#: settings.php:174
+#: plugin.php:231
+#: settings.php:47
+#: settings.php:48
+#: settings.php:53
+#: settings.php:54
+#: settings.php:62
+#: settings.php:73
+#: settings.php:180
 msgid "Orchard Object Cache"
 msgstr ""
 
@@ -29,519 +32,556 @@ msgstr ""
 msgid "Persistent WordPress object caching with PhpRedis, URL-aware prefetch, optional compression and hourly analytics."
 msgstr ""
 
-#: cache.php:110
+#: cache.php:170
 msgid "Cache keys must be integers or non-empty strings."
 msgstr ""
 
 #. translators: 1: Number of cache hits, 2: Number of cache misses.
-#: cache.php:649
+#: cache.php:746
 #, php-format
 msgid "Cache hits: %1$s · Misses: %2$s"
 msgstr ""
 
-#: plugin.php:31
+#: plugin.php:34
 msgid "Install Orchard Object Cache in the orchard-object-cache folder inside your WordPress plugins directory, then activate it again."
 msgstr ""
 
-#: plugin.php:39
+#: plugin.php:42
 msgid "Another object-cache.php drop-in is installed. Disable it using its own plugin before activating Orchard Object Cache."
 msgstr ""
 
-#: plugin.php:42
+#: plugin.php:45
 msgid "File modifications are disabled. Install the object-cache.php drop-in for Orchard Object Cache using your deployment process."
 msgstr ""
 
-#: plugin.php:45
+#: plugin.php:48
 msgid "PHP hard links are disabled. Install the bundled drop-in.php as wp-content/object-cache.php using your deployment process, then activate Orchard Object Cache."
 msgstr ""
 
-#: plugin.php:50
+#: plugin.php:53
 msgid "Orchard Object Cache could not enable persistent caching."
 msgstr ""
 
-#: plugin.php:63
+#: plugin.php:67
 msgid "Could not install the Orchard Object Cache drop-in. Check wp-content permissions and hard-link support."
 msgstr ""
 
-#: plugin.php:80
+#: plugin.php:131
 msgid "File modifications are disabled. Remove the object-cache.php drop-in for Orchard Object Cache using your deployment process."
 msgstr ""
 
-#: plugin.php:86
+#: plugin.php:137
 msgid "Could not remove the Orchard Object Cache drop-in. Check wp-content permissions."
 msgstr ""
 
-#: plugin.php:98
+#: plugin.php:149
 msgid "The cache installation identity is unavailable."
 msgstr ""
 
-#: plugin.php:99
+#: plugin.php:150
 msgid "Cache recovery could not be recorded. Flush the object cache after database access is restored."
 msgstr ""
 
-#: plugin.php:100
+#: plugin.php:151
 msgid "Cache recovery could not be verified."
 msgstr ""
 
-#: plugin.php:101
+#: plugin.php:152
 msgid "Incomplete Redis reply."
 msgstr ""
 
-#: plugin.php:102
+#: plugin.php:153
 msgid "Invalid Redis bulk header."
 msgstr ""
 
-#: plugin.php:103
+#: plugin.php:154
 msgid "Invalid Redis bulk reply."
 msgstr ""
 
-#: plugin.php:104
+#: plugin.php:155
 msgid "Invalid Redis bulk terminator."
 msgstr ""
 
-#: plugin.php:105
+#: plugin.php:156
 msgid "Invalid Redis connection settings."
 msgstr ""
 
-#: plugin.php:106
+#: plugin.php:157
 msgid "PhpRedis is unavailable."
 msgstr ""
 
-#: plugin.php:107
+#: plugin.php:158
 msgid "Redis authentication failed."
 msgstr ""
 
-#: plugin.php:108
+#: plugin.php:159
 msgid "Redis authentication failed. Check the ACL user and password."
 msgstr ""
 
-#: plugin.php:109
+#: plugin.php:160
 msgid "Redis command failed. Check connectivity, ACLs and memory."
 msgstr ""
 
-#: plugin.php:110
+#: plugin.php:161
 msgid "Redis command failed. Check endpoint, ACLs and memory."
 msgstr ""
 
-#: plugin.php:111
+#: plugin.php:162
 msgid "Redis command was not acknowledged."
 msgstr ""
 
-#: plugin.php:112
+#: plugin.php:163
 msgid "Redis configuration error."
 msgstr ""
 
-#: plugin.php:113
+#: plugin.php:164
 msgid "Redis connection failed."
 msgstr ""
 
-#: plugin.php:114
+#: plugin.php:165
 msgid "Redis connection failed. Check the host and port."
 msgstr ""
 
-#: plugin.php:115
+#: plugin.php:166
 msgid "Redis database selection failed."
 msgstr ""
 
-#: plugin.php:116
+#: plugin.php:167
 msgid "Redis socket write failed."
 msgstr ""
 
-#: plugin.php:117
+#: plugin.php:168
 msgid "TLS connection failed. Check the hostname, CA and port."
 msgstr ""
 
-#: plugin.php:118
+#: plugin.php:169
 msgid "The Redis write/read/delete check failed."
 msgstr ""
 
-#: plugin.php:125
-#: settings.php:61
-#: settings.php:176
-msgid "Status"
+#: plugin.php:170
+msgid "Invalid Redis signing key. Set signing_key to a non-empty string or remove it."
 msgstr ""
 
-#: plugin.php:126
-#: settings.php:131
-msgid "Requests"
-msgstr ""
-
-#: plugin.php:127
-msgid "URL prefetch hits"
-msgstr ""
-
-#: plugin.php:128
-msgid "Objects prefetched by URL"
-msgstr ""
-
-#: plugin.php:129
-msgid "Compressed encodings"
-msgstr ""
-
-#: plugin.php:130
-msgid "Encoded bytes saved"
-msgstr ""
-
-#: plugin.php:131
-msgid "Local hits"
-msgstr ""
-
-#: plugin.php:132
-msgid "Redis hits"
-msgstr ""
-
-#: plugin.php:133
-msgid "Misses"
-msgstr ""
-
-#: plugin.php:134
-msgid "Prefetched objects"
-msgstr ""
-
-#: plugin.php:135
-msgid "Read-ahead hits"
-msgstr ""
-
-#: plugin.php:136
-msgid "Redis calls"
-msgstr ""
-
-#: plugin.php:137
-msgid "Redis time (µs)"
-msgstr ""
-
-#: plugin.php:138
-#: settings.php:135
-msgid "Requests ≥20 ms in Redis"
-msgstr ""
-
-#: plugin.php:139
-msgid "Front end requests"
-msgstr ""
-
-#: plugin.php:140
-msgid "Front end Redis time (µs)"
-msgstr ""
-
-#: plugin.php:141
-msgid "Admin requests"
-msgstr ""
-
-#: plugin.php:142
-msgid "Admin Redis time (µs)"
-msgstr ""
-
-#: plugin.php:143
-msgid "AJAX requests"
-msgstr ""
-
-#: plugin.php:144
-msgid "AJAX Redis time (µs)"
-msgstr ""
-
-#: plugin.php:145
-msgid "Cron requests"
-msgstr ""
-
-#: plugin.php:146
-msgid "Cron Redis time (µs)"
-msgstr ""
-
-#: plugin.php:147
-msgid "WP-CLI requests"
-msgstr ""
-
-#: plugin.php:148
-msgid "WP-CLI Redis time (µs)"
-msgstr ""
-
-#: plugin.php:149
-msgid "REST API requests"
-msgstr ""
-
-#: plugin.php:150
-msgid "REST API Redis time (µs)"
-msgstr ""
-
-#: plugin.php:157
-msgid "The object-cache.php drop-in for Orchard Object Cache is inactive."
-msgstr ""
-
-#: plugin.php:172
-msgid "Orchard Object Cache can write, read and delete persistent objects"
-msgstr ""
-
-#: plugin.php:175
-msgid "Performance"
+#: plugin.php:171
+msgid "Redis rejected the cache script because the endpoint is a Redis Cluster or a proxy that requires declared keys. Use a standalone Redis server."
 msgstr ""
 
 #: plugin.php:178
-msgid "The Redis round trip succeeded."
+#: settings.php:67
+#: settings.php:182
+msgid "Status"
+msgstr ""
+
+#: plugin.php:179
+#: settings.php:137
+msgid "Requests"
+msgstr ""
+
+#: plugin.php:180
+msgid "URL prefetch hits"
+msgstr ""
+
+#: plugin.php:181
+msgid "Objects prefetched by URL"
+msgstr ""
+
+#: plugin.php:182
+msgid "Compressed encodings"
+msgstr ""
+
+#: plugin.php:183
+msgid "Encoded bytes saved"
+msgstr ""
+
+#: plugin.php:184
+msgid "Local hits"
+msgstr ""
+
+#: plugin.php:185
+msgid "Redis hits"
 msgstr ""
 
 #: plugin.php:186
-msgid "Redis analytics unavailable"
+msgid "Misses"
+msgstr ""
+
+#: plugin.php:187
+msgid "Prefetched objects"
+msgstr ""
+
+#: plugin.php:188
+msgid "Read-ahead hits"
+msgstr ""
+
+#: plugin.php:189
+msgid "Redis calls"
+msgstr ""
+
+#: plugin.php:190
+msgid "Redis time (µs)"
+msgstr ""
+
+#: plugin.php:191
+#: settings.php:141
+msgid "Requests ≥20 ms in Redis"
+msgstr ""
+
+#: plugin.php:192
+msgid "Front end requests"
 msgstr ""
 
 #: plugin.php:193
-msgid "Orchard Object Cache (current UTC hour)"
+msgid "Front end Redis time (µs)"
 msgstr ""
 
-#: plugin.php:265
-msgid "Orchard Object Cache passed the Redis write/read/delete check."
+#: plugin.php:194
+msgid "Admin requests"
 msgstr ""
 
-#: plugin.php:271
-msgid "Orchard Object Cache drop-in is inactive."
+#: plugin.php:195
+msgid "Admin Redis time (µs)"
 msgstr ""
 
-#: plugin.php:275
-msgid "Redis analytics unavailable. Run wp orchard-cache health."
+#: plugin.php:196
+msgid "AJAX requests"
 msgstr ""
 
-#: settings.php:44
-#: settings.php:62
-msgid "Settings"
+#: plugin.php:197
+msgid "AJAX Redis time (µs)"
 msgstr ""
 
-#: settings.php:61
-#: settings.php:176
+#: plugin.php:198
+msgid "Cron requests"
+msgstr ""
+
+#: plugin.php:199
+msgid "Cron Redis time (µs)"
+msgstr ""
+
+#: plugin.php:200
+msgid "WP-CLI requests"
+msgstr ""
+
+#: plugin.php:201
+msgid "WP-CLI Redis time (µs)"
+msgstr ""
+
+#: plugin.php:202
+msgid "REST API requests"
+msgstr ""
+
+#: plugin.php:203
+msgid "REST API Redis time (µs)"
+msgstr ""
+
+#: plugin.php:210
+#: plugin.php:215
+msgid "The object-cache.php drop-in for Orchard Object Cache is inactive."
+msgstr ""
+
+#: plugin.php:224
 msgid "Connected"
 msgstr ""
 
+#: plugin.php:226
+msgid "Not contacted yet on this page load"
+msgstr ""
+
+#: plugin.php:241
+msgid "Orchard Object Cache can write, read and delete persistent objects"
+msgstr ""
+
+#: plugin.php:244
+msgid "Performance"
+msgstr ""
+
+#: plugin.php:247
+msgid "The Redis round trip succeeded."
+msgstr ""
+
+#: plugin.php:258
+msgid "Redis analytics unavailable"
+msgstr ""
+
+#: plugin.php:265
+msgid "Orchard Object Cache (current UTC hour)"
+msgstr ""
+
+#: plugin.php:337
+msgid "Orchard Object Cache passed the Redis write/read/delete check."
+msgstr ""
+
+#: plugin.php:343
+#: plugin.php:369
+msgid "Orchard Object Cache drop-in is inactive."
+msgstr ""
+
+#: plugin.php:350
+msgid "Redis cleanup stopped. Run wp orchard-cache health."
+msgstr ""
+
+#: plugin.php:353
+msgid "Redis cleanup reached its time limit with jobs still queued. Run wp orchard-cache sweep again to continue."
+msgstr ""
+
+#: plugin.php:356
+msgid "Queued Redis cleanup finished."
+msgstr ""
+
+#: plugin.php:361
+msgid "Give an old namespace key such as orchard:v1:<64 hex digits>, not the current one, and check Redis SCAN and UNLINK permissions."
+msgstr ""
+
+#: plugin.php:363
+msgid "Removed the old namespace from Redis."
+msgstr ""
+
+#: plugin.php:373
+msgid "Redis analytics unavailable. Run wp orchard-cache health."
+msgstr ""
+
+#: settings.php:41
 #: settings.php:68
+msgid "Settings"
+msgstr ""
+
+#: settings.php:74
 msgid "This site uses Redis to cache data from WordPress, themes, and plugins. Cached data may contain personal information. If the site uses a hosted Redis service, its provider receives the cached keys and values."
 msgstr ""
 
-#: settings.php:69
+#: settings.php:75
 msgid "When enabled, aggregate cache metrics are retained for 25 hours. URL prefetch stores a digest of eligible public request paths and the associated cache key names for up to one day."
 msgstr ""
 
-#: settings.php:98
+#: settings.php:104
 msgid "Object cache flushed."
 msgstr ""
 
-#: settings.php:100
+#: settings.php:106
 msgid "Orchard Object Cache could not flush cached objects. Check the drop-in and Redis connection."
 msgstr ""
 
-#: settings.php:108
+#: settings.php:114
 msgid "Flush object cache"
 msgstr ""
 
-#: settings.php:109
+#: settings.php:115
 msgid "Invalidates cached WordPress objects for this installation, including all its sites on multisite."
 msgstr ""
 
-#: settings.php:114
+#: settings.php:120
 msgid "You cannot perform this cache action."
 msgstr ""
 
-#: settings.php:128
+#: settings.php:134
 msgid "Last 24 hours (UTC)"
 msgstr ""
 
-#: settings.php:130
+#: settings.php:136
 msgid "Hour"
 msgstr ""
 
-#: settings.php:132
+#: settings.php:138
 msgid "Hit rate"
 msgstr ""
 
-#: settings.php:133
+#: settings.php:139
 msgid "Redis calls/request"
 msgstr ""
 
-#: settings.php:134
+#: settings.php:140
 msgid "Redis ms/request"
 msgstr ""
 
-#: settings.php:136
+#: settings.php:142
 msgid "URL prefetch hits / loaded"
 msgstr ""
 
-#: settings.php:137
+#: settings.php:143
 msgid "Encoding savings (KiB)"
 msgstr ""
 
 #. translators: PHP date format for an hourly UTC cache metric.
-#: settings.php:144
+#: settings.php:150
 msgctxt "hourly metrics date format"
 msgid "m-d H:i"
 msgstr ""
 
 #. translators: %s: Localized cache hit rate as a percentage.
-#: settings.php:154
+#: settings.php:160
 #, php-format
 msgid "%s%%"
 msgstr ""
 
-#: settings.php:174
+#: settings.php:180
 msgid "Connection"
 msgstr ""
 
-#: settings.php:177
+#: settings.php:183
 msgid "Drop-in"
 msgstr ""
 
-#: settings.php:177
+#: settings.php:183
 msgid "Active"
 msgstr ""
 
-#: settings.php:177
+#: settings.php:183
 msgid "Inactive"
 msgstr ""
 
-#: settings.php:178
+#: settings.php:184
 msgid "URL prefetch"
 msgstr ""
 
-#: settings.php:178
+#: settings.php:184
 msgid "Enabled"
 msgstr ""
 
-#: settings.php:178
+#: settings.php:184
 msgid "Disabled"
 msgstr ""
 
-#: settings.php:179
+#: settings.php:185
 msgid "Compression"
 msgstr ""
 
-#: settings.php:179
+#: settings.php:185
 msgid "zlib (fast)"
 msgstr ""
 
-#: settings.php:179
-#: settings.php:182
+#: settings.php:185
+#: settings.php:188
 msgid "Off"
 msgstr ""
 
-#: settings.php:180
+#: settings.php:186
 msgid "Redis namespace"
 msgstr ""
 
-#: settings.php:180
+#: settings.php:186
 msgid "Custom prefix from wp-config.php"
 msgstr ""
 
-#: settings.php:180
+#: settings.php:186
 msgid "Automatic for this installation"
 msgstr ""
 
-#: settings.php:181
+#: settings.php:187
 msgid "Client"
 msgstr ""
 
-#: settings.php:181
+#: settings.php:187
 msgid "PhpRedis unavailable"
 msgstr ""
 
-#: settings.php:182
+#: settings.php:188
 msgid "TLS"
 msgstr ""
 
-#: settings.php:182
+#: settings.php:188
 msgid "On"
 msgstr ""
 
-#: settings.php:188
+#: settings.php:194
 msgid "Estimated site cache size in Redis"
 msgstr ""
 
-#: settings.php:193
+#: settings.php:198
+msgid "Measure size"
+msgstr ""
+
+#: settings.php:200
 msgid "Enable JavaScript to measure cache size."
 msgstr ""
 
-#: settings.php:195
+#: settings.php:202
 msgid "Unavailable"
 msgstr ""
 
-#: settings.php:201
+#: settings.php:208
 msgid "Analytics"
 msgstr ""
 
-#: settings.php:204
+#: settings.php:213
 msgid "Current UTC hour"
 msgstr ""
 
-#: settings.php:216
+#: settings.php:225
 msgid "Recording enabled in wp-config.php."
 msgstr ""
 
-#: settings.php:216
+#: settings.php:225
 msgid "Recording disabled in wp-config.php."
 msgstr ""
 
-#: settings.php:220
+#: settings.php:229
 msgid "Record hourly cache metrics"
 msgstr ""
 
-#: uninstall.php:20
+#: uninstall.php:17
 msgid "Orchard Object Cache could not remove its Redis data. Restore the Redis configuration used at activation and its UNLINK permission, then retry deletion."
+msgstr ""
+
+#: uninstall.php:20
+msgid "Orchard Object Cache could not read its installation identity, so it cannot tell whether its Redis data is still where it was recorded. Check database access, then retry deletion."
+msgstr ""
+
+#: uninstall.php:24
+msgid "Orchard Object Cache left its former Redis namespace on the previously configured server."
 msgstr ""
 
 #: cache-size.js:14
 msgid "Measuring…"
 msgstr ""
 
-#: cache-size.js:51
-msgid "B"
-msgstr ""
-
-#: cache-size.js:52
-msgid "KiB"
-msgstr ""
-
-#: cache-size.js:53
-msgid "MiB"
-msgstr ""
-
-#: cache-size.js:54
-msgid "GiB"
-msgstr ""
-
-#: cache-size.js:55
-msgid "TiB"
-msgstr ""
-
-#: cache-size.js:56
-msgid "PiB"
-msgstr ""
-
-#. translators: 1: Localized size, 2: Binary size unit.
-#: cache-size.js:66
-#, js-format
-msgid "%1$s %2$s"
-msgstr ""
-
 #. translators: %s: Number of bytes.
-#: cache-size.js:34
+#: cache-size.js:33
 #, js-format
 msgid "%s byte"
 msgid_plural "%s bytes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: cache-size.js:43
-msgid "Unavailable. Check the Redis connection and permissions for SCAN and MEMORY USAGE."
-msgstr ""
-
-#: settings.php:191
-msgid "Measure size"
-msgstr ""
-
-#: cache-size.js:40
-msgid "Continue measuring"
-msgstr ""
-
 #. translators: %s: Estimated size of the Redis keys scanned so far.
-#: cache-size.js:39
+#: cache-size.js:38
 #, js-format
 msgid "Partial estimate: %s"
 msgstr ""
 
-#: uninstall.php:24
-msgid "Orchard Object Cache left its former Redis namespace on the previously configured server."
+#: cache-size.js:39
+msgid "Continue measuring"
+msgstr ""
+
+#: cache-size.js:42
+msgid "Unavailable. Check the Redis connection and permissions for SCAN and MEMORY USAGE."
+msgstr ""
+
+#: cache-size.js:50
+msgid "B"
+msgstr ""
+
+#: cache-size.js:51
+msgid "KiB"
+msgstr ""
+
+#: cache-size.js:52
+msgid "MiB"
+msgstr ""
+
+#: cache-size.js:53
+msgid "GiB"
+msgstr ""
+
+#: cache-size.js:54
+msgid "TiB"
+msgstr ""
+
+#: cache-size.js:55
+msgid "PiB"
+msgstr ""
+
+#. translators: 1: Localized size, 2: Binary size unit.
+#: cache-size.js:65
+#, js-format
+msgid "%1$s %2$s"
 msgstr ""
