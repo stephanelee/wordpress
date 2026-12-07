@@ -68,7 +68,7 @@ require getenv( 'ORCHARD_WP' ) . '/wp-blog-header.php';
 media_head = ("<?php do_action('wp_enqueue_scripts'); "
              "wp_print_styles(array('orchard-page-cache-media')); "
              "wp_print_scripts(array('orchard-page-cache-media')); ?>")
-template = '<html><head>' + media_head + '<title>Fixture</title></head><body><img src="/apple.png"></html>'
+template = '<?php if (realpath($template) !== __FILE__) { throw new RuntimeException("Unexpected template scope"); } ?><html><head>' + media_head + '<title>Fixture</title></head><body><img src="/apple.png"></html>'
 
 
 def response(script, case, uri="/", extra=None):

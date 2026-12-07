@@ -671,6 +671,22 @@ $leaf = orchard_page_cache_prepare_directory();
 orchard_test_expect( is_string( $leaf ) && is_dir( $leaf ), 'The cache directory could not be prepared' );
 if ( ! defined( 'ORCHARD_CACHE_DIR' ) ) {
 	orchard_test_expect( dirname( $leaf, 2 ) === realpath( WP_CONTENT_DIR ) . '/cache/orchard-page-cache', 'Incorrect default cache root' );
+	$old_root = WP_CONTENT_DIR . '/orchard-page-cache';
+	$old_leaf = $old_root . '/' . basename( dirname( $leaf ) ) . '/disk_cache';
+	orchard_test_expect( ! file_exists( $old_root ), 'Expected a fresh legacy cache fixture' );
+	wp_mkdir_p( $old_leaf );
+	chmod( $old_root, 0700 );
+	chmod( dirname( $old_leaf ), 0700 );
+	chmod( $old_leaf, 0700 );
+	file_put_contents( $old_root . '/.htaccess', Orchard_Page_Store::GUARD );
+	$old_body = $old_leaf . '/' . hash( 'sha256', 'old' ) . '.html';
+	file_put_contents( $old_body, 'old' );
+	file_put_contents( $old_leaf . '/keep.txt', 'administrator file' );
+	Orchard_Page_Store::clean_old_default();
+	orchard_test_expect( ! file_exists( $old_body ) && is_file( $old_leaf . '/keep.txt' ) && is_dir( $leaf ), 'Legacy cleanup affected the wrong files' );
+	wp_delete_file( $old_leaf . '/keep.txt' );
+	Orchard_Page_Store::clean_old_default();
+	orchard_test_expect( ! file_exists( $old_root ), 'Empty legacy cache tree was left behind' );
 }
 require_once ABSPATH . 'wp-admin/includes/admin.php';
 set_current_screen( 'plugins' );

@@ -1,7 +1,7 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-// WordPress 6.5–6.8 includes this wrapper in the template loader's scope.
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Restore the core template-loader variable that themes can read in this scope.
 $template = Orchard_Page_Delivery::selected_template();
 $orchard_capture_level = ob_get_level() + 1;
 $orchard_capture_active = true;
