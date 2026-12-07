@@ -27,9 +27,7 @@ add_action( 'wp_ajax_orchard_object_cache_size', 'orchard_object_cache_size_ajax
 add_action( is_multisite() ? 'network_admin_menu' : 'admin_menu', 'orchard_object_cache_menu' );
 if ( is_multisite() ) {
 	// WordPress 6.9 skips Domain Path registration for network-activated plugins.
-	add_action( 'init', static function () {
-		load_plugin_textdomain( 'orchard-object-cache', false, dirname( plugin_basename( __FILE__ ) ) . '/languages' );
-	} );
+	$GLOBALS['wp_textdomain_registry']->set_custom_path( 'orchard-object-cache', __DIR__ . '/languages' );
 	add_action( 'admin_menu', 'orchard_object_cache_site_analytics_menu' );
 }
 add_action( 'admin_init', 'orchard_object_cache_register_settings' );
