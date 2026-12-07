@@ -974,15 +974,20 @@ $codec = static function (Cache $cache) {
     ];
 };
 [$sign, $verify] = $codec($signed_writer);
-$wire = $sign(['value', 0], '1:signing', 'page');
-$check(['value', 0], $verify($wire, '1:signing', 'page'));
+$future = sprintf('%.3F', microtime(true) + 60);
+$wire = $sign(['value', $future], '1:signing', 'page');
+$check(['value', $future], $verify($wire, '1:signing', 'page'));
 $check(null, $verify($wire, '1:signing', 'other-page'));
 $check(null, $verify($wire, '1:other-group', 'page'));
 $check(null, $verify($wire, 'g:signing', 'page'));
 [, $neighbor_verify] = $codec($client($signed_prefix . '-neighbor', ['signing_key' => 'fixture-signing-key'] + $config));
 $check(null, $neighbor_verify($wire, '1:signing', 'page'));
-$check(null, $verify($sign(['value', 0], '1:sign', 'ingpage'), '1:signing', 'page'));
-$check(['value', 0], $verify($sign(['value', 0], '1:signing', 12), '1:signing', '12'));
+$check(null, $verify($sign(['value', $future], '1:sign', 'ingpage'), '1:signing', 'page'));
+$check(['value', $future], $verify($sign(['value', $future], '1:signing', 12), '1:signing', '12'));
+// Signed entries lacking a positive finite deadline (including legacy 1.3.19 zero-expiry envelopes) are rejected.
+foreach ([0, '0', -1, INF, NAN, 'not-a-deadline', false] as $bad_deadline) {
+    $check(null, $verify($sign(['legacy', $bad_deadline], '1:signing', 'page'), '1:signing', 'page'));
+}
 foreach ([false, '', ['secret'], 0] as $invalid_key) {
     $invalid_store = new Store(['signing_key' => $invalid_key] + $config, $signed_prefix);
     $check('Invalid Redis signing key. Set signing_key to a non-empty string or remove it.', $invalid_store->error);
@@ -1247,7 +1252,8 @@ if (function_exists('gzcompress') && function_exists('gzuncompress')) {
     $budget_writer->flush_group('budget');
 }
 
-// Signed zero-expiry entries embed a bounded ~7-day deadline inside the signed envelope.
+// Signed zero-expiry entries embed a bounded ~7-day deadline inside the signed envelope,
+// legacy 1.3.19 zero-expiry signed envelopes read as misses and are discarded, and unsigned zero-expiry keeps deadline 0.
 $zero_signed_writer = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
 $zero_signed_reader = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
 $before_zero = microtime(true);
@@ -1257,7 +1263,31 @@ $check(true, is_string($zero_deadline) && (float) $zero_deadline >= $before_zero
 $check('bounded', $zero_signed_reader->get('zero-ttl', 'signing-zero', true));
 $expired_signed_wire = $sign(['replayed', sprintf('%.3F', microtime(true) - 1)], 'b1:signing-zero', 'zero-ttl');
 $check(null, $verify($expired_signed_wire, 'b1:signing-zero', 'zero-ttl'));
+// Upgrade regression from 1.3.19: exact previous-release signed envelope with deadline 0 stored in Redis.
+$signed_root = 'orchard:v1:' . hash('sha256', $signed_prefix);
+$signed_gen = (string) $redis->hGet($signed_root, 'b1:signing-zero');
+$legacy_1319_payload = serialize(['legacy-1.3.19', 0]);
+$legacy_1319_store = new Store(['signing_key' => 'fixture-signing-key'] + $config, $signed_prefix);
+$legacy_1319_wire = "\x00OCS1" . $legacy_1319_store->signature('b1:signing-zero', 'legacy-zero', $legacy_1319_payload) . $legacy_1319_payload;
+if (str_starts_with($signed_gen, '~') || str_starts_with($signed_gen, '!')) {
+    $redis->hSet($signed_root . ':' . $signed_gen, 'legacy-zero', $legacy_1319_wire);
+} else {
+    $redis->set($signed_root . ':' . $signed_gen . ':legacy-zero', $legacy_1319_wire, ['EX' => 60]);
+}
+$check(false, $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config)->get('legacy-zero', 'signing-zero', true, $legacy_found));
+$check(false, $legacy_found);
+if (str_starts_with($signed_gen, '~') || str_starts_with($signed_gen, '!')) {
+    $check(false, $redis->hGet($signed_root . ':' . $signed_gen, 'legacy-zero'));
+} else {
+    $check(false, $redis->get($signed_root . ':' . $signed_gen . ':legacy-zero'));
+}
 $zero_signed_writer->flush_group('signing-zero');
+// Unsigned zero-expiry entries retain deadline 0 and remain readable.
+$check(true, $a->set('unsigned-zero', 'ok', 'unsigned-zero', 0));
+$unsigned_deadline = \Closure::bind(fn() => $this->local['b1:unsigned-zero']['unsigned-zero'][1] ?? null, $a, $a)();
+$check(0, $unsigned_deadline);
+$check('ok', $b->get('unsigned-zero', 'unsigned-zero', true));
+$a->flush_group('unsigned-zero');
 
 // Non-string credentials and invalid connection parameter types fail cleanly.
 foreach ([

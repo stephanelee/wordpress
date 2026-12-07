@@ -136,7 +136,16 @@ final class Orchard_Object_Cache {
 		} catch ( \Throwable $error ) {
 			return null;
 		}
-		if ( ! is_array( $entry ) || ! array_key_exists( 0, $entry ) || ! isset( $entry[1] ) || ( $entry[1] && $entry[1] <= microtime( true ) ) ) {
+		if ( ! is_array( $entry ) || ! array_key_exists( 0, $entry ) || ! isset( $entry[1] ) ) {
+			return null;
+		}
+		$deadline = $entry[1];
+		$numeric  = is_int( $deadline ) || is_float( $deadline ) || ( is_string( $deadline ) && is_numeric( $deadline ) );
+		if ( $this->store->is_signed() ) {
+			if ( ! $numeric || ! is_finite( (float) $deadline ) || (float) $deadline <= 0 || (float) $deadline <= microtime( true ) ) {
+				return null;
+			}
+		} elseif ( 0 !== $deadline && ( ! $numeric || ! is_finite( (float) $deadline ) || (float) $deadline <= microtime( true ) ) ) {
 			return null;
 		}
 		return $entry;
