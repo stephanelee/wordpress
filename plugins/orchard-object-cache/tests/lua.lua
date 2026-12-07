@@ -255,7 +255,7 @@ run("flush_group")
 -- A large modern group keeps its fields in place.
 redis.REDIS_VERSION_NUM = 0x070402
 local modern = run("set",60,"a","one")[1]
-run("set",60,"large",big)
+db["namespace:"..modern].large = big
 for i=1,127 do run("set",60,"small"..i,"v") end
 local long_name = string.rep("k",300000)
 db["namespace:"..modern][long_name] = "keep"
@@ -286,6 +286,24 @@ run("flush_group")
 equal(0,run("discard","missing","none")[1])
 run("set",30,"a","one")
 equal(1,run("discard","a","one")[1])
+run("flush_group")
+-- Modern hashes also transition past 128 fields under add() and on oversized writes.
+equal(1,run("add",60,"seed","first")[1])
+equal("~",db.namespace.group:sub(1,1))
+for i=1,128 do equal(1,run("add",60,"item"..i,"v")[1]) end
+equal(0,run("add",60,"seed","duplicate")[1])
+equal("+",db.namespace.group:sub(1,1))
+equal(1,run("add",60,"overflow","ok")[1])
+equal("first",run("get","seed")[1])
+equal("ok",run("get","overflow")[1])
+run("flush_group")
+run("set",60,"small","one")
+equal("~",db.namespace.group:sub(1,1))
+local big_split = run("set",60,"huge",big)[1]
+equal("+",big_split:sub(1,1))
+equal("one",run("get","small")[1])
+equal(big,run("get","huge")[1])
+run("flush_group")
 -- A pre-1.3.11 modern cohort may still use a key-level deadline.
 local timed = run("set",30,"a","one")[1]
 deadlines["namespace:"..timed] = 30

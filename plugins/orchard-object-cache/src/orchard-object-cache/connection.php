@@ -1,38 +1,69 @@
 <?php
 namespace Orchard\ObjectCache;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 final class Orchard_Object_Connection {
 	private $stream;
 	private $socket;
+
+	public static function normalize_host( string $host, bool $for_stream ): string {
+		$unbracketed = trim( $host, '[]' );
+		if ( false !== filter_var( $unbracketed, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ) {
+			return $for_stream ? '[' . $unbracketed . ']' : $unbracketed;
+		}
+		return $host;
+	}
 
 	public function __construct( array $config, array $ssl ) {
 		$scheme       = $config['tls'] ? 'tls://' : 'tcp://';
 		$context      = stream_context_create( array( 'ssl' => $ssl ) );
 		$timeout      = (float) $config['timeout'];
-		$this->stream = @stream_socket_client( $scheme . $config['host'] . ':' . $config['port'], $errno, $error, $timeout, STREAM_CLIENT_CONNECT, $context );
+		$host         = self::normalize_host( $config['host'], true );
+		$this->stream = @stream_socket_client( $scheme . $host . ':' . $config['port'], $errno, $error, $timeout, STREAM_CLIENT_CONNECT, $context );
 		if ( ! $this->stream ) {
 			throw new Orchard_Object_Store_Failure( 'Redis connection failed.' );
 		}
-		stream_set_timeout( $this->stream, (int) $timeout, (int) ( ( $timeout - (int) $timeout ) * 1000000 ) );
-		if ( '' !== $config['password'] ) {
-			$args = '' === $config['username'] ? array( 'AUTH', $config['password'] ) : array( 'AUTH', $config['username'], $config['password'] );
-			$this->send( self::command( $args ) );
-			$this->expect_ok();
-		}
-		if ( $config['database'] ) {
-			$this->send( self::command( array( 'SELECT', $config['database'] ) ) );
-			$this->expect_ok();
-		}
-		if ( ! $config['tls'] && function_exists( 'socket_import_stream' ) ) {
-			$socket = socket_import_stream( $this->stream );
-			$limit  = array(
-				'sec'  => (int) $timeout,
-				'usec' => \max( 1, (int) ( ( $timeout - (int) $timeout ) * 1000000 ) ),
-			);
-			if ( $socket && socket_set_option( $socket, SOL_SOCKET, SO_RCVTIMEO, $limit ) && socket_set_option( $socket, SOL_SOCKET, SO_SNDTIMEO, $limit ) ) {
-				$this->socket = $socket;
+		try {
+			stream_set_timeout( $this->stream, (int) $timeout, (int) ( ( $timeout - (int) $timeout ) * 1000000 ) );
+			if ( '' !== $config['password'] ) {
+				$args = '' === $config['username'] ? array( 'AUTH', $config['password'] ) : array( 'AUTH', $config['username'], $config['password'] );
+				$this->send( self::command( $args ) );
+				$this->expect_ok();
 			}
+			if ( $config['database'] ) {
+				$this->send( self::command( array( 'SELECT', $config['database'] ) ) );
+				$this->expect_ok();
+			}
+			if ( ! $config['tls'] && function_exists( 'socket_import_stream' ) ) {
+				$socket = socket_import_stream( $this->stream );
+				$limit  = array(
+					'sec'  => (int) $timeout,
+					'usec' => \max( 1, (int) ( ( $timeout - (int) $timeout ) * 1000000 ) ),
+				);
+				if ( $socket && socket_set_option( $socket, SOL_SOCKET, SO_RCVTIMEO, $limit ) && socket_set_option( $socket, SOL_SOCKET, SO_SNDTIMEO, $limit ) ) {
+					$this->socket = $socket;
+				}
+			}
+		} catch ( \Throwable $e ) {
+			$this->close();
+			throw $e;
 		}
+	}
+
+	public function __destruct() {
+		$this->close();
+	}
+
+	private function close(): void {
+		$this->socket = null;
+		if ( is_resource( $this->stream ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes the Redis network stream.
+			@fclose( $this->stream );
+		}
+		$this->stream = null;
 	}
 
 	public static function command( array $args ): string {

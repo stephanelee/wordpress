@@ -53,8 +53,9 @@ final class Orchard_Object_Plugin {
 		require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-base.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-filesystem-direct.php';
 		$filesystem = new \WP_Filesystem_Direct( null );
-		$temp  = @tempnam( WP_CONTENT_DIR, '.orchard-' );
-		$ready = $temp && $filesystem->copy( __DIR__ . '/drop-in.php', $temp, true )
+		$dir   = realpath( WP_CONTENT_DIR );
+		$temp  = $dir ? @tempnam( $dir, '.orchard-' ) : false;
+		$ready = $temp && dirname( $temp ) === $dir && $filesystem->copy( __DIR__ . '/drop-in.php', $temp, true )
 			&& $filesystem->chmod( $temp, 0644 ) && @link( $temp, $target );
 		if ( $temp ) {
 			wp_delete_file( $temp );
@@ -77,6 +78,9 @@ final class Orchard_Object_Plugin {
 	}
 
 	public static function schedule_sweep() {
+		if ( is_multisite() && ! is_main_site() ) {
+			return;
+		}
 		if ( ! wp_next_scheduled( 'orchard_object_cache_sweep' ) ) {
 			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', 'orchard_object_cache_sweep' );
 		}
@@ -112,6 +116,11 @@ final class Orchard_Object_Plugin {
 
 	public static function disable() {
 		wp_clear_scheduled_hook( 'orchard_object_cache_sweep' );
+		if ( is_multisite() && ! is_main_site() ) {
+			switch_to_blog( get_main_site_id() );
+			wp_clear_scheduled_hook( 'orchard_object_cache_sweep' );
+			restore_current_blog();
+		}
 		if ( ! self::owns() ) {
 			return;
 		}

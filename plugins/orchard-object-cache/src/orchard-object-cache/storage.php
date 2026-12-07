@@ -1,6 +1,10 @@
 <?php
 namespace Orchard\ObjectCache;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 use Throwable;
 require_once __DIR__ . '/connection.php';
 
@@ -19,7 +23,7 @@ final class Orchard_Object_Store {
 	private $signing_key;
 	private $dispatched = false;
 	// Must equal sha1 of cache.lua. The release test checks it.
-	private const SCRIPT_SHA = '5c88111eb5539c2132fac6273e30dabc9a62a568';
+	private const SCRIPT_SHA = '699be3442c63fe66a8e90e29c94226d903561cba';
 	private $generations = array();
 	private $bootstrap_markers;
 	private $identity;
@@ -219,12 +223,24 @@ final class Orchard_Object_Store {
 		return $claimed;
 	}
 
+	private static function valid_host( string $host ): bool {
+		if ( ! preg_match( '/^[a-zA-Z0-9.:[\]_-]+$/D', $host ) ) {
+			return false;
+		}
+		if ( false !== strpbrk( $host, ':[]' ) ) {
+			$bracketed   = '[' === $host[0] && ']' === $host[ strlen( $host ) - 1 ];
+			$unbracketed = $bracketed ? substr( $host, 1, -1 ) : $host;
+			return false === strpbrk( $unbracketed, '[]' ) && false !== filter_var( $unbracketed, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 );
+		}
+		return true;
+	}
+
 	private function connect() {
 		$c = $this->config;
 		if ( ! class_exists( 'Redis' ) ) {
 			throw new Orchard_Object_Store_Failure( 'PhpRedis is unavailable.' );
 		}
-		if ( ! is_bool( $c['tls'] ) || ! preg_match( '/^[a-zA-Z0-9.:[\]_-]+$/D', $c['host'] ) ||
+		if ( ! is_bool( $c['tls'] ) || ! is_string( $c['host'] ) || ! self::valid_host( $c['host'] ) ||
 			$c['timeout'] <= 0 || $c['port'] < 1 || $c['port'] > 65535 || $c['database'] < 0 ) {
 			throw new Orchard_Object_Store_Failure( 'Invalid Redis connection settings.' );
 		}
@@ -235,7 +251,7 @@ final class Orchard_Object_Store {
 			'allow_self_signed' => false,
 		);
 		$this->ssl   = $ssl;
-		$host        = ( $c['tls'] ? 'tls://' : '' ) . $c['host'];
+		$host        = ( $c['tls'] ? 'tls://' : '' ) . Orchard_Object_Connection::normalize_host( $c['host'], $c['tls'] );
 		$client      = new \Redis();
 		$this->stage = $c['tls'] ? 'TLS connection failed. Check the hostname, CA and port.' : 'Redis connection failed. Check the host and port.';
 		if ( ! @$client->connect(

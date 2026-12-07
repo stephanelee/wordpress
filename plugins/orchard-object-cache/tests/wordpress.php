@@ -1139,4 +1139,51 @@ foreach ([true, false] as $ascending) {
     $last_plans = $plans;
 }
 $version = $redis->info('server')['redis_version'];
+// Modern hashes must also transition past 128 fields when populated solely via add().
+$add_group = 'growth-via-add';
+$check(true, $a->add('seed', 'first', $add_group, 60));
+for ($i = 0; $i < 135; ++$i) {
+    $check(true, $a->add('k' . $i, $i, $add_group, 60));
+}
+$check(false, $b->add('seed', 'duplicate', $add_group, 60));
+$check('first', $b->get('seed', $add_group, true));
+$check(134, $b->get('k134', $add_group, true));
+if (version_compare($version, '7.4.0', '>=')) {
+    $check('+', substr((string) $redis->hGet($root, 'b1:' . $add_group), 0, 1));
+}
+$a->flush_group($add_group);
+
+// IPv6 host normalization and invalid bracket rejection.
+$check('[::1]', Orchard\ObjectCache\Orchard_Object_Connection::normalize_host('::1', true));
+$check('[::1]', Orchard\ObjectCache\Orchard_Object_Connection::normalize_host('[::1]', true));
+$check('::1', Orchard\ObjectCache\Orchard_Object_Connection::normalize_host('[::1]', false));
+$check('redis.example', Orchard\ObjectCache\Orchard_Object_Connection::normalize_host('redis.example', true));
+$bad_host_store = new Store(['host' => '[127.0.0.1]'] + $config, $prefix . '-bad-host');
+$check(false, (new Cache($bad_host_store, true, 1))->get('k', 'bad-host', true));
+$check('Invalid Redis connection settings.', $bad_host_store->error);
+
+// Open-circuit set() skips encoding and degrades locally like set_multiple(), while still recording recovery.
+$fallback_prefix = $prefix . '-open-set';
+$fallback_marker = 'orchard_object_cache_recovery_' . hash('sha256', $fallback_prefix);
+$delete_markers($fallback_marker);
+$open_store = new Store($config, $fallback_prefix);
+$open_store->error = 'Redis unavailable in this request.';
+$open_cache = new Cache($open_store, true, 1);
+$closure = static function () { return 'local-only'; };
+$check(true, $open_cache->set('fn', $closure, 'open-set', 60));
+$got_closure = $open_cache->get('fn', 'open-set');
+$check(true, $got_closure instanceof Closure);
+$check('local-only', $got_closure());
+$check(true, is_string($option_value($fallback_marker)));
+$delete_markers($fallback_marker);
+
+// Signed automatic-namespace writes with unavailable identity degrade locally instead of failing set().
+$missing_id_store = new Store(['signing_key' => 'fixture-signing-key'] + $config, static fn() => [null, null, null], true);
+$missing_id_cache = new Cache($missing_id_store, true, 1);
+$check(true, $missing_id_cache->set('k', 'local-fallback', 'signed-fallback', 60));
+$check('local-fallback', $missing_id_cache->get('k', 'signed-fallback'));
+$check(['k2' => true], $missing_id_cache->set_multiple(['k2' => 'bulk-fallback'], 'signed-fallback', 60));
+$check('bulk-fallback', $missing_id_cache->get('k2', 'signed-fallback'));
+$delete_markers('orchard_object_cache_recovery_auto');
+
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");
