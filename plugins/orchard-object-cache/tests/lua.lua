@@ -256,7 +256,7 @@ run("flush_group")
 redis.REDIS_VERSION_NUM = 0x070402
 local modern = run("set",60,"a","one")[1]
 db["namespace:"..modern].large = big
-for i=1,127 do run("set",60,"small"..i,"v") end
+for i=1,125 do run("set",60,"small"..i,"v") end
 local long_name = string.rep("k",300000)
 db["namespace:"..modern][long_name] = "keep"
 local transition = #commands
@@ -287,15 +287,36 @@ equal(0,run("discard","missing","none")[1])
 run("set",30,"a","one")
 equal(1,run("discard","a","one")[1])
 run("flush_group")
--- Modern hashes also transition past 128 fields under add() and on oversized writes.
-equal(1,run("add",60,"seed","first")[1])
-equal("~",db.namespace.group:sub(1,1))
-for i=1,128 do equal(1,run("add",60,"item"..i,"v")[1]) end
-equal(0,run("add",60,"seed","duplicate")[1])
+-- Modern hashes switch before a batch can push them past 128 fields (128 + 256 and crossing below 128) or exceed 256 KiB.
+equal(1,run("add",30,"seed","first")[1])
+for i=1,127 do equal(1,run("add",60,"item"..i,"v")[1]) end
+local full_base = db.namespace.group
+equal("~",full_base:sub(1,1))
+equal(128,dispatch("HLEN","namespace:"..full_base))
+local batch_256 = {90}
+for i=1,256 do batch_256[#batch_256+1] = "m"..i; batch_256[#batch_256+1] = "x" end
+local added_256 = run("add",unpack(batch_256))
+equal(256,#added_256); equal(1,added_256[1]); equal(1,added_256[256])
 equal("+",db.namespace.group:sub(1,1))
-equal(1,run("add",60,"overflow","ok")[1])
+equal(128,dispatch("HLEN","namespace:"..full_base))
+equal(30,fieldDeadlines["namespace:"..full_base].seed)
+equal(60,fieldDeadlines["namespace:"..full_base].item1)
+equal(0,run("add",60,"seed","duplicate")[1])
 equal("first",run("get","seed")[1])
-equal("ok",run("get","overflow")[1])
+equal("x",run("get","m256")[1])
+run("flush_group")
+for i=1,100 do equal(1,run("add",45,"pre"..i,"v")[1]) end
+local cross_base = db.namespace.group
+equal("~",cross_base:sub(1,1))
+local batch_40 = {90}
+for i=1,40 do batch_40[#batch_40+1] = "c"..i; batch_40[#batch_40+1] = "y" end
+local added_40 = run("add",unpack(batch_40))
+equal(40,#added_40); equal(1,added_40[1]); equal(1,added_40[40])
+equal("+",db.namespace.group:sub(1,1))
+equal(100,dispatch("HLEN","namespace:"..cross_base))
+equal(45,fieldDeadlines["namespace:"..cross_base].pre1)
+equal("v",run("get","pre1")[1])
+equal("y",run("get","c40")[1])
 run("flush_group")
 run("set",60,"small","one")
 equal("~",db.namespace.group:sub(1,1))

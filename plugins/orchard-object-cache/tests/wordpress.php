@@ -1139,19 +1139,60 @@ foreach ([true, false] as $ascending) {
     $last_plans = $plans;
 }
 $version = $redis->info('server')['redis_version'];
-// Modern hashes must also transition past 128 fields when populated solely via add().
+// Modern hashes must switch before a batch can exceed 128 fields (128 + 256 and crossing below 128) while preserving field TTLs.
 $add_group = 'growth-via-add';
-$check(true, $a->add('seed', 'first', $add_group, 60));
-for ($i = 0; $i < 135; ++$i) {
+$check(true, $a->add('short', 'expires', $add_group, 1));
+$check(true, $a->add('keep', 'stay', $add_group, 60));
+for ($i = 0; $i < 126; ++$i) {
     $check(true, $a->add('k' . $i, $i, $add_group, 60));
 }
-$check(false, $b->add('seed', 'duplicate', $add_group, 60));
-$check('first', $b->get('seed', $add_group, true));
-$check(134, $b->get('k134', $add_group, true));
+$base_token = (string) $redis->hGet($root, 'b1:' . $add_group);
 if (version_compare($version, '7.4.0', '>=')) {
-    $check('+', substr((string) $redis->hGet($root, 'b1:' . $add_group), 0, 1));
+    $check('~', substr($base_token, 0, 1));
+    $check(128, $redis->hLen($root . ':' . $base_token));
 }
+$batch_256 = [];
+for ($i = 0; $i < 256; ++$i) {
+    $batch_256['m' . $i] = 'x';
+}
+$added_256 = $a->add_multiple($batch_256, $add_group, 60);
+$check(256, count(array_filter($added_256)));
+if (version_compare($version, '7.4.0', '>=')) {
+    $mixed_token = (string) $redis->hGet($root, 'b1:' . $add_group);
+    $check(true, str_starts_with($mixed_token, '+' . $base_token . ':'));
+    $check(128, $redis->hLen($root . ':' . $base_token));
+}
+$check(false, $b->add('keep', 'duplicate', $add_group, 60));
+$check('stay', $b->get('keep', $add_group, true));
+$check('x', $b->get('m255', $add_group, true));
+usleep(1200000);
+$check(false, $b->get('short', $add_group, true, $found));
+$check(false, $found);
+$check('stay', $b->get('keep', $add_group, true));
+$check('x', $b->get('m0', $add_group, true));
 $a->flush_group($add_group);
+
+$cross_group = 'growth-crossing-128';
+for ($i = 0; $i < 100; ++$i) {
+    $check(true, $a->add('p' . $i, $i, $cross_group, 60));
+}
+$cross_base = (string) $redis->hGet($root, 'b1:' . $cross_group);
+if (version_compare($version, '7.4.0', '>=')) {
+    $check('~', substr($cross_base, 0, 1));
+    $check(100, $redis->hLen($root . ':' . $cross_base));
+}
+$batch_40 = [];
+for ($i = 0; $i < 40; ++$i) {
+    $batch_40['c' . $i] = 'y';
+}
+$check(40, count(array_filter($a->add_multiple($batch_40, $cross_group, 60))));
+if (version_compare($version, '7.4.0', '>=')) {
+    $check(true, str_starts_with((string) $redis->hGet($root, 'b1:' . $cross_group), '+' . $cross_base . ':'));
+    $check(100, $redis->hLen($root . ':' . $cross_base));
+}
+$check(0, $b->get('p0', $cross_group, true));
+$check('y', $b->get('c39', $cross_group, true));
+$a->flush_group($cross_group);
 
 // IPv6 host normalization and invalid bracket rejection.
 $check('[::1]', Orchard\ObjectCache\Orchard_Object_Connection::normalize_host('::1', true));

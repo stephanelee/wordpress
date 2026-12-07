@@ -23,7 +23,7 @@ final class Orchard_Object_Store {
 	private $signing_key;
 	private $dispatched = false;
 	// Must equal sha1 of cache.lua. The release test checks it.
-	private const SCRIPT_SHA = '699be3442c63fe66a8e90e29c94226d903561cba';
+	private const SCRIPT_SHA = 'c469894d0907bb233504a268d8eab7a95324ebfa';
 	private $generations = array();
 	private $bootstrap_markers;
 	private $identity;
