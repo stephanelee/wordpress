@@ -63,6 +63,7 @@ jobs:
         include:
           - plugin: orchard-object-cache
             php: '8.0'
+            wordpress: '6.9'
             redis: '6.2'
           - plugin: orchard-page-cache
             php: '7.4'
@@ -142,6 +143,7 @@ jobs:
           ORCHARD_TEST_PAUSE_REDIS: '1'
         run: |
           php -r 'exit(extension_loaded("redis") && function_exists("pcntl_fork") ? 0 : 1);'
+          php "plugins/$PLUGIN/tests/drop-in-ownership.php" "$WP_SITE"
           wp --path="$WP_SITE" orchard-cache health
           wp --path="$WP_SITE" eval-file "$GITHUB_WORKSPACE/plugins/$PLUGIN/tests/wordpress.php"
       - name: Check multisite administrator access

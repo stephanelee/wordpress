@@ -13,7 +13,7 @@ define( 'WP_ENVIRONMENT_TYPE', 'local' );
 PHP
 wp core install --path="$site" --url=https://orchard.invalid --title=Orchard \
     --admin_user=fixture --admin_password=disposable --admin_email=fixture@example.test --skip-email
-if [[ $PLUGIN == orchard-page-cache && ${WP_VERSION:-} == 6.9 ]]; then
+if [[ ${WP_VERSION:-} == 6.9 ]]; then
     wp config set WP_DEBUG true --raw --path="$site"
     wp config set WP_DEBUG_LOG true --raw --path="$site"
     wp config set WP_DEBUG_DISPLAY false --raw --path="$site"
@@ -49,8 +49,12 @@ else
     cp -R "plugins/$PLUGIN/src/$PLUGIN" "$site/wp-content/plugins/"
     wp --path="$site" plugin activate "$PLUGIN"
 fi
-if [[ $PLUGIN == orchard-page-cache && ${WP_VERSION:-} == 6.9 ]]; then
-    wp --path="$site" eval 'if (!WP_DEBUG || !function_exists("wp_start_template_enhancement_output_buffer") || !get_option("orchard_pc_index_version")) WP_CLI::error("Activation did not initialize the cache index.");'
+if [[ ${WP_VERSION:-} == 6.9 ]]; then
+    if [[ $PLUGIN == orchard-page-cache ]]; then
+        wp --path="$site" eval 'if (!WP_DEBUG || !function_exists("wp_start_template_enhancement_output_buffer") || !get_option("orchard_pc_index_version")) WP_CLI::error("Activation did not initialize the cache index.");'
+    else
+        wp --path="$site" orchard-cache health
+    fi
     if [[ -s "$site/wp-content/debug.log" ]]; then
         cat "$site/wp-content/debug.log" >&2
         exit 1
