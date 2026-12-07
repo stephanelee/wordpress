@@ -196,9 +196,27 @@ final class Orchard_Page_Changes {
 		}
 	}
 
+	private static function is_immediate_after_insert() {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Distinguish immediate wp_insert_post() completion from deferred wp_after_insert_post() calls. Arguments are excluded.
+		$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 10 );
+		foreach ( $frames as $index => $frame ) {
+			if ( 'wp_after_insert_post' === ( $frame['function'] ?? '' ) ) {
+				$caller = $frames[ $index + 1 ]['function'] ?? '';
+				return in_array( $caller, array( 'wp_insert_post', 'wp_insert_attachment' ), true );
+			}
+		}
+		return false;
+	}
+
 	public static function saved( $id, $post, $updated, $before ) {
-		// Runs again once REST terms and fields are saved.
-		self::committed( $id, $post, $before, true );
+		// Deduplicate only immediate wp_insert_post() completion; deferred saves (such as REST
+		// requests writing additional fields after post_updated) invalidate again in case a
+		// visitor cached the intermediate HTML.
+		$dedupe = self::is_immediate_after_insert();
+		if ( ! $dedupe ) {
+			unset( self::$committed[ $id ] );
+		}
+		self::committed( $id, $post, $before, $dedupe );
 	}
 
 	public static function removed( $id ) {
