@@ -974,15 +974,20 @@ $codec = static function (Cache $cache) {
     ];
 };
 [$sign, $verify] = $codec($signed_writer);
-$wire = $sign(['value', 0], '1:signing', 'page');
-$check(['value', 0], $verify($wire, '1:signing', 'page'));
+$future = sprintf('%.3F', microtime(true) + 60);
+$wire = $sign(['value', $future], '1:signing', 'page');
+$check(['value', $future], $verify($wire, '1:signing', 'page'));
 $check(null, $verify($wire, '1:signing', 'other-page'));
 $check(null, $verify($wire, '1:other-group', 'page'));
 $check(null, $verify($wire, 'g:signing', 'page'));
 [, $neighbor_verify] = $codec($client($signed_prefix . '-neighbor', ['signing_key' => 'fixture-signing-key'] + $config));
 $check(null, $neighbor_verify($wire, '1:signing', 'page'));
-$check(null, $verify($sign(['value', 0], '1:sign', 'ingpage'), '1:signing', 'page'));
-$check(['value', 0], $verify($sign(['value', 0], '1:signing', 12), '1:signing', '12'));
+$check(null, $verify($sign(['value', $future], '1:sign', 'ingpage'), '1:signing', 'page'));
+$check(['value', $future], $verify($sign(['value', $future], '1:signing', 12), '1:signing', '12'));
+// Signed entries lacking a positive finite deadline (including legacy 1.3.19 zero-expiry envelopes) are rejected.
+foreach ([0, '0', -1, INF, NAN, 'not-a-deadline', false] as $bad_deadline) {
+    $check(null, $verify($sign(['legacy', $bad_deadline], '1:signing', 'page'), '1:signing', 'page'));
+}
 foreach ([false, '', ['secret'], 0] as $invalid_key) {
     $invalid_store = new Store(['signing_key' => $invalid_key] + $config, $signed_prefix);
     $check('Invalid Redis signing key. Set signing_key to a non-empty string or remove it.', $invalid_store->error);
@@ -1226,5 +1231,129 @@ $check('local-fallback', $missing_id_cache->get('k', 'signed-fallback'));
 $check(['k2' => true], $missing_id_cache->set_multiple(['k2' => 'bulk-fallback'], 'signed-fallback', 60));
 $check('bulk-fallback', $missing_id_cache->get('k2', 'signed-fallback'));
 $delete_markers('orchard_object_cache_recovery_auto');
+
+// Per-request decompression budget caps expansion without discarding valid Redis entries.
+if (function_exists('gzcompress') && function_exists('gzuncompress')) {
+    $budget_prefix = $prefix . '-decompress-budget';
+    $budget_writer = $client($budget_prefix);
+    \Closure::bind(function () { $this->compress = true; }, $budget_writer, $budget_writer)();
+    $chunk = str_repeat('A', 7340032);
+    for ($i = 0; $i < 5; ++$i) {
+        $check(true, $budget_writer->set('blob-' . $i, $chunk, 'budget', 60));
+    }
+    $budget_reader = $client($budget_prefix);
+    for ($i = 0; $i < 4; ++$i) {
+        $check($chunk, $budget_reader->get('blob-' . $i, 'budget', true));
+    }
+    $check(false, $budget_reader->get('blob-4', 'budget', true, $budget_found));
+    $check(false, $budget_found);
+    // The 5th entry was not discarded from Redis and remains readable by a fresh request.
+    $check($chunk, $client($budget_prefix)->get('blob-4', 'budget', true));
+    $budget_writer->flush_group('budget');
+}
+
+// Signed zero-expiry entries embed a bounded ~7-day deadline inside the signed envelope,
+// legacy 1.3.19 zero-expiry signed envelopes read as misses and are discarded, and unsigned zero-expiry keeps deadline 0.
+$zero_signed_writer = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
+$zero_signed_reader = $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config);
+$before_zero = microtime(true);
+$check(true, $zero_signed_writer->set('zero-ttl', 'bounded', 'signing-zero', 0));
+$zero_deadline = \Closure::bind(fn() => $this->local['b1:signing-zero']['zero-ttl'][1] ?? 0, $zero_signed_writer, $zero_signed_writer)();
+$check(true, is_string($zero_deadline) && (float) $zero_deadline >= $before_zero + 604700 && (float) $zero_deadline <= microtime(true) + 604810);
+$check('bounded', $zero_signed_reader->get('zero-ttl', 'signing-zero', true));
+$expired_signed_wire = $sign(['replayed', sprintf('%.3F', microtime(true) - 1)], 'b1:signing-zero', 'zero-ttl');
+$check(null, $verify($expired_signed_wire, 'b1:signing-zero', 'zero-ttl'));
+// Upgrade regression from 1.3.19: exact previous-release signed envelope with deadline 0 stored in Redis.
+$signed_root = 'orchard:v1:' . hash('sha256', $signed_prefix);
+$signed_gen = (string) $redis->hGet($signed_root, 'b1:signing-zero');
+$legacy_1319_payload = serialize(['legacy-1.3.19', 0]);
+$legacy_1319_store = new Store(['signing_key' => 'fixture-signing-key'] + $config, $signed_prefix);
+$legacy_1319_wire = "\x00OCS1" . $legacy_1319_store->signature('b1:signing-zero', 'legacy-zero', $legacy_1319_payload) . $legacy_1319_payload;
+if (str_starts_with($signed_gen, '~') || str_starts_with($signed_gen, '!')) {
+    $redis->hSet($signed_root . ':' . $signed_gen, 'legacy-zero', $legacy_1319_wire);
+} else {
+    $redis->set($signed_root . ':' . $signed_gen . ':legacy-zero', $legacy_1319_wire, ['EX' => 60]);
+}
+$check(false, $client($signed_prefix, ['signing_key' => 'fixture-signing-key'] + $config)->get('legacy-zero', 'signing-zero', true, $legacy_found));
+$check(false, $legacy_found);
+if (str_starts_with($signed_gen, '~') || str_starts_with($signed_gen, '!')) {
+    $check(false, $redis->hGet($signed_root . ':' . $signed_gen, 'legacy-zero'));
+} else {
+    $check(false, $redis->get($signed_root . ':' . $signed_gen . ':legacy-zero'));
+}
+$zero_signed_writer->flush_group('signing-zero');
+// Unsigned zero-expiry entries retain deadline 0 and remain readable.
+$check(true, $a->set('unsigned-zero', 'ok', 'unsigned-zero', 0));
+$unsigned_deadline = \Closure::bind(fn() => $this->local['b1:unsigned-zero']['unsigned-zero'][1] ?? null, $a, $a)();
+$check(0, $unsigned_deadline);
+$check('ok', $b->get('unsigned-zero', 'unsigned-zero', true));
+$a->flush_group('unsigned-zero');
+
+// Non-string credentials and invalid connection parameter types fail cleanly.
+foreach ([
+    ['password' => false],
+    ['username' => false],
+    ['database' => false],
+    ['database' => 'invalid'],
+    ['port' => false],
+    ['timeout' => NAN],
+] as $bad_setting) {
+    $bad_store = new Store($bad_setting + $config, $prefix . '-bad-settings');
+    $check(false, (new Cache($bad_store, true, 1))->get('k', 'bad-settings', true));
+    $check('Invalid Redis connection settings.', $bad_store->error);
+}
+
+// Consecutive recovery full scans coalesce onto an unstarted pending full-scan sweep job.
+$coalesce_prefix = $prefix . '-coalesce-recovery';
+$coalesce_marker = 'orchard_object_cache_recovery_' . hash('sha256', $coalesce_prefix);
+$coalesce_root   = 'orchard:v1:' . hash('sha256', $coalesce_prefix);
+$delete_markers($coalesce_marker);
+try {
+    $coalesce_writer = $client($coalesce_prefix);
+    $check(true, $coalesce_writer->set('item', 'v1', 'coalesce', 60));
+    $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $coalesce_marker . '_claim', 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+    $check(false, $client($coalesce_prefix)->get('item', 'coalesce', true));
+    $check(1, (int) $redis->lLen($coalesce_root . ':pending-sweeps'));
+    $check(true, $client($coalesce_prefix)->set('item', 'v2', 'coalesce', 60));
+    $wpdb->replace($wpdb->base_prefix . 'options', ['option_name' => $coalesce_marker . '_claim', 'option_value' => bin2hex(random_bytes(16)), 'autoload' => 'no']);
+    $check(false, $client($coalesce_prefix)->get('item', 'coalesce', true));
+    $check(1, (int) $redis->lLen($coalesce_root . ':pending-sweeps'));
+} finally {
+    $delete_markers($coalesce_marker);
+    $client($coalesce_prefix)->flush();
+}
+
+// URL prefetching skips requests with server/proxy auth headers.
+$prepare_route = new ReflectionMethod(Plugin::class, 'prepare_route');
+if (PHP_VERSION_ID < 80100) { $prepare_route->setAccessible(true); }
+$saved_server = $_SERVER;
+$saved_cookie = $_COOKIE;
+$saved_is_home = $GLOBALS['wp_query']->is_home ?? false;
+$route_filter_hits = 0;
+$route_filter = static function () use (&$route_filter_hits) {
+    ++$route_filter_hits;
+    return false;
+};
+add_filter('orchard_object_cache_prefetch_url', $route_filter, 10, 2);
+try {
+    $_COOKIE = [];
+    unset($_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REDIRECT_HTTP_AUTHORIZATION'], $_SERVER['PHP_AUTH_USER'], $_SERVER['REMOTE_USER'], $_SERVER['HTTP_CF_ACCESS_JWT_ASSERTION']);
+    $_SERVER['REQUEST_METHOD'] = 'GET';
+    $_SERVER['REQUEST_URI'] = '/orchard-auth-header-check';
+    $GLOBALS['wp_query']->is_home = true;
+    $prepare_route->invoke(null, false);
+    $check(1, $route_filter_hits);
+    foreach (['REDIRECT_HTTP_AUTHORIZATION' => 'Bearer tok', 'REMOTE_USER' => 'alice', 'HTTP_CF_ACCESS_JWT_ASSERTION' => 'jwt.token.here'] as $header => $val) {
+        $_SERVER[$header] = $val;
+        $prepare_route->invoke(null, false);
+        unset($_SERVER[$header]);
+    }
+    $check(1, $route_filter_hits);
+} finally {
+    remove_filter('orchard_object_cache_prefetch_url', $route_filter);
+    $_SERVER = $saved_server;
+    $_COOKIE = $saved_cookie;
+    $GLOBALS['wp_query']->is_home = $saved_is_home;
+}
 
 WP_CLI::success("$checks WordPress integration assertions passed against Redis $version.");

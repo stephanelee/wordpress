@@ -113,13 +113,15 @@ equal(167, run("memory_page","0")[2]); equal("42", run("memory_page","0")[1]); e
 equal(false, run("get","missing")[1]); equal(nil, db.namespace)
 local original = run("set",60,"seed","v")[1]
 equal(original,run("set",60,"one","v","two","w")[1])
-equal("EX",commands[#commands][4]); equal(60,commands[#commands][5])
+equal("EX",commands[#commands-1][4]); equal(60,commands[#commands-1][5])
+equal("EX",commands[#commands][4]); equal(86400,commands[#commands][5])
 local neighbors = run("prime","one",64); equal("two",neighbors[2]); equal("w",neighbors[3])
 equal(2,#run("prime","one",0))
 equal("v",run("get","one")[1])
 local read = run("get","two","missing","one")
 equal("w",read[1]); equal(false,read[2]); equal("v",read[3])
 equal(0,run("add",30,"one","x")[1]); equal(1,run("add",30,"new","x")[1])
+equal("EX",commands[#commands][4]); equal(86400,commands[#commands][5])
 equal(0,run("replace",30,"absent","x")[1]); equal(1,run("replace",30,"new","y")[1])
 equal(0,run("cas","new","x","z")[1]); equal(1,run("cas","new","y","z")[1])
 equal("KEEPTTL",commands[#commands][4]); equal("z",run("get","new")[1])
@@ -371,7 +373,10 @@ equal("stale",queued("collect","0","1|0","1","2"))
 equal("restarted",queued("collect","0","0|0","1","2"))
 equal("1",db["namespace:cleanup:queued"].pending); equal("0|0",db[progress].entry)
 sweepPage = nil
+db["namespace:pending-sweeps"] = true
+deadlines["namespace:pending-sweeps"] = nil
 equal("42",queued("collect","0","0|0","1","2")); equal("1|42",db[progress].entry)
+equal(86400,deadlines["namespace:pending-sweeps"])
 equal("0",queued("collect","42","1|42","1","2")); equal("2|0",db[progress].entry)
 sweepPage = {}
 equal("0",queued("sweep","0","2|0","3","done"))
@@ -389,7 +394,8 @@ equal("105250",deadlines["namespace:"..shared])
 run("flush_group")
 deny_absolute_expiry = true
 local strings = run("set","@105250","a","old","b","old")[1]
-equal("PXAT",commands[#commands][4]); equal("105250",commands[#commands][5])
+equal("PXAT",commands[#commands-1][4]); equal("105250",commands[#commands-1][5])
+equal("EX",commands[#commands][4]); equal(86400,commands[#commands][5])
 equal(nil,strings:match("^!")); equal("old",run("get","b")[1])
 deny_absolute_expiry = false
 run("flush_group")
