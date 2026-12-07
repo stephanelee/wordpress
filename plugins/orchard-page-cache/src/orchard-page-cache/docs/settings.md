@@ -63,7 +63,7 @@ Enter one value per line in each list. Use paths beginning with `/`, including t
 
 | Setting | Default | What it controls |
 | --- | --- | --- |
-| Install Apache browser-cache rules for public static assets | Off | Install managed `.htaccess` rules in supported public asset directories. The server must honor those rules. They set a browser cache header where one is absent. [Directories and server requirements](operations.md#optional-public-static-headers) |
+| Show Apache browser-cache rules for public static assets | Off | Preview rules and asset directories for manual server configuration. The server must honor those rules. They set a browser cache header where one is absent. [Directories and server requirements](operations.md#optional-public-static-headers) |
 | Public CSS and JavaScript browser lifetime in seconds | 2,592,000 (30 days) | Browser freshness for matching stylesheets and scripts under the Apache rules. Range 0–31,536,000. Use versioned asset URLs so visitors can pick up edits promptly. |
 | Public images, video, audio and fonts browser lifetime in seconds | 31,536,000 (1 year) | Browser freshness for supported media and font files under the same rules. Range 0–31,536,000. For both static lifetimes, 0 sets `max-age=0`, allowing storage but requiring revalidation before reuse. |
 

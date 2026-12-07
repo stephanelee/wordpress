@@ -63,20 +63,17 @@ function orchard_page_cache_early_dir_valid( $dir ) {
 	if ( ! is_string( $dir ) || '' === $dir || realpath( $dir ) !== $dir || 'disk_cache' !== basename( $dir ) ) {
 		return false;
 	}
-	$override = defined( 'ORCHARD_CACHE_DIR' );
-	$parent   = $override ? ORCHARD_CACHE_DIR : WP_CONTENT_DIR;
-	$base     = is_string( $parent ) && '' !== $parent ? realpath( $parent ) : false;
-	if ( ! $base ) {
+	if ( ! defined( 'ORCHARD_CACHE_DIR' ) ) {
+		return $dir === Orchard_Page_Store::directory( false );
+	}
+	// The custom directory name uses pluggable functions unavailable during early delivery.
+	$parent = ORCHARD_CACHE_DIR;
+	$base   = is_string( $parent ) && '' !== $parent ? realpath( $parent ) : false;
+	$guard  = dirname( $dir );
+	if ( ! $base || dirname( $guard ) !== $base || ! preg_match( '/^orchard-[0-9a-f]{32}$/D', basename( $guard ) ) ) {
 		return false;
 	}
-	$guard = $override ? dirname( $dir ) : dirname( $dir, 2 );
-	if ( dirname( $guard ) !== $base ) {
-		return false;
-	}
-	if ( $override ? ! preg_match( '/^orchard-[0-9a-f]{32}$/D', basename( $guard ) ) : 'orchard-page-cache' !== basename( $guard ) ) {
-		return false;
-	}
-	$dirs = $override ? array( $guard, $dir ) : array( $guard, dirname( $dir ), $dir );
+	$dirs = array( $guard, $dir );
 	foreach ( $dirs as $path ) {
 		clearstatcache( true, $path );
 		$stat = @lstat( $path );
@@ -88,14 +85,8 @@ function orchard_page_cache_early_dir_valid( $dir ) {
 	if ( is_link( $guard_file ) || @file_get_contents( $guard_file ) !== Orchard_Page_Store::GUARD ) {
 		return false;
 	}
-	$children = $override ? array( $dir ) : array( dirname( $dir ), $dir );
-	foreach ( $children as $child ) {
-		$htaccess = $child . '/.htaccess';
-		if ( is_link( $htaccess ) || ( file_exists( $htaccess ) && @file_get_contents( $htaccess ) !== Orchard_Page_Store::GUARD ) ) {
-			return false;
-		}
-	}
-	return true;
+	$htaccess = $dir . '/.htaccess';
+	return ! is_link( $htaccess ) && ( ! file_exists( $htaccess ) || @file_get_contents( $htaccess ) === Orchard_Page_Store::GUARD );
 }
 
 function orchard_page_cache_request_path( $campaigns, $excluded = '' ) {

@@ -3,7 +3,7 @@
  * Plugin Name: Orchard Page Cache
  * Description: Disk caching for public HTML, native media loading controls and optional Cloudflare integration.
  * Version: 1.2.23
- * Requires at least: 6.5
+ * Requires at least: 6.9
  * Requires PHP: 7.4
  * License: GPL-3.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -46,9 +46,8 @@ function orchard_page_cache_activate() {
 	if ( $config['early'] ) {
 		orchard_page_cache_sync_early();
 	}
-	if ( $config['static_headers'] ) {
-		orchard_page_cache_static_rules();
-	}
+	Orchard_Page_Store::clean_old_default();
+	orchard_page_cache_remove_static_rules();
 	if ( $config['edge'] && $config['manage_rules'] ) {
 		orchard_page_cache_sync_rules();
 	}
@@ -65,7 +64,12 @@ function orchard_page_cache_upgrade() {
 		wp_set_options_autoload( array( 'orchard_page_cache_settings', 'orchard_pc_early_dir' ), true );
 		update_option( 'orchard_pc_release', ORCHARD_CACHE_RELEASE, true );
 		orchard_page_cache_invalidate();
+		Orchard_Page_Store::clean_old_default();
+		orchard_page_cache_remove_static_rules();
 		$config = orchard_page_cache_settings();
+		if ( $config['early'] ) {
+			orchard_page_cache_sync_early();
+		}
 		if ( $config['edge'] && $config['manage_rules'] ) {
 			orchard_page_cache_schedule( 'orchard_page_cache_sync_cloudflare_rules', 1 );
 		}

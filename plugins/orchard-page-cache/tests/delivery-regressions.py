@@ -17,6 +17,9 @@ define( 'WP_CACHE', true );
 define( 'WP_USE_THEMES', true );
 define( 'ORCHARD_CACHE_DIR', __DIR__ );
 require_once getenv( 'ORCHARD_WP' ) . '/wp-includes/plugin.php';
+if ( getenv( 'ORCHARD_CASE' ) === 'stream' ) {
+    add_filter( 'wp_should_output_buffer_template_for_enhancement', '__return_false' );
+}
 if ( getenv( 'ORCHARD_CASE' ) === 'baseline' ) {
     add_filter( 'pre_option_active_plugins', static function () { return array(); } );
 }
@@ -64,7 +67,11 @@ add_action( 'template_redirect', static function () { header( 'Vary: Accept-Enco
 add_filter( 'template_include', static function () { return __DIR__ . '/template.php'; }, PHP_INT_MAX );
 require getenv( 'ORCHARD_WP' ) . '/wp-blog-header.php';
 """
-template = '<html><head><title>Fixture</title></head><body><img src="/apple.png"></html>'
+# Exercise the enqueue action and print only the tested assets in the minimal fixture.
+media_head = ("<?php do_action('wp_enqueue_scripts'); "
+             "wp_print_styles(array('orchard-page-cache-media')); "
+             "wp_print_scripts(array('orchard-page-cache-media')); ?>")
+template = '<html><head>' + media_head + '<title>Fixture</title></head><body><img src="/apple.png"></html>'
 
 
 def response(script, case, uri="/", extra=None):
@@ -110,6 +117,39 @@ with tempfile.TemporaryDirectory() as work:
         assert headers['X-Orchard-Cache'] == state, (snippet, headers)
         if state == 'BYPASS':
             assert headers['X-Orchard-Bypass'] == 'token', (snippet, headers)
+    # Register at template render time, after Orchard has registered its enhancement filter.
+    late_footer = '''<?php
+    add_filter('wp_template_enhancement_output_buffer', static function ($html) {
+        return str_replace('</html>', '<footer>Theme footer</footer></html>', $html);
+    }, PHP_INT_MAX);
+    ?>'''
+    Path(work, 'template.php').write_text(late_footer + template)
+    wp("orchard_page_cache_content_changed();")
+    for case, state in (('normal', 'MISS'), ('normal', 'HIT'), ('early', 'EARLY-HIT')):
+        headers, body = response(script, case)
+        assert headers['X-Orchard-Cache'] == state, (state, headers.items(), body[:500])
+        assert body.count(b'<footer>Theme footer</footer>') == 1, state
+        if state == 'MISS':
+            rendered_body = body
+        else:
+            assert body == rendered_body, state
+
+    late_token = late_footer.replace('Theme footer', '<input name="_wpnonce" value="fixture">')
+    late_private_header = """<?php
+    add_action('wp_finalized_template_enhancement_output_buffer', static function () {
+        header('Cache-Control: private, no-store');
+    }, PHP_INT_MAX);
+    ?>"""
+    for callback in (late_token, late_private_header):
+        wp("orchard_page_cache_content_changed();")
+        Path(work, 'template.php').write_text(callback + template)
+        for case in ('normal', 'normal', 'early'):
+            headers, body = response(script, case)
+            assert headers['X-Orchard-Cache'] == 'BYPASS', (case, headers.items())
+            assert headers['Cache-Control'] == 'private, no-store'
+            if callback == late_token:
+                assert headers['X-Orchard-Bypass'] == 'token' and b'name="_wpnonce"' in body
+
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: Accept-encoding'))
     Path(work, 'template.php').write_text(template.replace(
         '<img', '<?php for ($i = 0; $i < 600; ++$i) { get_post_meta(1, "fixture_field_$i", true); } ?><img'))
@@ -191,7 +231,7 @@ with tempfile.TemporaryDirectory() as work:
     assert headers["X-Orchard-Cache"] == "HIT", headers
     headers, body = response(script, "status")
     assert headers["Status"].startswith("503") and body == b"Maintenance window", (headers, body[:180])
-    Path(work, 'template.php').write_text('<html><head></head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
+    Path(work, 'template.php').write_text('<html><head>' + media_head + '</head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
     headers, body = response(script, 'profile')
     assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
     Path(work, 'template.php').write_text(template.replace('<img', '<p>locale:<?php echo esc_html( determine_locale() ); ?></p><img'))
@@ -315,4 +355,20 @@ with tempfile.TemporaryDirectory() as work:
     assert wp("add_filter('wp_doing_ajax', '__return_true'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '0'
     assert wp("$admins = get_users(array('role'=>'administrator','fields'=>'ID','number'=>1)); wp_set_current_user($admins[0]); add_filter('wp_doing_ajax', '__return_true'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '1'
     assert wp("define('REST_REQUEST', true); $admins = get_users(array('role'=>'administrator','fields'=>'ID','number'=>1)); wp_set_current_user($admins[0]); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '1'
+
+    # Exercise the installed drop-in at the normal WordPress bootstrap hook and default path.
+    script.write_text(bootstrap.replace("define( 'ORCHARD_CACHE_DIR', __DIR__ );", ""))
+    Path(work, 'template.php').write_text(template)
+    wp("orchard_page_cache_content_changed(); orchard_page_cache_sync_early(true);")
+    try:
+        for state in ('MISS', 'EARLY-HIT'):
+            headers, body = response(script, 'normal')
+            assert headers['X-Orchard-Cache'] == state and b'/apple.png' in body, (headers, body[:300])
+    finally:
+        wp("orchard_page_cache_sync_early(false);")
+
+    wp("orchard_page_cache_content_changed();")
+    for _ in range(2):
+        headers, body = response(script, 'stream')
+        assert headers['X-Orchard-Cache'] == 'BYPASS' and b'<img src="/apple.png">' in body, (headers, body[:300])
 print("CGI checks passed for MISS, HIT, EARLY-HIT, browser headers, omitted body tag, maintenance status and metadata listings.")
