@@ -248,7 +248,7 @@ final class Orchard_Page_Delivery {
 	}
 
 	private static function candidate() {
-		if ( self::$guest_nonce || self::is_mobile_dependent() || isset( $_SERVER['HTTP_DNT'] ) || isset( $_SERVER['HTTP_SEC_GPC'] ) || ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_forwarded_headers_ok() || ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'GET' || ! orchard_page_cache_cookies_ok( self::$settings['cookie_names'], self::$settings['cookie_exclusions'] ) || is_user_logged_in() ||
+		if ( self::$guest_nonce || self::is_mobile_dependent() || isset( $_SERVER['HTTP_DNT'] ) || isset( $_SERVER['HTTP_SEC_GPC'] ) || ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_forwarded_headers_ok( null, true ) || ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'GET' || ! orchard_page_cache_cookies_ok( self::$settings['cookie_names'], self::$settings['cookie_exclusions'] ) || is_user_logged_in() ||
 			( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) || is_admin() || wp_doing_ajax() || wp_doing_cron() ||
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) ||
 			is_preview() || is_search() || is_feed() || is_embed() || is_trackback() || is_404() || is_customize_preview() ||

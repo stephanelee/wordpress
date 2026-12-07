@@ -206,6 +206,10 @@ with tempfile.TemporaryDirectory() as work:
     proxy = {"HTTP_X_FORWARDED_FOR": "203.0.113.7", "HTTP_X_FORWARDED_PROTO": "https", "HTTP_X_FORWARDED_PORT": "443", "HTTP_X_REAL_IP": "203.0.113.7",
              "HTTP_CF_CONNECTING_IP": "203.0.113.7", "HTTP_CF_RAY": "8f0000000000abcd-YYZ", "HTTP_VIA": "1.1 proxy",
              "HTTP_CF_VISITOR": '{"scheme":"https"}'}
+    wp("orchard_page_cache_content_changed();")
+    for expected in ("MISS", "HIT"):
+        headers, _ = response(script, "normal", extra=proxy)
+        assert headers["X-Orchard-Cache"] == expected, (expected, headers.items())
     headers, _ = response(script, "early", extra=proxy)
     assert headers["X-Orchard-Cache"] == "EARLY-HIT", headers
     for forwarded in ({"HTTP_X_FORWARDED_PROTO": "http"}, {"HTTP_X_FORWARDED_PROTO": "https, http"},
