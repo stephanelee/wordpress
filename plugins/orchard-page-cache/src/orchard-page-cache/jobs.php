@@ -113,11 +113,10 @@ function orchard_page_cache_retry_warm( $row, $job ) {
 		return false;
 	}
 	$job['due'] = time() + 30 * $job['attempts'];
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery -- Retry only if the original job is still current.
-	$wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}orchard_pc_index SET option_value=%s WHERE option_name=%s AND option_value=%s",
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic compare-and-update keeps the retry intact on worker exit or DB error.
+	$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->prefix}orchard_pc_index SET option_value=%s WHERE option_name=%s AND option_value=%s",
 		wp_json_encode( $job ), $row->option_name, $row->option_value ) );
-	wp_cache_delete( $row->option_name, 'options' );
-	return true;
+	return false === $updated ? null : true;
 }
 
 function orchard_page_cache_schedule( $hook, $delay ) {
@@ -268,26 +267,49 @@ function orchard_page_cache_warm( $manual = false ) {
 		orchard_page_cache_schedule( 'orchard_page_cache_warm', 30 );
 		return;
 	}
-	$rows = orchard_page_cache_jobs( 'warm', min( 8, max( 1, (int) $config['warm_batch'] ) ) );
-	foreach ( $rows as $row ) {
+	$limit = min( 8, max( 1, (int) $config['warm_batch'] ) );
+	$now = time();
+	$due = array();
+	$retries = array();
+	foreach ( orchard_page_cache_jobs( 'warm', 200 ) as $row ) {
 		$job = json_decode( $row->option_value, true );
-		if ( ( $job['due'] ?? 0 ) > time() ) {
+		if ( ( $job['due'] ?? 0 ) > $now ) {
 			continue;
 		}
+		if ( ! empty( $job['attempts'] ) ) {
+			$retries[] = array( $row, $job );
+		} else {
+			$due[] = array( $row, $job );
+		}
+	}
+	foreach ( array_slice( array_merge( $due, $retries ), 0, $limit ) as $entry ) {
+		list( $row, $job ) = $entry;
 		$url = orchard_page_cache_url( $job['url'] ?? false );
 		$status = 'Skipped an ineligible URL.';
 		if ( $url ) {
 			$response = wp_safe_remote_get( $url, array( 'timeout' => 5, 'redirection' => 0, 'user-agent' => ORCHARD_HTTP_AGENT,
 				'headers' => array( 'Accept' => 'text/html' ), 'cookies' => array(), 'limit_response_size' => Orchard_Page_Store::LIMIT + 1 ) );
 			$code = (int) wp_remote_retrieve_response_code( $response );
-			if ( ( $code === 0 || $code === 429 || $code >= 500 ) && orchard_page_cache_retry_warm( $row, $job ) ) {
-				update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url, false );
-				continue;
+			if ( $code === 0 || $code === 429 || $code >= 500 ) {
+				$retried = orchard_page_cache_retry_warm( $row, $job );
+				if ( true === $retried ) {
+					update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url, false );
+					continue;
+				}
+				if ( null === $retried ) {
+					continue;
+				}
 			}
 			$from_edge = orchard_page_cache_served_by_edge( $response );
-			if ( $from_edge && orchard_page_cache_retry_warm( $row, $job ) ) {
-				update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url . ' (served by Cloudflare)', false );
-				continue;
+			if ( $from_edge ) {
+				$retried = orchard_page_cache_retry_warm( $row, $job );
+				if ( true === $retried ) {
+					update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url . ' (served by Cloudflare)', false );
+					continue;
+				}
+				if ( null === $retried ) {
+					continue;
+				}
 			}
 			$html = wp_remote_retrieve_body( $response );
 			$complete = strlen( $html ) <= Orchard_Page_Store::LIMIT && orchard_page_cache_complete_html( $html );

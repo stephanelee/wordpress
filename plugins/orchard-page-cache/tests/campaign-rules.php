@@ -120,4 +120,55 @@ campaign_uninstall();
 campaign_check( false === get_option( 'orchard_pc_rule_ref' ) && false === get_option( 'orchard_pc_remote_campaign' ),
 	'Successful cleanup must allow uninstall to remove the ownership records' );
 campaign_check( ! is_wp_error( activate_plugin( $plugin ) ), 'Could not restore the disposable installation' );
+
+// Cloudflare exclusions must match exact path or trailing-slash boundary, not arbitrary prefixes.
+$boundary_specs = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array(
+	'all_public_routes' => 1, 'campaigns' => 1, 'exclusions' => "/members/\n/private",
+) ) );
+foreach ( $boundary_specs as $role => $spec ) {
+	$expr = $spec['expression'];
+	campaign_check( strlen( $expr ) <= 4096, "Boundary expression for $role exceeded 4096 bytes" );
+	campaign_check( false !== strpos( $expr, '"/contact"' ) && false !== strpos( $expr, 'starts_with(lower(http.request.uri.path),"/contact/")' ) &&
+		false === strpos( $expr, 'starts_with(lower(http.request.uri.path),"/contact")' ), "Contact exclusion lacks path boundary in $role" );
+	campaign_check( false !== strpos( $expr, '"/members"' ) && false !== strpos( $expr, 'starts_with(lower(http.request.uri.path),"/members/")' ),
+		"User exclusion trailing slash was not normalized in $role" );
+}
+
+// A confirmed full purge must drop all >30 covered URL purges, and an empty/malformed batch must not POST files:[].
+global $wpdb;
+$purge_calls = array();
+$purge_http = static function ( $pre, $args, $url ) use ( &$purge_calls ) {
+	if ( false !== strpos( $url, '/purge_cache' ) ) {
+		$purge_calls[] = json_decode( $args['body'] ?? '', true );
+		return array( 'response' => array( 'code' => 200 ), 'body' => wp_json_encode( array( 'success' => true, 'result' => array() ) ) );
+	}
+	return $pre;
+};
+$config['edge'] = 1;
+add_filter( 'pre_http_request', $purge_http, PHP_INT_MAX, 3 );
+try {
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%' ) ); // phpcs:ignore
+	for ( $i = 0; $i < 45; ++$i ) {
+		orchard_page_cache_queue( 'purge', home_url( "/many-purge-$i/" ) );
+	}
+	update_option( 'orchard_page_cache_edge_wanted', wp_generate_uuid4(), false );
+	delete_option( 'orchard_page_cache_edge_retry' );
+	orchard_page_cache_purge_edge();
+	campaign_check( 1 === count( $purge_calls ) && ! empty( $purge_calls[0]['purge_everything'] ), 'Full purge did not send purge_everything' );
+	campaign_check( 0 === orchard_page_cache_job_count( 'purge' ), 'Full purge left covered URL purges behind' );
+
+	$purge_calls = array();
+	orchard_page_cache_index_set( orchard_page_cache_job_name( 'purge', home_url( '/malformed/' ) ), '{}' );
+	orchard_page_cache_purge_edge();
+	campaign_check( 0 === count( $purge_calls ) && 0 === orchard_page_cache_job_count( 'purge' ) && ! get_option( 'orchard_page_cache_edge_error' ),
+		'Malformed purge batch called Cloudflare with an empty files array' );
+} finally {
+	remove_filter( 'pre_http_request', $purge_http, PHP_INT_MAX );
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_purge_' ) . '%' ) ); // phpcs:ignore
+	update_option( 'orchard_page_cache_edge_done', get_option( 'orchard_page_cache_edge_wanted', '' ), false );
+	delete_option( 'orchard_page_cache_edge_error' );
+	delete_option( 'orchard_page_cache_edge_retry' );
+	delete_option( 'orchard_page_cache_edge_failures' );
+}
+
 WP_CLI::success( 'Campaign rules passed setup, idempotency, path update, error recovery and cleanup.' );

@@ -260,8 +260,19 @@ function orchard_page_cache_rule_specs( $config ) {
 		$excluded[] = $root . $path;
 	}
 	$private = array();
+	$exact = array();
 	foreach ( array_unique( array_map( 'strtolower', $excluded ) ) as $prefix ) {
-		$private[] = 'starts_with(lower(http.request.uri.path),' . wp_json_encode( $prefix, JSON_UNESCAPED_SLASHES ) . ')';
+		if ( '/' === $prefix ) {
+			$private = array( 'starts_with(lower(http.request.uri.path),"/")' );
+			$exact = array();
+			break;
+		}
+		$base = rtrim( $prefix, '/' );
+		$exact[ $base ] = wp_json_encode( $base, JSON_UNESCAPED_SLASHES );
+		$private[ $base . '/' ] = 'starts_with(lower(http.request.uri.path),' . wp_json_encode( $base . '/', JSON_UNESCAPED_SLASHES ) . ')';
+	}
+	if ( $exact ) {
+		array_unshift( $private, 'lower(http.request.uri.path) in {' . implode( ' ', $exact ) . '}' );
 	}
 	$conditions[] = 'not (' . implode( ' or ', $private ) . ')';
 	$private_headers = '"cookie" "authorization" "proxy-authorization" "x-forwarded-authorization" "x-forwarded-host" "x-forwarded-user" ' .

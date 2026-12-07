@@ -63,14 +63,28 @@ function orchard_page_cache_purge_edge() {
 		return;
 	}
 	$wanted = get_option( 'orchard_page_cache_edge_wanted', '' );
-	$full = orchard_page_cache_full_pending();
-	$rows = orchard_page_cache_jobs( 'purge', 30 );
+	$full = $wanted !== get_option( 'orchard_page_cache_edge_done', '' );
+	$covered_id = $full ? orchard_page_cache_last_purge_job_id() : null;
+	$rows = $full ? array() : orchard_page_cache_jobs( 'purge', 30 );
 	$files = array();
+	$malformed = array();
 	foreach ( $rows as $row ) {
 		$job = json_decode( $row->option_value, true );
-		if ( isset( $job['url'] ) ) {
+		if ( isset( $job['url'] ) && is_string( $job['url'] ) && '' !== $job['url'] ) {
 			$files[] = $job['url'];
+		} else {
+			$malformed[] = $row;
 		}
+	}
+	if ( ! $full && ! $files ) {
+		foreach ( $malformed as $row ) {
+			orchard_page_cache_ack( $row );
+		}
+		orchard_page_cache_ack( $lease );
+		if ( orchard_page_cache_edge_pending() ) {
+			orchard_page_cache_schedule_purge( 15 );
+		}
+		return;
 	}
 	$success = false;
 	$status = 'Cloudflare credentials are missing or invalid.';
@@ -91,6 +105,9 @@ function orchard_page_cache_purge_edge() {
 	if ( $success ) {
 		if ( $full ) {
 			update_option( 'orchard_page_cache_edge_done', $wanted, false );
+			if ( null !== $covered_id ) {
+				orchard_page_cache_drop_purge_jobs_through( $covered_id );
+			}
 		}
 		foreach ( $rows as $row ) {
 			orchard_page_cache_ack( $row );

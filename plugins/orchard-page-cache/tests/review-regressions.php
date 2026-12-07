@@ -813,4 +813,150 @@ orchard_page_cache_apply_profile();
 orchard_test_expect( DAY_IN_SECONDS === orchard_page_cache_settings()['ttl'], 'The recommended profile keeps pages without a lifetime' );
 false === $saved_settings ? delete_option( 'orchard_page_cache_settings' ) : update_option( 'orchard_page_cache_settings', $saved_settings, true );
 
+// Deferred warm retries must stay intact on DB write failure and must not block due jobs behind them.
+$warm_fail = home_url( '/warm-retry-fail/' );
+$warm_ok = home_url( '/warm-retry-ok/' );
+$warm_handler = static function ( $pre, $args, $url ) use ( $warm_fail, $warm_ok ) {
+	if ( $url === $warm_fail ) {
+		return array( 'headers' => array(), 'body' => '', 'response' => array( 'code' => 500, 'message' => 'Error' ), 'cookies' => array(), 'filename' => null );
+	}
+	if ( $url === $warm_ok ) {
+		return array( 'headers' => array( 'x-orchard-cache' => 'MISS', 'content-type' => 'text/html' ), 'body' => '<html><body>ok</body></html>',
+			'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => null );
+	}
+	return $pre;
+};
+$warm_one = static function ( $settings ) {
+	$settings['warm_batch'] = 1;
+	$settings['edge'] = 0;
+	return $settings;
+};
+$break_retry_update = static function ( $sql ) use ( $wpdb ) {
+	if ( 0 === stripos( ltrim( $sql ), 'UPDATE' ) && false !== strpos( $sql, $wpdb->prefix . 'orchard_pc_index' ) ) {
+		return 'UPDATE invalid_orchard_table SET x = 1';
+	}
+	return $sql;
+};
+add_filter( 'option_orchard_page_cache_settings', $warm_one );
+add_filter( 'pre_http_request', $warm_handler, 20, 3 );
+try {
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_warm_' ) . '%' ) ); // phpcs:ignore
+	orchard_page_cache_queue( 'warm', $warm_fail );
+	$fail_key = orchard_page_cache_job_name( 'warm', $warm_fail );
+	$before_error = orchard_page_cache_index_get( $fail_key );
+	update_option( 'orchard_page_cache_warm_status', 'Initial status', false );
+	$suppressed = $wpdb->suppress_errors( true );
+	add_filter( 'query', $break_retry_update );
+	try {
+		orchard_page_cache_warm( true );
+	} finally {
+		remove_filter( 'query', $break_retry_update );
+		$wpdb->suppress_errors( $suppressed );
+	}
+	orchard_test_expect( $before_error === orchard_page_cache_index_get( $fail_key ), 'A failed retry write dropped or corrupted the warm job' );
+	orchard_test_expect( 'Initial status' === get_option( 'orchard_page_cache_warm_status' ), 'A failed retry write reported retry success' );
+
+	orchard_page_cache_queue( 'warm', $warm_ok );
+	orchard_page_cache_warm( true );
+	orchard_test_expect( (bool) orchard_page_cache_index_get( $fail_key ), 'Failed warm job was not kept for retry' );
+	orchard_test_expect( (bool) orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $warm_ok ) ), 'Batch limit was exceeded' );
+	orchard_page_cache_warm( true );
+	orchard_test_expect( null === orchard_page_cache_index_get( orchard_page_cache_job_name( 'warm', $warm_ok ) ), 'Deferred retry blocked a due warm job behind it' );
+} finally {
+	remove_filter( 'pre_http_request', $warm_handler, 20 );
+	remove_filter( 'option_orchard_page_cache_settings', $warm_one );
+	delete_option( 'orchard_pc_manual_warming' );
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s", $wpdb->esc_like( 'orchard_pc_warm_' ) . '%' ) ); // phpcs:ignore
+}
+
+// Media optimizer counts only eligible images, skips <template>, protects </noscript, and locates the real </head>.
+$optimize = new ReflectionMethod( 'Orchard_Page_Delivery', 'optimize' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$optimize->setAccessible( true );
+}
+$delivery_state( 'settings', array(
+	'media' => 1, 'lazy_images' => 1, 'fixed_skip' => 1, 'eager_images' => 1, 'image_mode' => 'observer',
+	'lazy_videos' => 0, 'lazy_iframes' => 0, 'backgrounds' => 1,
+) );
+$sample_html = '<html><head><!-- </head> --><script>var x = "</head>";</script></head><body>' .
+	'<img class="site-logo" src="/logo.png"><img src="/lead.jpg"><img src="/below.jpg">' .
+	'<template><img src="/in-template.jpg"></template>' .
+	'<img src="/quoted.jpg" alt="bad</noscript>">' .
+	'<div data-orchard-background="/bg.webp"></div></body></html>';
+$optimized = $optimize->invoke( null, $sample_html );
+orchard_test_expect( false === strpos( $optimized, 'data-orchard-src="/logo.png"' ) && false === strpos( $optimized, 'data-orchard-src="/lead.jpg"' ),
+	'Ineligible logo consumed the eager-image allowance' );
+orchard_test_expect( false !== strpos( $optimized, 'data-orchard-src="/below.jpg"' ), 'Eligible below-the-fold image was not deferred' );
+orchard_test_expect( false !== strpos( $optimized, '<template><img src="/in-template.jpg"></template>' ), 'Template image was altered' );
+orchard_test_expect( false === strpos( $optimized, 'data-orchard-src="/quoted.jpg"' ), 'Image containing </noscript was wrapped inside noscript' );
+orchard_test_expect( false !== strpos( $optimized, '<script>var x = "</head>";</script>' ), 'Script containing </head> was corrupted by head injection' );
+$template_only = '<html><head></head><body><template><img src="/only-template.jpg"></template></body></html>';
+orchard_test_expect( false === strpos( $optimize->invoke( null, $template_only ), 'video.js' ), 'Template-only image triggered video.js injection' );
+
+// Ordinary wp_update_post() must also invalidate an intervening cache fill written during save_post_{post_type}.
+$shared_block = orchard_test_post( 'wp_block', 'publish' );
+$landing_url = home_url( '/block-landing-' . wp_generate_uuid4() . '/' );
+$intermediate_epoch = null;
+$rendered_field = 'old';
+$save_block_callback = static function ( $post_id ) use ( $shared_block, $landing_url, &$intermediate_epoch, &$rendered_field ) {
+	if ( (int) $post_id !== (int) $shared_block ) {
+		return;
+	}
+	$intermediate_epoch = orchard_test_epoch();
+	$mid_ctx = array( 'url' => $landing_url, 'epoch' => $intermediate_epoch, 'rev' => '', 'variant' => 'bb' );
+	$mid_key = '';
+	Orchard_Page_Store::lookup_variant( $mid_ctx, 0, $mid_key );
+	Orchard_Page_Store::write( $mid_key, '<html><body>' . $rendered_field . '</body></html>', 'text/html', $mid_ctx );
+	$rendered_field = 'new';
+};
+add_action( 'save_post_wp_block', $save_block_callback );
+try {
+	wp_update_post( array( 'ID' => $shared_block, 'post_content' => 'Updated block' ) );
+	$final_epoch = orchard_test_epoch();
+	orchard_test_expect( is_string( $intermediate_epoch ) && $final_epoch !== $intermediate_epoch && 'new' === $rendered_field,
+		'Ordinary wp_update_post() skipped the final invalidation after save_post_wp_block' );
+	$final_ctx = array( 'url' => $landing_url, 'epoch' => $final_epoch, 'rev' => '', 'variant' => 'bb' );
+	$lookup_key = '';
+	orchard_test_expect( false === Orchard_Page_Store::lookup_variant( $final_ctx, 0, $lookup_key ),
+		'Intermediate landing-page cache entry survived ordinary wp_update_post()' );
+} finally {
+	remove_action( 'save_post_wp_block', $save_block_callback );
+	wp_delete_post( $shared_block, true );
+}
+
+// A deferred REST save that updates an additional field after post_updated must invalidate an intervening fill at the same URL.
+$deferred_post = orchard_test_post( 'post', 'publish' );
+$deferred_url = get_permalink( $deferred_post );
+$mid_rev = null;
+$mid_key = '';
+$external_field = 'before';
+register_rest_field( 'post', 'orchard_deferred_field', array(
+	'schema' => array( 'type' => 'string' ),
+	'update_callback' => static function ( $value ) use ( $deferred_url, &$mid_rev, &$mid_key, &$external_field ) {
+		$mid_rev = orchard_page_cache_revision( $deferred_url );
+		$mid_ctx = array( 'url' => $deferred_url, 'epoch' => orchard_test_epoch(), 'rev' => $mid_rev, 'variant' => 'dd' );
+		Orchard_Page_Store::lookup_variant( $mid_ctx, 0, $mid_key );
+		Orchard_Page_Store::write( $mid_key, '<html><body>intermediate</body></html>', 'text/html', $mid_ctx );
+		$external_field = $value;
+		return true;
+	},
+) );
+wp_set_current_user( $admins[0] );
+try {
+	$before_rev = orchard_page_cache_revision( $deferred_url );
+	$rest_req = new WP_REST_Request( 'POST', '/wp/v2/posts/' . $deferred_post );
+	$rest_req->set_body_params( array( 'title' => 'Deferred REST title', 'orchard_deferred_field' => 'after' ) );
+	$rest_res = rest_do_request( $rest_req );
+	orchard_test_expect( ! $rest_res->is_error() && 'after' === $external_field, 'Deferred REST field update failed' );
+	$final_rev = orchard_page_cache_revision( $deferred_url );
+	orchard_test_expect( is_string( $mid_rev ) && $mid_rev !== $before_rev, 'post_updated did not rotate revision before REST field save' );
+	orchard_test_expect( $final_rev !== $mid_rev, 'Deferred wp_after_insert_post skipped invalidation after an intervening cache fill' );
+	$final_ctx = array( 'url' => $deferred_url, 'epoch' => orchard_test_epoch(), 'rev' => $final_rev, 'variant' => 'dd' );
+	$lookup_key = '';
+	orchard_test_expect( false === Orchard_Page_Store::lookup_variant( $final_ctx, 0, $lookup_key ), 'Intermediate cached render survived deferred REST field save' );
+} finally {
+	wp_set_current_user( 0 );
+	wp_delete_post( $deferred_post, true );
+}
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

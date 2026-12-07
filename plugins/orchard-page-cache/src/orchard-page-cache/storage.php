@@ -327,33 +327,37 @@ final class Orchard_Page_Store {
 		if ( $all ) {
 			self::clean_files( $dir, '/^(?:[0-9a-f]{64}\.(?:html|json)|\.write-[a-zA-Z0-9]+)$/D', true, $cutoff );
 		} elseif ( $dir ) {
-			$live = array();
-			$epoch = get_option( 'orchard_page_cache_epoch' );
-			$batch = array();
-			foreach ( new DirectoryIterator( $dir ) as $file ) {
-				if ( ! preg_match( '/^[a-f0-9]{64}\.json$/D', $file->getFilename() ) || $file->isLink() ) {
-					continue;
-				}
-				$raw = self::read_file( $file->getPathname(), 24576 );
-				$meta = json_decode( $raw ?: '', true );
-				$ctx = $meta['context'] ?? array();
-				if ( isset( $ctx['epoch'], $ctx['url'], $ctx['rev'], $meta['at'], $meta['hash'] ) && $ctx['epoch'] === $epoch
-					&& is_string( $ctx['url'] ) && ( ! $ttl || $meta['at'] + $ttl > time() ) ) {
-					$batch[ $file->getPathname() ] = $meta;
-					if ( count( $batch ) >= 500 ) {
-						$live += self::collect_batch( $batch, $epoch );
-						$batch = array();
+			try {
+				$live = array();
+				$epoch = get_option( 'orchard_page_cache_epoch' );
+				$batch = array();
+				foreach ( new DirectoryIterator( $dir ) as $file ) {
+					if ( ! preg_match( '/^[a-f0-9]{64}\.json$/D', $file->getFilename() ) || $file->isLink() ) {
+						continue;
 					}
-				} else {
-					wp_delete_file( $file->getPathname() );
+					$raw = self::read_file( $file->getPathname(), 24576 );
+					$meta = json_decode( $raw ?: '', true );
+					$ctx = $meta['context'] ?? array();
+					if ( isset( $ctx['epoch'], $ctx['url'], $ctx['rev'], $meta['at'], $meta['hash'] ) && $ctx['epoch'] === $epoch
+						&& is_string( $ctx['url'] ) && ( ! $ttl || $meta['at'] + $ttl > time() ) ) {
+						$batch[ $file->getPathname() ] = $meta;
+						if ( count( $batch ) >= 500 ) {
+							$live += self::collect_batch( $batch, $epoch );
+							$batch = array();
+						}
+					} else {
+						wp_delete_file( $file->getPathname() );
+					}
 				}
-			}
-			$live += self::collect_batch( $batch, $epoch );
-			foreach ( new DirectoryIterator( $dir ) as $file ) {
-				if ( preg_match( '/^([a-f0-9]{64})\.html$/D', $file->getFilename(), $match ) && ! isset( $live[ $match[1] ] ) &&
-					! $file->isLink() && $file->getMTime() < time() - 3600 ) {
-					wp_delete_file( $file->getPathname() );
+				$live += self::collect_batch( $batch, $epoch );
+				foreach ( new DirectoryIterator( $dir ) as $file ) {
+					if ( preg_match( '/^([a-f0-9]{64})\.html$/D', $file->getFilename(), $match ) && ! isset( $live[ $match[1] ] ) &&
+						! $file->isLink() && $file->getMTime() < time() - 3600 ) {
+						wp_delete_file( $file->getPathname() );
+					}
 				}
+			} catch ( UnexpectedValueException $error ) {
+				// Permissions changed after directory validation; skip this run.
 			}
 			self::clean_files( $dir, '/^\.write-[a-zA-Z0-9]+$/D', false, $cutoff );
 		}
