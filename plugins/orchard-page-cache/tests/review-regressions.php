@@ -1056,32 +1056,38 @@ remove_filter( 'option_home', $home_port_filter );
 
 // Saving nonce_actions enforces the orchard_page_cache_guest_name() denylist on save.
 $saved_post = $_POST;
+$saved_request = $_REQUEST;
 $saved_method = $_SERVER['REQUEST_METHOD'] ?? null;
 $die_status = 0;
-$die_handler = static function () use ( &$die_status ) {
-	return static function ( $message, $title = '', $args = array() ) use ( &$die_status ) {
+$die_message = '';
+$die_handler = static function () use ( &$die_status, &$die_message ) {
+	return static function ( $message, $title = '', $args = array() ) use ( &$die_status, &$die_message ) {
 		$die_status = (int) ( $args['response'] ?? 500 );
+		$die_message = (string) $message;
 		throw new RuntimeException( 'orchard_test_die' );
 	};
 };
 wp_set_current_user( $admins[0] );
 add_filter( 'wp_die_handler', $die_handler );
 try {
+	$save_nonce = wp_create_nonce( 'orchard_page_cache_save' );
 	$_SERVER['REQUEST_METHOD'] = 'POST';
 	$_POST = array(
-		'_wpnonce' => wp_create_nonce( 'orchard_page_cache_save' ),
+		'_wpnonce' => $save_nonce,
 		'nonce_actions' => 'orchard_public_admin_action',
 	);
+	$_REQUEST['_wpnonce'] = $save_nonce;
 	try {
 		orchard_page_cache_save();
 	} catch ( RuntimeException $e ) {
 		orchard_test_expect( 'orchard_test_die' === $e->getMessage(), 'Unexpected exception during nonce_actions save check' );
 	}
-	orchard_test_expect( 400 === $die_status, 'Denied guest nonce action name was accepted by settings save' );
+	orchard_test_expect( 400 === $die_status && false !== strpos( $die_message, 'Invalid value for' ), 'Denied guest nonce action name was accepted by settings save' );
 } finally {
 	remove_filter( 'wp_die_handler', $die_handler );
 	wp_set_current_user( 0 );
 	$_POST = $saved_post;
+	$_REQUEST = $saved_request;
 	if ( null === $saved_method ) {
 		unset( $_SERVER['REQUEST_METHOD'] );
 	} else {
