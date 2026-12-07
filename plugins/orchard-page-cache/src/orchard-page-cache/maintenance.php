@@ -6,8 +6,15 @@ function orchard_page_cache_credentials() {
 		&& defined( 'ORCHARD_CF_API_TOKEN' ) && is_string( ORCHARD_CF_API_TOKEN ) && ORCHARD_CF_API_TOKEN !== '';
 }
 
+function orchard_page_cache_option_raw( $name ) {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read committed edge purge markers directly, bypassing stale object-cache entries.
+	$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name = %s", $name ) );
+	return null === $value ? '' : (string) $value;
+}
+
 function orchard_page_cache_full_pending() {
-	return get_option( 'orchard_page_cache_edge_wanted', '' ) !== get_option( 'orchard_page_cache_edge_done', '' );
+	return orchard_page_cache_option_raw( 'orchard_page_cache_edge_wanted' ) !== orchard_page_cache_option_raw( 'orchard_page_cache_edge_done' );
 }
 
 function orchard_page_cache_edge_pending() {
@@ -16,7 +23,9 @@ function orchard_page_cache_edge_pending() {
 
 function orchard_page_cache_request_purge() {
 	orchard_page_cache_schedule_purge( 15 );
-	if ( ( ( is_admin() && ! wp_doing_ajax() ) || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) && ! has_action( 'shutdown', 'orchard_page_cache_purge_edge' ) ) {
+	$trusted_writer = ( is_admin() && ! wp_doing_ajax() ) || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ||
+		( is_user_logged_in() && ( wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) );
+	if ( $trusted_writer && ! has_action( 'shutdown', 'orchard_page_cache_purge_edge' ) ) {
 		add_action( 'shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX );
 	}
 }
@@ -62,8 +71,8 @@ function orchard_page_cache_purge_edge() {
 		orchard_page_cache_schedule_purge( 20 );
 		return;
 	}
-	$wanted = get_option( 'orchard_page_cache_edge_wanted', '' );
-	$full = $wanted !== get_option( 'orchard_page_cache_edge_done', '' );
+	$wanted = orchard_page_cache_option_raw( 'orchard_page_cache_edge_wanted' );
+	$full = $wanted !== orchard_page_cache_option_raw( 'orchard_page_cache_edge_done' );
 	$covered_id = $full ? orchard_page_cache_last_purge_job_id() : null;
 	$rows = $full ? array() : orchard_page_cache_jobs( 'purge', 30 );
 	$files = array();

@@ -298,6 +298,64 @@ with tempfile.TemporaryDirectory() as work:
     headers, body = response(script, 'draft-read')
     assert headers['X-Orchard-Cache'] == 'HIT' and b'<p>new hours</p>' in body, (headers, body[:300])
     wp(f'wp_delete_post({draft}, true);')
+    # Standard delivery must bypass on mismatched or spoofing forwarding/method-override headers.
+    Path(work, 'index.php').write_text(bootstrap)
+    Path(work, 'template.php').write_text(template)
+    for bad_header in (
+        {'HTTP_X_FORWARDED_PROTO': 'http'},
+        {'HTTP_CF_VISITOR': '{"scheme":"http"}'},
+        {'HTTP_X_FORWARDED_PORT': '8443'},
+        {'HTTP_FORWARDED': 'for=192.0.2.1;proto=http'},
+        {'HTTP_X_HOST': 'spoof.invalid'},
+        {'HTTP_X_ORIGINAL_HOST': 'spoof.invalid'},
+        {'HTTP_X_FORWARDED_PREFIX': '/alt'},
+        {'HTTP_X_FORWARDED_SCHEME': 'http'},
+        {'HTTP_X_METHOD_OVERRIDE': 'POST'},
+        {'HTTP_X_HTTP_METHOD': 'DELETE'},
+    ):
+        headers, _ = response(script, 'normal', extra=bad_header)
+        assert headers['X-Orchard-Cache'] == 'BYPASS', (bad_header, headers)
+    # Templates that branch on wp_is_mobile() must not store a single shared HTML variant.
+    wp('orchard_page_cache_content_changed();')
+    Path(work, 'template.php').write_text(template.replace('<img', '<?php echo wp_is_mobile() ? "<p>mobile</p>" : "<p>desktop</p>"; ?><img'))
+    headers, body = response(script, 'normal')
+    assert headers['X-Orchard-Cache'] == 'BYPASS' and headers['X-Orchard-Bypass'] == 'mobile' and b'<p>mobile</p>' in body, (headers, body[:300])
+    # A plugin that calls wp_is_mobile() before plugins_loaded (e.g. during plugin loading) and reuses the stored boolean must also bypass.
+    wp('orchard_page_cache_content_changed();')
+    early_mobile_bootstrap = bootstrap.replace(
+        "add_action( 'plugins_loaded', static function () {",
+        "add_action( 'plugin_loaded', static function () {\n"
+        "    if ( getenv( 'ORCHARD_CASE' ) === 'early-mobile' && ! isset( $GLOBALS['orchard_early_mobile'] ) ) {\n"
+        "        $GLOBALS['orchard_early_mobile'] = ( 0 === did_action( 'plugins_loaded' ) ) && wp_is_mobile();\n"
+        "    }\n"
+        "} );\nadd_action( 'plugins_loaded', static function () {",
+    )
+    Path(work, 'index.php').write_text(early_mobile_bootstrap)
+    Path(work, 'template.php').write_text(template.replace('<img', '<?php echo ! empty( $GLOBALS["orchard_early_mobile"] ) ? "<p>early-mobile</p>" : "<p>early-desktop</p>"; ?><img'))
+    headers, body = response(script, 'early-mobile')
+    assert headers['X-Orchard-Cache'] == 'BYPASS' and headers['X-Orchard-Bypass'] == 'mobile' and b'<p>early-mobile</p>' in body, (headers, body[:300])
+    # With Cloudflare edge enabled, cover both plain and pretty permalinks explicitly so the fixture is portable.
+    edge_bootstrap = bootstrap.replace("'edge' => 0", "'edge' => 1")
+    saved_permalinks = wp("echo get_option('permalink_structure', '');")
+    try:
+        # Plain permalinks: /?feed=rss2 serves the feed directly with Cloudflare-CDN-Cache-Control: no-store.
+        wp("update_option('permalink_structure', ''); flush_rewrite_rules(false);")
+        Path(work, 'index.php').write_text(edge_bootstrap)
+        plain_headers, _ = response(script, 'normal', '/?feed=rss2')
+        assert not (plain_headers['Status'] or '').startswith('301') and plain_headers['Cloudflare-CDN-Cache-Control'] == 'no-store', plain_headers
+        # Pretty permalinks: /feed/ serves the feed with no-store, while /?feed=rss2 returns a 301 redirect without X-Orchard-Cache.
+        wp("update_option('permalink_structure', '/%postname%/'); flush_rewrite_rules(false);")
+        pretty_headers, _ = response(script, 'normal', '/feed/')
+        assert not (pretty_headers['Status'] or '').startswith('301') and pretty_headers['Cloudflare-CDN-Cache-Control'] == 'no-store', pretty_headers
+        redirect_headers, _ = response(script, 'normal', '/?feed=rss2')
+        assert (redirect_headers['Status'] or '').startswith('301') and (redirect_headers['Location'] or '').endswith('/feed/') and redirect_headers['X-Orchard-Cache'] is None, redirect_headers
+    finally:
+        wp("update_option('permalink_structure', " + repr(saved_permalinks) + "); flush_rewrite_rules(false);")
+    # Authenticated REST and AJAX requests register shutdown edge purges; unauthenticated AJAX does not.
+    assert wp("add_filter('wp_doing_ajax', '__return_true'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '0'
+    assert wp("$admins = get_users(array('role'=>'administrator','fields'=>'ID','number'=>1)); wp_set_current_user($admins[0]); add_filter('wp_doing_ajax', '__return_true'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '1'
+    assert wp("define('REST_REQUEST', true); $admins = get_users(array('role'=>'administrator','fields'=>'ID','number'=>1)); wp_set_current_user($admins[0]); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '1'
+
     # Exercise the installed drop-in at the normal WordPress bootstrap hook and default path.
     script.write_text(bootstrap.replace("define( 'ORCHARD_CACHE_DIR', __DIR__ );", ""))
     Path(work, 'template.php').write_text(template)

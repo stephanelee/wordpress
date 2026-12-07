@@ -256,7 +256,7 @@ function orchard_page_cache_save() {
 			} elseif ( $key === 'cookie_exclusions' ) {
 				$valid = preg_match( '/^[a-z0-9_-]+\*?$/iD', $line );
 			} else {
-				$valid = preg_match( '/^orchard_public_[a-z][a-z0-9_]{0,48}$/D', $line );
+				$valid = orchard_page_cache_guest_name( $line );
 			}
 			if ( ! $valid ) {
 				wp_die( esc_html( sprintf(

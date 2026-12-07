@@ -13,6 +13,7 @@ final class Orchard_Page_Delivery {
 	private static $context = array();
 	private static $initial = array();
 	private static $guest_nonce = false;
+	private static $mobile_dependent = false;
 	private static $dependencies_registered = true;
 
 	private static $observed = array();
@@ -28,7 +29,20 @@ final class Orchard_Page_Delivery {
 			}
 			add_action( 'pre_get_terms', array( __CLASS__, 'observe_term_listing' ), PHP_INT_MAX );
 			add_filter( 'get_meta_sql', array( __CLASS__, 'observe_meta_query' ), 0, 3 );
+			if ( did_filter( 'wp_is_mobile' ) > 0 ) {
+				self::$mobile_dependent = true;
+			}
+			add_filter( 'wp_is_mobile', array( __CLASS__, 'observe_mobile' ), 0 );
 		}
+	}
+
+	public static function observe_mobile( $is_mobile ) {
+		self::$mobile_dependent = true;
+		return $is_mobile;
+	}
+
+	private static function is_mobile_dependent() {
+		return self::$mobile_dependent || did_filter( 'wp_is_mobile' ) > 0;
 	}
 
 	private static function dependency( $name, $metadata = true ) {
@@ -44,16 +58,36 @@ final class Orchard_Page_Delivery {
 		if ( ! $metadata ) {
 			self::$dependencies_registered = orchard_page_cache_register_dependency( self::$context['epoch'], $name, self::$context['url'] );
 		} else {
-			self::observe_meta_serial( self::metadata_type( $name ) );
+			foreach ( self::metadata_serials( $name ) as $serial_type ) {
+				self::observe_meta_serial( $serial_type );
+			}
 		}
 	}
 
-	private static function metadata_type( $name ) {
+	private static function metadata_serials( $name ) {
 		if ( 0 === strpos( $name, 'term-list' ) ) {
-			return 'term';
+			return array( 'term' );
 		}
 		$type = strstr( $name, '/', true );
-		return in_array( $type, array( 'term', 'comment', 'user' ), true ) ? $type : 'post';
+		if ( ! in_array( $type, array( 'term', 'comment', 'user' ), true ) ) {
+			return array( 'post' );
+		}
+		if ( 'comment' === $type ) {
+			return array( 'comment' );
+		}
+		if ( 0 === strpos( $name, $type . '/meta-query/' ) ) {
+			$key = (string) substr( $name, strlen( $type ) + 12 );
+		} elseif ( 0 === strpos( $name, $type . '/meta/' ) ) {
+			$rest  = (string) substr( $name, strlen( $type ) + 6 );
+			$slash = strpos( $rest, '/' );
+			$key   = false === $slash ? '' : (string) substr( $rest, $slash + 1 );
+		} else {
+			return array( $type );
+		}
+		if ( '' === $key ) {
+			return array( $type, $type . '_private' );
+		}
+		return orchard_page_cache_private_meta_key( $type, $key ) ? array( $type . '_private' ) : array( $type );
 	}
 
 	private static function observe_meta_serial( $type ) {
@@ -214,7 +248,7 @@ final class Orchard_Page_Delivery {
 	}
 
 	private static function candidate() {
-		if ( self::$guest_nonce || isset( $_SERVER['HTTP_DNT'] ) || isset( $_SERVER['HTTP_SEC_GPC'] ) || ! orchard_page_cache_reload_headers_ok() || ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'GET' || ! orchard_page_cache_cookies_ok( self::$settings['cookie_names'], self::$settings['cookie_exclusions'] ) || is_user_logged_in() ||
+		if ( self::$guest_nonce || self::is_mobile_dependent() || isset( $_SERVER['HTTP_DNT'] ) || isset( $_SERVER['HTTP_SEC_GPC'] ) || ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_forwarded_headers_ok() || ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'GET' || ! orchard_page_cache_cookies_ok( self::$settings['cookie_names'], self::$settings['cookie_exclusions'] ) || is_user_logged_in() ||
 			( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) || is_admin() || wp_doing_ajax() || wp_doing_cron() ||
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) ||
 			is_preview() || is_search() || is_feed() || is_embed() || is_trackback() || is_404() || is_customize_preview() ||
@@ -228,7 +262,9 @@ final class Orchard_Page_Delivery {
 			'HTTP_CF_ACCESS_JWT_ASSERTION', 'HTTP_CF_ACCESS_AUTHENTICATED_USER_EMAIL',
 			'HTTP_TRANSFER_ENCODING', 'HTTP_ORIGIN', 'HTTP_RANGE', 'HTTP_IF_RANGE', 'HTTP_IF_MATCH',
 			'HTTP_IF_NONE_MATCH', 'HTTP_IF_MODIFIED_SINCE', 'HTTP_IF_UNMODIFIED_SINCE', 'HTTP_X_WP_NONCE', 'HTTP_X_REQUESTED_WITH',
-			'HTTP_X_HTTP_METHOD_OVERRIDE', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_ORIGINAL_URL', 'HTTP_X_REWRITE_URL' ) as $header ) {
+			'HTTP_X_HTTP_METHOD_OVERRIDE', 'HTTP_X_METHOD_OVERRIDE', 'HTTP_X_HTTP_METHOD',
+			'HTTP_FORWARDED', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_HOST', 'HTTP_X_ORIGINAL_HOST',
+			'HTTP_X_FORWARDED_PREFIX', 'HTTP_X_FORWARDED_SCHEME', 'HTTP_X_ORIGINAL_URL', 'HTTP_X_REWRITE_URL' ) as $header ) {
 			if ( isset( $_SERVER[ $header ] ) && $_SERVER[ $header ] !== '' ) {
 				return false;
 			}
@@ -296,6 +332,9 @@ final class Orchard_Page_Delivery {
 		$headers = self::headers();
 		if ( is_feed() || is_robots() || is_trackback() || is_favicon() || get_query_var( 'sitemap' ) || get_query_var( 'sitemap-stylesheet' ) ||
 			( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ! self::type( $headers ) ) {
+			if ( ! headers_sent() && ! isset( $headers['cloudflare-cdn-cache-control'] ) && ! empty( orchard_page_cache_settings()['edge'] ) ) {
+				header( 'Cloudflare-CDN-Cache-Control: no-store' );
+			}
 			return;
 		}
 		self::stage();
@@ -430,6 +469,8 @@ final class Orchard_Page_Delivery {
 				header( 'X-Orchard-Bypass: token' );
 			} elseif ( self::$dependency_limit ) {
 				header( 'X-Orchard-Bypass: dependencies' );
+			} elseif ( self::is_mobile_dependent() ) {
+				header( 'X-Orchard-Bypass: mobile' );
 			}
 		}
 	}

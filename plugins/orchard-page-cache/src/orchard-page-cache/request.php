@@ -40,6 +40,55 @@ function orchard_page_cache_reload_headers_ok() {
 	return true;
 }
 
+function orchard_page_cache_forwarded_headers_ok( $home = null ) {
+	$scheme = is_ssl() ? 'https' : 'http';
+	if ( strtolower( orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PROTO', $scheme ) ) !== $scheme ) {
+		return false;
+	}
+	$visitor = json_decode( orchard_page_cache_request_value( 'HTTP_CF_VISITOR', '{"scheme":"' . $scheme . '"}' ), true );
+	if ( ! is_array( $visitor ) || ( $visitor['scheme'] ?? '' ) !== $scheme ) {
+		return false;
+	}
+	if ( null === $home ) {
+		$home = wp_parse_url( home_url( '/' ) );
+	}
+	if ( ! is_array( $home ) || empty( $home['scheme'] ) ) {
+		return false;
+	}
+	$public_port = (string) ( $home['port'] ?? ( 'https' === $home['scheme'] ? 443 : 80 ) );
+	return orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PORT', $public_port ) === $public_port;
+}
+
+function orchard_page_cache_early_dir_valid( $dir ) {
+	if ( ! is_string( $dir ) || '' === $dir || realpath( $dir ) !== $dir || 'disk_cache' !== basename( $dir ) ) {
+		return false;
+	}
+	if ( ! defined( 'ORCHARD_CACHE_DIR' ) ) {
+		return $dir === Orchard_Page_Store::directory( false );
+	}
+	// The custom directory name uses pluggable functions unavailable during early delivery.
+	$parent = ORCHARD_CACHE_DIR;
+	$base   = is_string( $parent ) && '' !== $parent ? realpath( $parent ) : false;
+	$guard  = dirname( $dir );
+	if ( ! $base || dirname( $guard ) !== $base || ! preg_match( '/^orchard-[0-9a-f]{32}$/D', basename( $guard ) ) ) {
+		return false;
+	}
+	$dirs = array( $guard, $dir );
+	foreach ( $dirs as $path ) {
+		clearstatcache( true, $path );
+		$stat = @lstat( $path );
+		if ( ! $stat || ( $stat['mode'] & 0170000 ) !== 0040000 || ( $stat['mode'] & 0022 ) !== 0 ) {
+			return false;
+		}
+	}
+	$guard_file = $guard . '/.htaccess';
+	if ( is_link( $guard_file ) || @file_get_contents( $guard_file ) !== Orchard_Page_Store::GUARD ) {
+		return false;
+	}
+	$htaccess = $dir . '/.htaccess';
+	return ! is_link( $htaccess ) && ( ! file_exists( $htaccess ) || @file_get_contents( $htaccess ) === Orchard_Page_Store::GUARD );
+}
+
 function orchard_page_cache_request_path( $campaigns, $excluded = '' ) {
 	$uri = orchard_page_cache_request_value( 'REQUEST_URI' );
 	$parts = explode( '?', $uri, 2 );

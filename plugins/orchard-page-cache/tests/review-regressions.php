@@ -233,7 +233,9 @@ orchard_test_expect( orchard_test_epoch() === $epoch && get_option( 'orchard_pag
 remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
 $post_serial = get_option( 'orchard_pc_meta_serial' );
 $term_serial = get_option( 'orchard_pc_meta_serial_term' );
+$term_private_serial = get_option( 'orchard_pc_meta_serial_term_private' );
 $user_serial = get_option( 'orchard_pc_meta_serial_user' );
+$user_private_serial = get_option( 'orchard_pc_meta_serial_user_private' );
 $term_revision = orchard_page_cache_revision( $term_reader );
 $list_epoch = orchard_test_epoch();
 $token_reader = home_url( '/session-reader/' );
@@ -249,8 +251,12 @@ update_term_meta( $cat['term_id'], 'product_count_product_cat', 7 );
 update_user_meta( $customer, 'session_tokens', array( wp_generate_uuid4() => array() ) );
 orchard_test_expect( orchard_page_cache_revision( $term_reader ) === $term_revision && orchard_test_epoch() === $list_epoch,
 	'Private term or user metadata refreshed term listings or the whole cache' );
-orchard_test_expect( orchard_page_cache_revision( $token_reader ) !== $token_revision && get_option( 'orchard_pc_meta_serial_user' ) !== $user_serial,
-	'Private user metadata left its explicit reader stale' );
+orchard_test_expect( orchard_page_cache_revision( $token_reader ) !== $token_revision &&
+	get_option( 'orchard_pc_meta_serial_user_private' ) !== $user_private_serial &&
+	get_option( 'orchard_pc_meta_serial_user' ) === $user_serial &&
+	get_option( 'orchard_pc_meta_serial_term_private' ) !== $term_private_serial &&
+	get_option( 'orchard_pc_meta_serial_term' ) === $term_serial,
+	'Private user/term metadata rotated the public serial or missed its private serial' );
 orchard_test_expect( orchard_page_cache_revision( $profile_reader ) !== $profile_revision && orchard_page_cache_revision( $user_query_reader ) !== $user_query_revision,
 	'Private user metadata left a whole-object or wildcard query reader stale' );
 $user_serial = get_option( 'orchard_pc_meta_serial_user' );
@@ -990,6 +996,156 @@ try {
 } finally {
 	wp_set_current_user( 0 );
 	wp_delete_post( $deferred_post, true );
+}
+
+// Public user meta observation must ignore private user serial rotations, while whole-object/private reads observe user_private.
+$observed_prop = new ReflectionProperty( 'Orchard_Page_Delivery', 'observed' );
+$serials_prop  = new ReflectionProperty( 'Orchard_Page_Delivery', 'meta_serials' );
+$objkeys_prop  = new ReflectionProperty( 'Orchard_Page_Delivery', 'object_keys' );
+$deps_ok_prop  = new ReflectionProperty( 'Orchard_Page_Delivery', 'dependencies_registered' );
+foreach ( array( $observed_prop, $serials_prop, $objkeys_prop, $deps_ok_prop ) as $prop ) {
+	if ( PHP_VERSION_ID < 80100 ) {
+		$prop->setAccessible( true );
+	}
+}
+$deps_ok_prop->setValue( null, true );
+$observed_prop->setValue( null, array() );
+$serials_prop->setValue( null, array() );
+$objkeys_prop->setValue( null, array() );
+Orchard_Page_Delivery::observe_meta( null, $customer, 'nickname', true, 'user' );
+orchard_test_expect( array( 'user' ) === array_keys( $serials_prop->getValue() ), 'Public user meta read observed private user serial' );
+$observed_prop->setValue( null, array() );
+$serials_prop->setValue( null, array() );
+$objkeys_prop->setValue( null, array() );
+Orchard_Page_Delivery::observe_meta( null, $customer, 'session_tokens', true, 'user' );
+orchard_test_expect( array( 'user_private' ) === array_keys( $serials_prop->getValue() ), 'Private user meta read missed private user serial' );
+$observed_prop->setValue( null, array() );
+$serials_prop->setValue( null, array() );
+$objkeys_prop->setValue( null, array() );
+Orchard_Page_Delivery::observe_meta( null, $customer, '', false, 'user' );
+orchard_test_expect( array( 'user', 'user_private' ) === array_keys( $serials_prop->getValue() ), 'Whole-object user meta read missed private user serial' );
+$observed_prop->setValue( null, array() );
+$serials_prop->setValue( null, array() );
+$objkeys_prop->setValue( null, array() );
+
+// Zero-post author profile edits still invalidate pages that registered an author/<id> dependency.
+$zero_author = wp_insert_user( array( 'user_login' => wp_generate_uuid4(), 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
+$author_dep_page = home_url( '/zero-post-author-bio/' );
+$author_epoch = orchard_test_epoch();
+orchard_page_cache_register_dependency( $author_epoch, 'author/' . $zero_author, $author_dep_page );
+$author_rev_before = orchard_page_cache_revision( $author_dep_page );
+wp_update_user( array( 'ID' => $zero_author, 'display_name' => 'Updated Bio Name' ) );
+orchard_test_expect( orchard_page_cache_revision( $author_dep_page ) !== $author_rev_before && orchard_test_epoch() === $author_epoch,
+	'Zero-post author profile update missed pages registered on author/<id>' );
+require_once ABSPATH . 'wp-admin/includes/user.php';
+wp_delete_user( $zero_author );
+
+// Early directory validation enforces containment, directory permissions, and symlink checks.
+$prepared_dir = orchard_page_cache_prepare_directory();
+orchard_test_expect( is_string( $prepared_dir ) && orchard_page_cache_early_dir_valid( $prepared_dir ), 'Prepared cache directory failed early validation' );
+$outside_dir = sys_get_temp_dir() . '/orchard-outside-' . wp_generate_uuid4() . '/disk_cache';
+mkdir( $outside_dir, 0700, true );
+file_put_contents( dirname( $outside_dir ) . '/.htaccess', Orchard_Page_Store::GUARD );
+try {
+	orchard_test_expect( ! orchard_page_cache_early_dir_valid( realpath( $outside_dir ) ), 'Early directory validation accepted an external directory' );
+} finally {
+	@unlink( dirname( $outside_dir ) . '/.htaccess' );
+	@rmdir( $outside_dir );
+	@rmdir( dirname( $outside_dir ) );
+}
+$orig_perms = fileperms( $prepared_dir ) & 0777;
+$leaf_htaccess = $prepared_dir . '/.htaccess';
+$saved_htaccess = is_file( $leaf_htaccess ) && ! is_link( $leaf_htaccess ) ? file_get_contents( $leaf_htaccess ) : null;
+try {
+	chmod( $prepared_dir, 0770 );
+	orchard_test_expect( ! orchard_page_cache_early_dir_valid( $prepared_dir ), 'Early directory validation accepted a group-writable directory' );
+	chmod( $prepared_dir, $orig_perms );
+	file_put_contents( $leaf_htaccess, '# allow override' );
+	orchard_test_expect( ! orchard_page_cache_early_dir_valid( $prepared_dir ), 'Early directory validation accepted a modified child .htaccess' );
+	@unlink( $leaf_htaccess );
+	if ( function_exists( 'symlink' ) && @symlink( '/nonexistent-orchard-target', $leaf_htaccess ) ) {
+		orchard_test_expect( ! orchard_page_cache_early_dir_valid( $prepared_dir ), 'Early directory validation accepted a dangling .htaccess symlink' );
+		@unlink( $leaf_htaccess );
+	}
+} finally {
+	chmod( $prepared_dir, $orig_perms );
+	if ( is_link( $leaf_htaccess ) || file_exists( $leaf_htaccess ) ) {
+		@unlink( $leaf_htaccess );
+	}
+	if ( null !== $saved_htaccess ) {
+		file_put_contents( $leaf_htaccess, $saved_htaccess );
+	}
+}
+
+// Guest Origin comparison normalizes scheme/host case and omits default ports.
+$home_filter = static function () { return 'https://Example.COM:443/blog'; };
+add_filter( 'option_home', $home_filter );
+orchard_test_expect( 'https://example.com' === orchard_page_cache_expected_origin(), 'Default HTTPS port or uppercase host was not normalized for Origin check' );
+remove_filter( 'option_home', $home_filter );
+$home_port_filter = static function () { return 'https://Example.COM:8443/blog'; };
+add_filter( 'option_home', $home_port_filter );
+orchard_test_expect( 'https://example.com:8443' === orchard_page_cache_expected_origin(), 'Non-default port was stripped from expected Origin' );
+remove_filter( 'option_home', $home_port_filter );
+
+// Saving nonce_actions enforces the orchard_page_cache_guest_name() denylist on save.
+$saved_post = $_POST;
+$saved_request = $_REQUEST;
+$saved_method = $_SERVER['REQUEST_METHOD'] ?? null;
+$die_status = 0;
+$die_message = '';
+$die_handler = static function () use ( &$die_status, &$die_message ) {
+	return static function ( $message, $title = '', $args = array() ) use ( &$die_status, &$die_message ) {
+		$die_status = (int) ( $args['response'] ?? 500 );
+		$die_message = (string) $message;
+		throw new RuntimeException( 'orchard_test_die' );
+	};
+};
+wp_set_current_user( $admins[0] );
+add_filter( 'wp_die_handler', $die_handler );
+try {
+	$save_nonce = wp_create_nonce( 'orchard_page_cache_save' );
+	$_SERVER['REQUEST_METHOD'] = 'POST';
+	$_POST = array(
+		'_wpnonce' => $save_nonce,
+		'nonce_actions' => 'orchard_public_admin_action',
+	);
+	$_REQUEST['_wpnonce'] = $save_nonce;
+	try {
+		orchard_page_cache_save();
+	} catch ( RuntimeException $e ) {
+		orchard_test_expect( 'orchard_test_die' === $e->getMessage(), 'Unexpected exception during nonce_actions save check' );
+	}
+	orchard_test_expect( 400 === $die_status && false !== strpos( $die_message, 'Invalid value for' ), 'Denied guest nonce action name was accepted by settings save' );
+} finally {
+	remove_filter( 'wp_die_handler', $die_handler );
+	wp_set_current_user( 0 );
+	$_POST = $saved_post;
+	$_REQUEST = $saved_request;
+	if ( null === $saved_method ) {
+		unset( $_SERVER['REQUEST_METHOD'] );
+	} else {
+		$_SERVER['REQUEST_METHOD'] = $saved_method;
+	}
+}
+
+// HTML5 --!> comment closers must not confuse image scanning.
+$abrupt_html = '<html><head><!-- </head> --!><title>Ok</title></head><body><!-- <img data-orchard-image src="/commented.png"> --!><img data-orchard-image src="/real.png"></body></html>';
+$abrupt_deferred = orchard_page_cache_defer_images( $abrupt_html );
+orchard_test_expect( false !== strpos( $abrupt_deferred, '<!-- <img data-orchard-image src="/commented.png"> --!>' ) &&
+	false !== strpos( $abrupt_deferred, 'data-orchard-src="/real.png"' ), 'HTML5 --!> comment corrupted image deferral' );
+
+// Edge full-pending check reads directly from wp_options, ignoring stale object-cache entries.
+$real_wanted = orchard_page_cache_option_raw( 'orchard_page_cache_edge_wanted' );
+$real_done   = orchard_page_cache_option_raw( 'orchard_page_cache_edge_done' );
+update_option( 'orchard_page_cache_edge_wanted', 'fresh-wanted-token', false );
+update_option( 'orchard_page_cache_edge_done', 'old-done-token', false );
+wp_cache_set( 'orchard_page_cache_edge_done', 'fresh-wanted-token', 'options' );
+try {
+	orchard_test_expect( orchard_page_cache_full_pending(), 'Stale object-cached edge_done hid a pending full Cloudflare purge' );
+} finally {
+	wp_cache_delete( 'orchard_page_cache_edge_done', 'options' );
+	update_option( 'orchard_page_cache_edge_wanted', $real_wanted, false );
+	update_option( 'orchard_page_cache_edge_done', $real_done, false );
 }
 
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

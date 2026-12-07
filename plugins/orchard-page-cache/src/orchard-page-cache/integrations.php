@@ -220,19 +220,18 @@ function orchard_page_cache_cf( $method, $path, $data = null ) {
 function orchard_page_cache_rule_specs( $config ) {
 	$site = wp_parse_url( home_url( '/' ) );
 	$root = trailingslashit( $site['path'] ?? '/' );
-	$query = 'not (raw.http.request.uri contains "?")';
+	$query = '!(raw.http.request.uri contains "?")';
 	$names = empty( $config['campaigns'] ) ? array() : array_map( 'wp_json_encode', orchard_page_cache_campaign_names( $config['excluded_campaign_tags'] ?? '' ) );
 	if ( $names ) {
 		$raw = 'raw.http.request.uri.query';
-		$campaign_query = '(' . $raw . ' ne "" and not (' . $raw . ' contains ";") and not (' . $raw . ' contains "&&")' .
-			' and not starts_with(' . $raw . ',"&") and not ends_with(' . $raw . ',"&")' .
-			' and len(raw.http.request.uri.args.names) gt 0 and all(raw.http.request.uri.args.names[*] in {' . implode( ' ', $names ) . '}))';
-		$query = '(' . $query . ' or ' . $campaign_query . ')';
+		$campaign_query = '(!(' . $raw . ' contains ";"||' . $raw . ' contains "&&"||starts_with(' . $raw . ',"&")||ends_with(' . $raw . ',"&"))' .
+			'&&len(raw.http.request.uri.args.names)>0&&all(raw.http.request.uri.args.names[*] in {' . implode( ' ', $names ) . '}))';
+		$query = '(' . $query . '||' . $campaign_query . ')';
 	}
 	$conditions = array(
-		'http.host eq ' . wp_json_encode( strtolower( $site['host'] ) ), 'ssl',
-		'http.request.uri.path eq raw.http.request.uri.path',
-		'not (http.request.uri.path contains ".")', 'not (http.request.uri.path contains "%")', 'not (http.request.uri.path contains "//")',
+		'http.host==' . wp_json_encode( strtolower( $site['host'] ) ), 'ssl',
+		'http.request.uri.path==raw.http.request.uri.path',
+		'!(http.request.uri.path contains "."||http.request.uri.path contains "%"||http.request.uri.path contains "//")',
 	);
 	if ( ! empty( $config['all_public_routes'] ) ) {
 		if ( '/' !== $root ) {
@@ -253,42 +252,54 @@ function orchard_page_cache_rule_specs( $config ) {
 	// Contact pages skip the edge even when the origin caches them.
 	$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
 	$excluded = orchard_page_cache_lines( $config['exclusions'] );
-	foreach ( $protected as $path ) {
-		$excluded[] = $root . $path;
-	}
 	$private = array();
 	$exact = array();
+	$exclude_all = false;
 	foreach ( array_unique( array_map( 'strtolower', $excluded ) ) as $prefix ) {
 		if ( '/' === $prefix ) {
 			$private = array( 'starts_with(lower(http.request.uri.path),"/")' );
 			$exact = array();
+			$exclude_all = true;
 			break;
 		}
 		$base = rtrim( $prefix, '/' );
 		$exact[ $base ] = wp_json_encode( $base, JSON_UNESCAPED_SLASHES );
-		$private[ $base . '/' ] = 'starts_with(lower(http.request.uri.path),' . wp_json_encode( $base . '/', JSON_UNESCAPED_SLASHES ) . ')';
+		if ( false === strpbrk( $base, '*\\' ) ) {
+			$private[ $base . '/' ] = 'http.request.uri.path wildcard ' . wp_json_encode( $base . '/*', JSON_UNESCAPED_SLASHES );
+		} else {
+			$private[ $base . '/' ] = 'starts_with(lower(http.request.uri.path),' . wp_json_encode( $base . '/', JSON_UNESCAPED_SLASHES ) . ')';
+		}
+	}
+	if ( ! $exclude_all ) {
+		foreach ( array_unique( array_map( 'strtolower', $protected ) ) as $segment ) {
+			$base = rtrim( $root . $segment, '/' );
+			unset( $exact[ $base ], $private[ $base . '/' ] );
+			$private[ 'mid:/' . $segment . '/' ] = 'http.request.uri.path wildcard ' . wp_json_encode( '*/' . $segment . '/*', JSON_UNESCAPED_SLASHES );
+			$private[ 'end:/' . $segment ] = 'http.request.uri.path wildcard ' . wp_json_encode( '*/' . $segment, JSON_UNESCAPED_SLASHES );
+		}
 	}
 	if ( $exact ) {
 		array_unshift( $private, 'lower(http.request.uri.path) in {' . implode( ' ', $exact ) . '}' );
 	}
-	$conditions[] = 'not (' . implode( ' or ', $private ) . ')';
+	$conditions[] = '!(' . implode( '||', $private ) . ')';
 	$private_headers = '"cookie" "authorization" "proxy-authorization" "x-forwarded-authorization" "x-forwarded-host" "x-forwarded-user" ' .
 		'"x-remote-user" "cf-access-jwt-assertion" "cf-access-authenticated-user-email" "x-api-key" "x-auth-token" "x-wp-nonce" ' .
 		'"range" "if-range" "if-match" "if-none-match" "if-modified-since" "if-unmodified-since" "x-requested-with" "origin" ' .
-		'"dnt" "sec-gpc" "cache-control" "pragma" "x-http-method-override" "x-original-url" "x-rewrite-url" "transfer-encoding" "content-length"';
-	$navigation = '(http.request.method eq "GET" and not http.request.headers.truncated and len(http.request.headers["accept"]) eq 1 ' .
-		'and (http.request.headers["accept"][0] eq "*/*" or http.request.headers["accept"][0] eq "text/html" or starts_with(http.request.headers["accept"][0],"text/html,")) ' .
-		'and not (lower(http.request.headers["accept"][0]) contains "json") ' .
-		'and not any(lower(http.request.headers.names[*])[*] in {' . $private_headers . '}))';
-	$scope = implode( ' and ', $conditions );
-	$public = $scope . ' and http.request.uri.query eq "" and ' . $query . ' and (http.request.method eq "PURGE" or ' . $navigation . ')';
+		'"dnt" "sec-gpc" "cache-control" "pragma" "x-http-method-override" "x-method-override" "x-http-method" ' .
+		'"forwarded" "x-host" "x-original-host" "x-forwarded-prefix" "x-forwarded-scheme" "x-original-url" "x-rewrite-url" "transfer-encoding" "content-length"';
+	$navigation = '(http.request.method=="GET"&&!http.request.headers.truncated&&len(http.request.headers["accept"])==1' .
+		'&&(http.request.headers["accept"][0] in {"*/*" "text/html"}||starts_with(http.request.headers["accept"][0],"text/html,"))' .
+		'&&!(http.request.headers["accept"][0] wildcard "*json*")' .
+		'&&!any(lower(http.request.headers.names[*])[*] in {' . $private_headers . '}))';
+	$scope = implode( '&&', $conditions );
+	$public = $scope . '&&http.request.uri.query==""&&' . $query . '&&(http.request.method=="PURGE"||' . $navigation . ')';
 	$specs = array( 'public' => array( 'expression' => '(' . $public . ')',
 		'action_parameters' => array( 'cache' => true, 'edge_ttl' => array( 'mode' => 'bypass_by_default' ),
 			'browser_ttl' => array( 'mode' => 'respect_origin' ) ) ) );
 	if ( $names ) {
 		$args = implode( ', ', $names );
 		$specs['campaign'] = array(
-			'expression' => '(' . $scope . ' and ' . $navigation . ' and http.request.uri.query eq raw.http.request.uri.query and ' . $campaign_query . ')',
+			'expression' => '(' . $scope . '&&' . $navigation . '&&http.request.uri.query==raw.http.request.uri.query&&' . $campaign_query . ')',
 			'action_parameters' => array( 'uri' => array( 'query' => array(
 				'expression' => 'remove_query_args(http.request.uri.query, ' . $args . ')',
 			) ) ),
