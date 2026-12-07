@@ -72,7 +72,6 @@ function orchard_page_cache_term_urls( $term ) {
 
 final class Orchard_Page_Changes {
 	private static $before = array();
-	private static $committed = array();
 	private static $deletions = array();
 	private static $deleted_authors = array();
 	private static $before_terms = array();
@@ -138,7 +137,6 @@ final class Orchard_Page_Changes {
 	}
 
 	public static function remember( $id ) {
-		unset( self::$committed[ $id ] );
 		self::$before[ $id ] = array( 'urls' => orchard_page_cache_post_urls( $id, true ), 'permalink' => get_permalink( $id ) );
 	}
 
@@ -154,69 +152,27 @@ final class Orchard_Page_Changes {
 		);
 	}
 
-	public static function committed( $id, $post, $before, $after_insert = false ) {
+	public static function committed( $id, $post, $before ) {
 		$new = orchard_page_cache_post_urls( $post, true );
 		$old = self::$before[ $id ]['urls'] ?? ( $before ? orchard_page_cache_post_urls( $before, true ) : array() );
 		$old_link = self::$before[ $id ]['permalink'] ?? null;
 		unset( self::$before[ $id ] );
-		$prior = $after_insert ? ( self::$committed[ $id ] ?? null ) : null;
-		if ( $after_insert ) {
-			unset( self::$committed[ $id ] );
-		}
 		if ( self::shared_content( $post ) || self::shared_content( $before ) ||
 			( $before && ( $new || $old ) && self::menu_link_changed( $post, $before, $old_link ) ) ||
 			( $before && ( $before->post_name !== $post->post_name || (int) $before->post_parent !== (int) $post->post_parent ) &&
 				self::has_page_children( $post ) ) ) {
-			if ( $prior && ! empty( $prior['sitewide'] ) && $prior['epoch'] === get_option( 'orchard_page_cache_epoch' ) ) {
-				return;
-			}
 			orchard_page_cache_content_changed();
-			if ( ! $after_insert ) {
-				self::$committed[ $id ] = array( 'sitewide' => true, 'epoch' => get_option( 'orchard_page_cache_epoch' ) );
-			}
 			return;
 		}
 		$page_list_changed = self::page_list_changed( $post, $before, $old_link );
-		if ( $prior && empty( $prior['sitewide'] ) && $prior['epoch'] === get_option( 'orchard_page_cache_epoch' ) ) {
-			$all = array_values( array_unique( array_merge( $old, $new ) ) );
-			$new_urls = array_values( array_diff( $all, $prior['urls'] ) );
-			$extra_page_list = $page_list_changed && ! $prior['page_list'];
-			if ( ! $new_urls && ! $extra_page_list ) {
-				return;
-			}
-			orchard_page_cache_invalidate_urls( $new_urls, array_values( array_intersect( $new, $new_urls ) ), $extra_page_list );
-			return;
-		}
 		if ( $new || $old || $page_list_changed ) {
-			$all = array_values( array_unique( array_merge( $old, $new ) ) );
-			orchard_page_cache_invalidate_urls( $all, $new, $page_list_changed );
-			if ( ! $after_insert ) {
-				self::$committed[ $id ] = array( 'urls' => $all, 'page_list' => $page_list_changed, 'epoch' => get_option( 'orchard_page_cache_epoch' ) );
-			}
+			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new, $page_list_changed );
 		}
-	}
-
-	private static function is_immediate_after_insert() {
-		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Distinguish immediate wp_insert_post() completion from deferred wp_after_insert_post() calls. Arguments are excluded.
-		$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 10 );
-		foreach ( $frames as $index => $frame ) {
-			if ( 'wp_after_insert_post' === ( $frame['function'] ?? '' ) ) {
-				$caller = $frames[ $index + 1 ]['function'] ?? '';
-				return in_array( $caller, array( 'wp_insert_post', 'wp_insert_attachment' ), true );
-			}
-		}
-		return false;
 	}
 
 	public static function saved( $id, $post, $updated, $before ) {
-		// Deduplicate only immediate wp_insert_post() completion; deferred saves (such as REST
-		// requests writing additional fields after post_updated) invalidate again in case a
-		// visitor cached the intermediate HTML.
-		$dedupe = self::is_immediate_after_insert();
-		if ( ! $dedupe ) {
-			unset( self::$committed[ $id ] );
-		}
-		self::committed( $id, $post, $before, $dedupe );
+		// Runs again once REST terms and fields are saved.
+		self::committed( $id, $post, $before );
 	}
 
 	public static function removed( $id ) {

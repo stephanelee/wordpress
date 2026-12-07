@@ -893,20 +893,36 @@ orchard_test_expect( false !== strpos( $optimized, '<script>var x = "</head>";</
 $template_only = '<html><head></head><body><template><img src="/only-template.jpg"></template></body></html>';
 orchard_test_expect( false === strpos( $optimize->invoke( null, $template_only ), 'video.js' ), 'Template-only image triggered video.js injection' );
 
-// Updating shared content must rotate the epoch once, not twice across post_updated and wp_after_insert_post.
+// Ordinary wp_update_post() must also invalidate an intervening cache fill written during save_post_{post_type}.
 $shared_block = orchard_test_post( 'wp_block', 'publish' );
-$epoch_rotations = 0;
-$count_epoch = static function () use ( &$epoch_rotations ) {
-	++$epoch_rotations;
+$landing_url = home_url( '/block-landing-' . wp_generate_uuid4() . '/' );
+$intermediate_epoch = null;
+$rendered_field = 'old';
+$save_block_callback = static function ( $post_id ) use ( $shared_block, $landing_url, &$intermediate_epoch, &$rendered_field ) {
+	if ( (int) $post_id !== (int) $shared_block ) {
+		return;
+	}
+	$intermediate_epoch = orchard_test_epoch();
+	$mid_ctx = array( 'url' => $landing_url, 'epoch' => $intermediate_epoch, 'rev' => '', 'variant' => 'bb' );
+	$mid_key = '';
+	Orchard_Page_Store::lookup_variant( $mid_ctx, 0, $mid_key );
+	Orchard_Page_Store::write( $mid_key, '<html><body>' . $rendered_field . '</body></html>', 'text/html', $mid_ctx );
+	$rendered_field = 'new';
 };
-add_action( 'update_option_orchard_page_cache_epoch', $count_epoch );
+add_action( 'save_post_wp_block', $save_block_callback );
 try {
-	wp_update_post( array( 'ID' => $shared_block, 'post_content' => 'Updated once' ) );
+	wp_update_post( array( 'ID' => $shared_block, 'post_content' => 'Updated block' ) );
+	$final_epoch = orchard_test_epoch();
+	orchard_test_expect( is_string( $intermediate_epoch ) && $final_epoch !== $intermediate_epoch && 'new' === $rendered_field,
+		'Ordinary wp_update_post() skipped the final invalidation after save_post_wp_block' );
+	$final_ctx = array( 'url' => $landing_url, 'epoch' => $final_epoch, 'rev' => '', 'variant' => 'bb' );
+	$lookup_key = '';
+	orchard_test_expect( false === Orchard_Page_Store::lookup_variant( $final_ctx, 0, $lookup_key ),
+		'Intermediate landing-page cache entry survived ordinary wp_update_post()' );
 } finally {
-	remove_action( 'update_option_orchard_page_cache_epoch', $count_epoch );
+	remove_action( 'save_post_wp_block', $save_block_callback );
 	wp_delete_post( $shared_block, true );
 }
-orchard_test_expect( 1 === $epoch_rotations, "Shared content edit rotated the epoch $epoch_rotations times" );
 
 // A deferred REST save that updates an additional field after post_updated must invalidate an intervening fill at the same URL.
 $deferred_post = orchard_test_post( 'post', 'publish' );
