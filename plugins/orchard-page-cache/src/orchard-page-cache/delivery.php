@@ -356,7 +356,7 @@ final class Orchard_Page_Delivery {
 		if ( self::$settings['media'] ) {
 			add_action( 'wp_enqueue_scripts', array( __CLASS__, 'enqueue_media' ) );
 		}
-		add_filter( 'wp_template_enhancement_output_buffer', array( __CLASS__, 'finish' ), PHP_INT_MAX );
+		add_filter( 'wp_template_enhancement_output_buffer', array( __CLASS__, 'prepare_output' ), PHP_INT_MAX );
 	}
 
 	public static function enqueue_media() {
@@ -443,26 +443,47 @@ final class Orchard_Page_Delivery {
 		header( 'Cloudflare-CDN-Cache-Control: ' . ( $edge ? 'public, max-age=' . $edge_ttl : 'no-store' ) );
 	}
 
-	public static function finish( $html ) {
+	private static function validate_output( $html, $headers ) {
+		$fatal = error_get_last();
+		if ( ( $fatal && in_array( $fatal['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR ), true ) ) ||
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A query prevents storage; no query values are processed.
+			! empty( $_GET ) || ! self::candidate() || ! self::safe_headers( $headers ) || $headers !== self::$initial ||
+			strlen( $html ) > Orchard_Page_Store::LIMIT || ! preg_match( '/<html[\s>]/i', $html ) ||
+			! orchard_page_cache_complete_html( $html ) ) {
+			self::private_response();
+			return false;
+		}
+		if ( self::has_token( $html ) ) {
+			self::private_response( true );
+			return false;
+		}
+		return true;
+	}
+
+	public static function prepare_output( $html ) {
 		try {
-			$headers = self::headers();
-			$fatal = error_get_last();
-			if ( ( $fatal && in_array( $fatal['type'], array( E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR, E_RECOVERABLE_ERROR ), true ) ) ||
-				// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A query prevents storage; no query values are processed.
-				! empty( $_GET ) || ! self::candidate() || ! self::safe_headers( $headers ) || $headers !== self::$initial ||
-				strlen( $html ) > Orchard_Page_Store::LIMIT || ! preg_match( '/<html[\s>]/i', $html ) ||
-				! orchard_page_cache_complete_html( $html ) ) {
-				self::private_response();
-				return $html;
-			}
-			if ( self::has_token( $html ) ) {
-				self::private_response( true );
+			if ( ! self::validate_output( $html, self::headers() ) ) {
 				return $html;
 			}
 			$body = self::$settings['media'] ? self::optimize( $html ) : $html;
+			// Later enhancement filters can still change the HTML or send headers.
+			add_action( 'wp_finalized_template_enhancement_output_buffer', array( __CLASS__, 'publish_output' ), PHP_INT_MAX );
+			return $body;
+		} catch ( Throwable $error ) {
+			self::private_response();
+			return $html;
+		}
+	}
+
+	public static function publish_output( $body ) {
+		try {
+			$headers = self::headers();
+			if ( ! self::validate_output( $body, $headers ) ) {
+				return;
+			}
 			if ( ! self::$dependencies_registered || ! self::register_metadata() || ! orchard_page_cache_context_current( self::$context ) ) {
 				self::private_response();
-				return $body;
+				return;
 			}
 			if ( Orchard_Page_Store::write( self::$key, $body, self::type( $headers ), self::$context ) ) {
 				orchard_page_cache_recent( self::$context['url'] );
@@ -473,10 +494,8 @@ final class Orchard_Page_Delivery {
 			} else {
 				self::private_response();
 			}
-			return $body;
 		} catch ( Throwable $error ) {
 			self::private_response();
-			return $html;
 		}
 	}
 

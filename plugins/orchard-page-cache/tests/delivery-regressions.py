@@ -117,6 +117,39 @@ with tempfile.TemporaryDirectory() as work:
         assert headers['X-Orchard-Cache'] == state, (snippet, headers)
         if state == 'BYPASS':
             assert headers['X-Orchard-Bypass'] == 'token', (snippet, headers)
+    # Register at template render time, after Orchard has registered its enhancement filter.
+    late_footer = '''<?php
+    add_filter('wp_template_enhancement_output_buffer', static function ($html) {
+        return str_replace('</html>', '<footer>Theme footer</footer></html>', $html);
+    }, PHP_INT_MAX);
+    ?>'''
+    Path(work, 'template.php').write_text(late_footer + template)
+    wp("orchard_page_cache_content_changed();")
+    for case, state in (('normal', 'MISS'), ('normal', 'HIT'), ('early', 'EARLY-HIT')):
+        headers, body = response(script, case)
+        assert headers['X-Orchard-Cache'] == state, (state, headers.items(), body[:500])
+        assert body.count(b'<footer>Theme footer</footer>') == 1, state
+        if state == 'MISS':
+            rendered_body = body
+        else:
+            assert body == rendered_body, state
+
+    late_token = late_footer.replace('Theme footer', '<input name="_wpnonce" value="fixture">')
+    late_private_header = """<?php
+    add_action('wp_finalized_template_enhancement_output_buffer', static function () {
+        header('Cache-Control: private, no-store');
+    }, PHP_INT_MAX);
+    ?>"""
+    for callback in (late_token, late_private_header):
+        wp("orchard_page_cache_content_changed();")
+        Path(work, 'template.php').write_text(callback + template)
+        for case in ('normal', 'normal', 'early'):
+            headers, body = response(script, case)
+            assert headers['X-Orchard-Cache'] == 'BYPASS', (case, headers.items())
+            assert headers['Cache-Control'] == 'private, no-store'
+            if callback == late_token:
+                assert headers['X-Orchard-Bypass'] == 'token' and b'name="_wpnonce"' in body
+
     Path(work, 'index.php').write_text(bootstrap.replace('Vary: Accept-Encoding', 'Vary: Accept-encoding'))
     Path(work, 'template.php').write_text(template.replace(
         '<img', '<?php for ($i = 0; $i < 600; ++$i) { get_post_meta(1, "fixture_field_$i", true); } ?><img'))
