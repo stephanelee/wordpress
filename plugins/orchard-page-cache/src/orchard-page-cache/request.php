@@ -3,7 +3,7 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/metadata.php';
 
-const ORCHARD_CACHE_RELEASE = '1.2.23';
+const ORCHARD_CACHE_RELEASE = '1.2.24';
 
 const ORCHARD_CAMPAIGN_NAMES = array(
 	'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
