@@ -1,6 +1,10 @@
 <?php
 namespace Orchard\ObjectCache;
 
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
 final class Orchard_Object_Cache {
 	private const ZERO_EXPIRY_RETENTION_SECONDS = 604800;
 	public $cache_hits   = 0;
@@ -439,11 +443,16 @@ final class Orchard_Object_Cache {
 				if ( $persistent ) {
 					try {
 						$encoded = $this->encode( $entry, $scope, $key );
+					} catch ( Orchard_Object_Store_Failure $e ) {
+						$persistent = false;
+						$encoded    = null;
 					} catch ( \Throwable $e ) {
 						continue;
 					}
-					$args[] = $key;
-					$args[] = $encoded;
+					if ( null !== $encoded ) {
+						$args[] = $key;
+						$args[] = $encoded;
+					}
 				}
 				$entries[ $key ] = $entry;
 			}
@@ -506,13 +515,20 @@ final class Orchard_Object_Cache {
 		$until = $this->deadline( $expire );
 		$entry = array( \is_object( $data ) ? clone $data : $data, $until );
 		if ( ! isset( $this->volatile[ $group ] ) ) {
-			try {
-				$raw = $this->encode( $entry, $scope, $key );
-			} catch ( \Throwable $error ) {
-				return false;
-			}
-			if ( null === $this->store->run( 'set', $scope, array( $this->redis_expiry( $until ), $key, $raw ) ) ) {
+			if ( '' !== $this->store->error ) {
 				$this->store->mark_unconfirmed();
+			} else {
+				try {
+					$raw = $this->encode( $entry, $scope, $key );
+				} catch ( Orchard_Object_Store_Failure $error ) {
+					$this->store->mark_unconfirmed();
+					$raw = null;
+				} catch ( \Throwable $error ) {
+					return false;
+				}
+				if ( null !== $raw && null === $this->store->run( 'set', $scope, array( $this->redis_expiry( $until ), $key, $raw ) ) ) {
+					$this->store->mark_unconfirmed();
+				}
 			}
 		}
 		unset( $this->ahead[ $scope ][ $key ] );

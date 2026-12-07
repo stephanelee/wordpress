@@ -56,6 +56,9 @@ do {
 	) );
 	foreach ( $orchard_site_ids as $orchard_site_id ) {
 		delete_blog_option( $orchard_site_id, 'orchard_object_cache_analytics' );
+		switch_to_blog( $orchard_site_id );
+		wp_clear_scheduled_hook( 'orchard_object_cache_sweep' );
+		restore_current_blog();
 	}
 	$orchard_offset += count( $orchard_site_ids );
 } while ( count( $orchard_site_ids ) === 100 );

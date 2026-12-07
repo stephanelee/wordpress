@@ -332,9 +332,9 @@ if hash then
         -- This new hash was empty on entry. Restricted ACLs can use expiring strings.
         redis.call('UNLINK', group)
     end
-    -- Keep existing values and deadlines where they are. One HLEN decides
-    -- when a modern hash is full; subsequent writes use the new string ID.
-    local full = not legacy and op == 'set' and redis.call('HLEN', group) > 128
+    -- Keep existing values and deadlines where they are. Transition a modern hash
+    -- before it accepts an oversized write or a set/add batch that could push it past 128 fields.
+    local full = not legacy and (not small_batch() or ((op == 'set' or op == 'add') and redis.call('HLEN', group) + (#ARGV - 4) / 2 > 128))
     if legacy or remaining >= 0 or full then
         base_token, string_id = generation, ARGV[3]
         base = remaining ~= -2 and group

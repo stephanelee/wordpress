@@ -18,4 +18,22 @@ if ( ! current_user_can( 'manage_options' ) || orchard_object_cache_can_flush() 
 	Orchard\ObjectCache\Plugin::debug_info( array() ) || ! in_array( 'orchard-object-cache-analytics', array_column( $submenu['options-general.php'], 2 ), true ) ) {
 	throw new RuntimeException( 'Site administrator access does not match the per-site analytics scope.' );
 }
+$subsite = wp_insert_site( array( 'domain' => get_current_site()->domain, 'path' => '/sweep-check/', 'title' => 'Sweep Check', 'user_id' => get_user_by( 'login', 'fixture' )->ID ) );
+if ( is_wp_error( $subsite ) ) {
+	throw new RuntimeException( 'Could not create test subsite: ' . $subsite->get_error_message() );
+}
+try {
+	switch_to_blog( $subsite );
+	try {
+		wp_clear_scheduled_hook( 'orchard_object_cache_sweep' );
+		Orchard\ObjectCache\Plugin::schedule_sweep();
+		if ( wp_next_scheduled( 'orchard_object_cache_sweep' ) ) {
+			throw new RuntimeException( 'Subsites must not schedule redundant installation-wide sweep events.' );
+		}
+	} finally {
+		restore_current_blog();
+	}
+} finally {
+	wp_delete_site( $subsite );
+}
 WP_CLI::success( 'Network administrators can manage Redis and site administrators can manage their own analytics preference.' );
