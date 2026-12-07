@@ -282,7 +282,7 @@ with tempfile.TemporaryDirectory() as work:
     assert headers['X-Orchard-Cache'] == 'BYPASS' and headers['X-Orchard-Bypass'] == 'mobile' and b'<p>mobile</p>' in body, (headers, body[:300])
     # With Cloudflare edge enabled, early-returned non-HTML routes emit Cloudflare-CDN-Cache-Control: no-store.
     Path(work, 'index.php').write_text(bootstrap.replace("'edge' => 0", "'edge' => 1"))
-    headers, _ = response(script, 'normal', '/?feed=rss2')
+    headers, _ = response(script, 'normal', '/feed/')
     assert headers['Cloudflare-CDN-Cache-Control'] == 'no-store', headers
     # Authenticated REST and AJAX requests register shutdown edge purges; unauthenticated AJAX does not.
     assert wp("add_filter('wp_doing_ajax', '__return_true'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); orchard_page_cache_request_purge(); $has = (int) (bool) has_action('shutdown', 'orchard_page_cache_purge_edge'); remove_action('shutdown', 'orchard_page_cache_purge_edge', PHP_INT_MAX); echo $has;") == '0'
