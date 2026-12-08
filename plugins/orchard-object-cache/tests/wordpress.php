@@ -1274,8 +1274,10 @@ if (function_exists('gzcompress') && function_exists('gzuncompress')) {
     }
     $check(false, $budget_reader->get('blob-4', 'budget', true, $budget_found));
     $check(false, $budget_found);
-    // The 5th entry was not discarded from Redis and remains readable by a fresh request.
+    // The 5th entry was not discarded from Redis and remains readable by a fresh request or after flush_runtime().
     $check($chunk, $client($budget_prefix)->get('blob-4', 'budget', true));
+    $check(true, $budget_reader->flush_runtime());
+    $check($chunk, $budget_reader->get('blob-4', 'budget', true));
     $budget_writer->flush_group('budget');
 }
 
@@ -1316,7 +1318,7 @@ $check(0, $unsigned_deadline);
 $check('ok', $b->get('unsigned-zero', 'unsigned-zero', true));
 $a->flush_group('unsigned-zero');
 
-// Non-string credentials and invalid connection parameter types fail cleanly.
+// Non-string credentials and invalid connection parameter types fail cleanly, while numeric string timeout is accepted.
 foreach ([
     ['password' => false],
     ['username' => false],
@@ -1324,11 +1326,18 @@ foreach ([
     ['database' => 'invalid'],
     ['port' => false],
     ['timeout' => NAN],
+    ['timeout' => 'invalid'],
+    ['timeout' => '0'],
 ] as $bad_setting) {
     $bad_store = new Store($bad_setting + $config, $prefix . '-bad-settings');
     $check(false, (new Cache($bad_store, true, 1))->get('k', 'bad-settings', true));
     $check('Invalid Redis connection settings.', $bad_store->error);
 }
+$string_timeout_store = new Store(['timeout' => '1.5'] + $config, $prefix . '-string-timeout');
+$string_timeout_cache = new Cache($string_timeout_store, true, 1);
+$check(true, $string_timeout_cache->set('k', 'ok', 'string-timeout', 60));
+$check('', $string_timeout_store->error);
+$string_timeout_cache->flush_group('string-timeout');
 
 // Consecutive recovery full scans coalesce onto an unstarted pending full-scan sweep job.
 $coalesce_prefix = $prefix . '-coalesce-recovery';
