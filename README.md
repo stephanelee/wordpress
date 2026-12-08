@@ -36,7 +36,7 @@ Requires WordPress 6.9+, PHP 8.0+, PhpRedis 5.3+, and a standalone Redis 6.0+ se
 
 Pull requests to `main` and pushes to `main` run the **Orchard plugin checks** workflow. The **Orchard CI** check passes when all jobs succeed.
 
-The workflow tests both plugins on disposable WordPress 7.1.5 sites with MariaDB and PHP 8.3 and 8.6. On WordPress 6.9 it tests Orchard Page Cache with PHP 7.4 and Orchard Object Cache with PHP 8.0. The PHP 8.3 jobs also run the official WordPress Plugin Check directory checks. The Object Cache suite uses dedicated Redis 6.2 and 7.4 servers to test failure and recovery. The Page Cache suite uses PHP CGI for delivery tests and simulates Cloudflare responses.
+The workflow tests both plugins on disposable WordPress 7.2 sites with MariaDB and PHP 8.3 and 8.6. On WordPress 6.9 it tests Orchard Page Cache with PHP 7.4 and Orchard Object Cache with PHP 8.0. The PHP 8.3 jobs also run the official WordPress Plugin Check directory checks. The Object Cache suite uses dedicated Redis 6.2 and 7.4 servers to test failure and recovery. The Page Cache suite uses PHP CGI for delivery tests and simulates Cloudflare responses.
 
 Run `composer install` and `composer lint` from the repository root to use the same WordPress coding rules locally. To run the standalone Lua checks, run `lua5.1 tests/lua.lua` from `plugins/orchard-object-cache`.
 
