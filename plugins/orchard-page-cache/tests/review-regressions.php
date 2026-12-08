@@ -1167,4 +1167,39 @@ try {
 	update_option( 'orchard_page_cache_edge_done', $real_done, false );
 }
 
+$neighbor_post = static function ( $date ) {
+	$id = wp_insert_post( array( 'post_title' => wp_generate_uuid4(), 'post_status' => 'publish', 'post_date' => $date ), true );
+	orchard_test_expect( is_int( $id ) && $id > 0, 'Could not create a dated post' );
+	return $id;
+};
+$earlier_neighbor = $neighbor_post( '2001-01-01 10:00:00' );
+$later_neighbor = $neighbor_post( '2001-01-03 10:00:00' );
+$between = $neighbor_post( '2001-01-02 10:00:00' );
+$between_urls = orchard_page_cache_post_urls( $between );
+foreach ( array( $earlier_neighbor, $later_neighbor ) as $neighbor ) {
+	orchard_test_expect( in_array( get_permalink( $neighbor ), $between_urls, true ), 'A post change missed the next or previous post link on its neighbor' );
+}
+$listing_context = new ReflectionProperty( 'Orchard_Page_Delivery', 'context' );
+$listing_names = new ReflectionProperty( 'Orchard_Page_Delivery', 'listings' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$listing_context->setAccessible( true );
+	$listing_names->setAccessible( true );
+}
+$render_listing = static function ( $url, $observe ) use ( $listing_context, $listing_names ) {
+	$listing_context->setValue( null, array( 'url' => $url, 'epoch' => orchard_test_epoch(), 'rev' => orchard_page_cache_revision( $url ) ) );
+	$listing_names->setValue( null, array() );
+	$observe();
+	$listing_context->setValue( null, array() );
+};
+$recent_posts_reader = home_url( '/sidebar-recent-posts/' );
+$recent_comments_reader = home_url( '/sidebar-recent-comments/' );
+$render_listing( $recent_posts_reader, static function () { Orchard_Page_Delivery::observe_post_widget( array() ); } );
+$render_listing( $recent_comments_reader, static function () { Orchard_Page_Delivery::observe_comment_widget( array() ); } );
+$posts_revision = orchard_page_cache_revision( $recent_posts_reader );
+$comments_revision = orchard_page_cache_revision( $recent_comments_reader );
+$neighbor_post( '2001-01-04 10:00:00' );
+orchard_test_expect( $posts_revision !== orchard_page_cache_revision( $recent_posts_reader ), 'A new post missed a Recent Posts widget' );
+wp_insert_comment( array( 'comment_post_ID' => $between, 'comment_approved' => 1, 'comment_content' => 'Sidebar fixture' ) );
+orchard_test_expect( $comments_revision !== orchard_page_cache_revision( $recent_comments_reader ), 'A new comment missed a Recent Comments widget' );
+
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

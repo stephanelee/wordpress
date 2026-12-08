@@ -47,6 +47,9 @@ function orchard_page_cache_post_urls( $post, $include_attachments = false ) {
 		$urls[] = get_month_link( $year, $month );
 		$urls[] = get_day_link( $year, $month, $day );
 	}
+	if ( 'attachment' !== $post->post_type && ! is_post_type_hierarchical( $post->post_type ) ) {
+		$urls = array_merge( $urls, orchard_page_cache_adjacent_urls( $post ) );
+	}
 	foreach ( get_object_taxonomies( $post->post_type, 'objects' ) as $taxonomy ) {
 		if ( ! $taxonomy->public ) {
 			continue;
@@ -57,6 +60,20 @@ function orchard_page_cache_post_urls( $post, $include_attachments = false ) {
 		}
 	}
 	return array_values( array_filter( apply_filters( 'orchard_page_cache_related_urls', $urls, $post ), 'is_string' ) );
+}
+
+function orchard_page_cache_adjacent_urls( $post ) {
+	global $wpdb;
+	$urls = array();
+	foreach ( array( '<' => 'DESC', '>' => 'ASC' ) as $direction => $order ) {
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Mirror get_adjacent_post() with fixed comparison and order keywords.
+		$id = (int) $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->posts WHERE post_type = %s AND post_status = 'publish' AND ID <> %d AND post_date $direction %s ORDER BY post_date $order, ID $order LIMIT 1",
+			$post->post_type, $post->ID, $post->post_date ) );
+		if ( $id ) {
+			$urls[] = get_permalink( $id );
+		}
+	}
+	return $urls;
 }
 
 function orchard_page_cache_term_urls( $term ) {
@@ -275,9 +292,13 @@ final class Orchard_Page_Changes {
 		if ( ! $comment ) {
 			return;
 		}
-		$urls = orchard_page_cache_post_urls( $comment->comment_post_ID );
+		self::comment_post_changed( $comment->comment_post_ID );
+	}
+
+	private static function comment_post_changed( $post_id ) {
+		$urls = orchard_page_cache_post_urls( $post_id );
 		if ( $urls ) {
-			orchard_page_cache_invalidate_urls( $urls, $urls );
+			orchard_page_cache_invalidate_urls( $urls, $urls, false, array( ORCHARD_POST_LIST_DEPENDENCY, ORCHARD_COMMENT_LIST_DEPENDENCY ) );
 		}
 	}
 
@@ -291,10 +312,7 @@ final class Orchard_Page_Changes {
 		unset( self::$comment_parents[ $id ] );
 		$comment = get_comment( $id );
 		if ( $comment && $old && $old !== (int) $comment->comment_post_ID ) {
-			$urls = orchard_page_cache_post_urls( $old );
-			if ( $urls ) {
-				orchard_page_cache_invalidate_urls( $urls, $urls );
-			}
+			self::comment_post_changed( $old );
 		}
 		orchard_page_cache_public_comment( $id, $comment );
 	}

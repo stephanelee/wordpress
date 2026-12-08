@@ -24,6 +24,7 @@ final class Orchard_Page_Delivery {
 	private static $page_content_serial;
 	private static $page_sources = array();
 	private static $page_query_dependencies = array();
+	private static $listings = array();
 
 	public static function observe_dependencies() {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
@@ -293,15 +294,35 @@ REGEX;
 		return $posts;
 	}
 
-	public static function observe_post_listing( $pre_render, $block ) {
-		if ( in_array( $block['blockName'] ?? '', array( 'core/query', 'core/latest-posts' ), true ) ) {
+	public static function observe_listing_block( $pre_render, $block ) {
+		$name = $block['blockName'] ?? '';
+		if ( in_array( $name, array( 'core/query', 'core/latest-posts' ), true ) ) {
 			// Register before the query, so an empty listing still depends on posts.
-			self::$dependencies_registered = self::$dependencies_registered && orchard_page_cache_register_dependency(
-				self::$context['epoch'], ORCHARD_POST_LIST_DEPENDENCY, self::$context['url']
-			);
-			remove_filter( 'pre_render_block', array( __CLASS__, 'observe_post_listing' ), 0 );
+			self::register_listing( ORCHARD_POST_LIST_DEPENDENCY );
+		} elseif ( 'core/latest-comments' === $name ) {
+			self::register_listing( ORCHARD_COMMENT_LIST_DEPENDENCY );
 		}
 		return $pre_render;
+	}
+
+	public static function observe_post_widget( $args ) {
+		self::register_listing( ORCHARD_POST_LIST_DEPENDENCY );
+		return $args;
+	}
+
+	public static function observe_comment_widget( $args ) {
+		self::register_listing( ORCHARD_COMMENT_LIST_DEPENDENCY );
+		return $args;
+	}
+
+	private static function register_listing( $dependency ) {
+		if ( isset( self::$listings[ $dependency ] ) ) {
+			return;
+		}
+		self::$listings[ $dependency ] = true;
+		self::$dependencies_registered = self::$dependencies_registered && orchard_page_cache_register_dependency(
+			self::$context['epoch'], $dependency, self::$context['url']
+		);
 	}
 
 	public static function observe_guest_nonce( $uid ) {
@@ -513,7 +534,9 @@ REGEX;
 		}
 		add_filter( 'author_link', array( __CLASS__, 'observe_author_link' ), 0, 2 );
 		add_filter( 'post_link', array( __CLASS__, 'observe_post_link' ), 0, 2 );
-		add_filter( 'pre_render_block', array( __CLASS__, 'observe_post_listing' ), 0, 2 );
+		add_filter( 'pre_render_block', array( __CLASS__, 'observe_listing_block' ), 0, 2 );
+		add_filter( 'widget_posts_args', array( __CLASS__, 'observe_post_widget' ), 0 );
+		add_filter( 'widget_comments_args', array( __CLASS__, 'observe_comment_widget' ), 0 );
 		add_filter( 'get_pages_query_args', array( __CLASS__, 'observe_page_list' ), PHP_INT_MAX );
 		if ( self::$settings['media'] ) {
 			add_action( 'wp_enqueue_scripts', array( __CLASS__, 'enqueue_media' ) );
