@@ -133,6 +133,21 @@ final class Orchard_Page_Changes {
 			$before->post_password !== $post->post_password || ( null !== $old_link && $old_link !== get_permalink( $post ) );
 	}
 
+	private static function adjacent_post_changed( $post, $before, $old_link ) {
+		$was_public = $before && 'publish' === $before->post_status;
+		$is_public  = $post && 'publish' === $post->post_status;
+		if ( ! $was_public && ! $is_public ) {
+			return false;
+		}
+		if ( $was_public !== $is_public ) {
+			return true;
+		}
+		return $before->post_title !== $post->post_title || $before->post_name !== $post->post_name ||
+			$before->post_date !== $post->post_date || $before->post_date_gmt !== $post->post_date_gmt ||
+			$before->post_type !== $post->post_type || $before->post_password !== $post->post_password ||
+			( null !== $old_link && $old_link !== get_permalink( $post ) );
+	}
+
 	private static function page_list_changed( $post, $before, $old_link ) {
 		if ( self::listed_page( $before ) !== self::listed_page( $post ) ) {
 			return true;
@@ -156,6 +171,7 @@ final class Orchard_Page_Changes {
 			'warm' => array_diff( $urls, array( get_permalink( $post ) ) ),
 			'attachments' => $attachments,
 			'listed_page' => self::listed_page( $post ),
+			'published' => $post && 'publish' === $post->post_status,
 			'sitewide' => self::shared_content( $post ) || self::has_page_children( $post ),
 		);
 	}
@@ -207,8 +223,16 @@ final class Orchard_Page_Changes {
 		}
 		$page_list_changed = self::page_list_changed( $post, $before, $old_link );
 		if ( $new || $old || $page_list_changed ) {
-			$comment_listings = self::comment_listing_changed( $post, $before, $old_link ) ? array( ORCHARD_POST_LIST_DEPENDENCY, ORCHARD_COMMENT_LIST_DEPENDENCY ) : null;
-			$dependencies = $public_page ? array_merge( $comment_listings ?? array( ORCHARD_POST_LIST_DEPENDENCY ), array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) ) : $comment_listings;
+			$dependencies = array( ORCHARD_POST_LIST_DEPENDENCY );
+			if ( self::comment_listing_changed( $post, $before, $old_link ) ) {
+				$dependencies[] = ORCHARD_COMMENT_LIST_DEPENDENCY;
+			}
+			if ( self::adjacent_post_changed( $post, $before, $old_link ) ) {
+				$dependencies[] = ORCHARD_ADJACENT_POST_DEPENDENCY;
+			}
+			if ( $public_page ) {
+				$dependencies = array_merge( $dependencies, array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) );
+			}
 			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new, $page_list_changed, $dependencies );
 		}
 	}
@@ -237,7 +261,13 @@ final class Orchard_Page_Changes {
 		}
 		$new = orchard_page_cache_attachment_urls( $change['attachments'] );
 		if ( $change['old'] || $new || $change['listed_page'] ) {
-			$dependencies = $change['listed_page'] ? array_merge( array( ORCHARD_POST_LIST_DEPENDENCY ), array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) ) : null;
+			$dependencies = array( ORCHARD_POST_LIST_DEPENDENCY );
+			if ( ! empty( $change['published'] ) ) {
+				$dependencies[] = ORCHARD_ADJACENT_POST_DEPENDENCY;
+			}
+			if ( $change['listed_page'] ) {
+				$dependencies = array_merge( $dependencies, array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) );
+			}
 			orchard_page_cache_invalidate_urls( array_merge( $change['old'], $new ), array_merge( $change['warm'], $new ), $change['listed_page'], $dependencies );
 		}
 	}
@@ -249,6 +279,17 @@ final class Orchard_Page_Changes {
 	public static function changing_terms( $id, $tt_ids, $taxonomy ) {
 		if ( ! isset( self::$before_terms[ $taxonomy ][ $id ] ) && is_object_in_taxonomy( get_post_type( $id ), $taxonomy ) ) {
 			self::$before_terms[ $taxonomy ][ $id ] = array( 'urls' => orchard_page_cache_post_urls( $id, true ), 'permalink' => get_permalink( $id ) );
+		}
+	}
+
+	public static function removing_terms( $id, $tt_ids, $taxonomy ) {
+		if ( isset( self::$before_terms[ $taxonomy ][ $id ] ) || ! is_object_in_taxonomy( get_post_type( $id ), $taxonomy ) ) {
+			return;
+		}
+		// WordPress fires the deletion hooks even when none of these relationships exist.
+		$assigned = wp_get_object_terms( $id, $taxonomy, array( 'fields' => 'tt_ids' ) );
+		if ( is_wp_error( $assigned ) || array_intersect( $tt_ids, $assigned ) ) {
+			self::changing_terms( $id, $tt_ids, $taxonomy );
 		}
 	}
 
@@ -268,7 +309,15 @@ final class Orchard_Page_Changes {
 		foreach ( $old_tt_ids as $tt_id ) {
 			$old = array_merge( $old, orchard_page_cache_term_urls( get_term_by( 'term_taxonomy_id', $tt_id, $taxonomy ) ) );
 		}
-		orchard_page_cache_invalidate_urls( array_merge( $new, $old ), $new, false, self::comment_link_moved( $id, $before ) ? array( ORCHARD_POST_LIST_DEPENDENCY, ORCHARD_COMMENT_LIST_DEPENDENCY ) : null );
+		$dependencies = array( ORCHARD_POST_LIST_DEPENDENCY );
+		$post = get_post( $id );
+		if ( $before && $post && 'publish' === $post->post_status ) {
+			$dependencies[] = ORCHARD_ADJACENT_POST_DEPENDENCY;
+		}
+		if ( self::comment_link_moved( $id, $before ) ) {
+			$dependencies[] = ORCHARD_COMMENT_LIST_DEPENDENCY;
+		}
+		orchard_page_cache_invalidate_urls( array_merge( $new, $old ), $new, false, $dependencies );
 	}
 
 	private static function comment_link_moved( $id, $before ) {
@@ -486,7 +535,14 @@ function orchard_page_cache_author_changed( $id, $old_slug = '', $after = 0 ) {
 			}
 		}
 	}
-	orchard_page_cache_invalidate_urls( array_unique( $urls ), array(), false, 0 === $after ? array( 'author/' . $id, ORCHARD_POST_LIST_DEPENDENCY ) : array() );
+	$dependencies = array();
+	if ( 0 === $after ) {
+		$dependencies = array( 'author/' . $id, ORCHARD_POST_LIST_DEPENDENCY );
+		if ( '' !== (string) $old_slug ) {
+			$dependencies[] = ORCHARD_ADJACENT_POST_DEPENDENCY;
+		}
+	}
+	orchard_page_cache_invalidate_urls( array_unique( $urls ), array(), false, $dependencies );
 	if ( count( $posts ) === 50 ) {
 		$args = array( (int) $id, (string) $old_slug, max( $posts ) );
 		if ( ! wp_next_scheduled( 'orchard_page_cache_author_batch', $args ) ) {
@@ -536,7 +592,7 @@ function orchard_page_cache_register_changes() {
 	}, 10, 2 );
 	add_action( 'set_object_terms', array( 'Orchard_Page_Changes', 'relationships' ), 10, 6 );
 	add_action( 'add_term_relationship', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
-	add_action( 'delete_term_relationships', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
+	add_action( 'delete_term_relationships', array( 'Orchard_Page_Changes', 'removing_terms' ), 10, 3 );
 	add_action( 'deleted_term_relationships', array( 'Orchard_Page_Changes', 'changed_terms' ), 10, 3 );
 	add_action( 'created_term', 'orchard_page_cache_term_created', 10, 3 );
 	add_action( 'edited_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );

@@ -306,7 +306,7 @@ REGEX;
 	}
 
 	public static function observe_adjacent_post( $excluded_terms ) {
-		self::register_listing( ORCHARD_POST_LIST_DEPENDENCY );
+		self::register_listing( ORCHARD_ADJACENT_POST_DEPENDENCY );
 		return $excluded_terms;
 	}
 

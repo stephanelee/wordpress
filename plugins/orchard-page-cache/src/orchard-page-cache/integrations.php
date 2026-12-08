@@ -217,6 +217,17 @@ function orchard_page_cache_cf( $method, $path, $data = null ) {
 	return $reply['result'] ?? array();
 }
 
+function orchard_page_cache_edge_protected_path( $path ) {
+	$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
+	$segments  = array_filter( explode( '/', strtolower( (string) $path ) ), 'strlen' );
+	foreach ( $segments as $segment ) {
+		if ( in_array( $segment, $protected, true ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
 function orchard_page_cache_rule_specs( $config ) {
 	$site = wp_parse_url( home_url( '/' ) );
 	$root = trailingslashit( $site['path'] ?? '/' );
@@ -233,14 +244,49 @@ function orchard_page_cache_rule_specs( $config ) {
 		'http.request.uri.path==raw.http.request.uri.path',
 		'!(http.request.uri.path contains "."||http.request.uri.path contains "%"||http.request.uri.path contains "//")',
 	);
-	if ( ! empty( $config['all_public_routes'] ) ) {
+	$all_routes = ! empty( $config['all_public_routes'] );
+	if ( $all_routes ) {
 		if ( '/' !== $root ) {
 			$conditions[] = 'starts_with(http.request.uri.path,' . wp_json_encode( $root, JSON_UNESCAPED_SLASHES ) . ')';
 		}
+		// Contact pages skip the edge even when the origin caches them.
+		$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
+		$excluded = orchard_page_cache_lines( $config['exclusions'] );
+		$private = array();
+		$exact = array();
+		$exclude_all = false;
+		foreach ( array_unique( array_map( 'strtolower', $excluded ) ) as $prefix ) {
+			if ( '/' === $prefix ) {
+				$private = array( 'starts_with(lower(http.request.uri.path),"/")' );
+				$exact = array();
+				$exclude_all = true;
+				break;
+			}
+			if ( orchard_page_cache_edge_protected_path( $prefix ) ) {
+				continue;
+			}
+			$base = rtrim( $prefix, '/' );
+			$exact[ $base ] = wp_json_encode( $base, JSON_UNESCAPED_SLASHES );
+			if ( false === strpbrk( $base, '*\\' ) ) {
+				$private[ $base . '/' ] = 'http.request.uri.path wildcard ' . wp_json_encode( $base . '/*', JSON_UNESCAPED_SLASHES );
+			} else {
+				$private[ $base . '/' ] = 'starts_with(lower(http.request.uri.path),' . wp_json_encode( $base . '/', JSON_UNESCAPED_SLASHES ) . ')';
+			}
+		}
+		if ( ! $exclude_all ) {
+			foreach ( array_unique( array_map( 'strtolower', $protected ) ) as $segment ) {
+				$private[ 'mid:/' . $segment . '/' ] = 'http.request.uri.path wildcard ' . wp_json_encode( '*/' . $segment . '/*', JSON_UNESCAPED_SLASHES );
+				$private[ 'end:/' . $segment ] = 'http.request.uri.path wildcard ' . wp_json_encode( '*/' . $segment, JSON_UNESCAPED_SLASHES );
+			}
+		}
+		if ( $exact ) {
+			array_unshift( $private, 'lower(http.request.uri.path) in {' . implode( ' ', $exact ) . '}' );
+		}
+		$conditions[] = '!(' . implode( '||', $private ) . ')';
 	} else {
 		$paths = array();
 		foreach ( orchard_page_cache_lines( $config['edge_paths'] ) as $path ) {
-			if ( strpos( $path, $root ) === 0 && orchard_page_cache_public_path( $path, $config['exclusions'] ) ) {
+			if ( strpos( $path, $root ) === 0 && orchard_page_cache_public_path( $path, $config['exclusions'] ) && ! orchard_page_cache_edge_protected_path( $path ) ) {
 				$paths[] = wp_json_encode( $path, JSON_UNESCAPED_SLASHES );
 			}
 		}
@@ -249,39 +295,6 @@ function orchard_page_cache_rule_specs( $config ) {
 		}
 		$conditions[] = 'http.request.uri.path in {' . implode( ' ', $paths ) . '}';
 	}
-	// Contact pages skip the edge even when the origin caches them.
-	$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
-	$excluded = orchard_page_cache_lines( $config['exclusions'] );
-	$private = array();
-	$exact = array();
-	$exclude_all = false;
-	foreach ( array_unique( array_map( 'strtolower', $excluded ) ) as $prefix ) {
-		if ( '/' === $prefix ) {
-			$private = array( 'starts_with(lower(http.request.uri.path),"/")' );
-			$exact = array();
-			$exclude_all = true;
-			break;
-		}
-		$base = rtrim( $prefix, '/' );
-		$exact[ $base ] = wp_json_encode( $base, JSON_UNESCAPED_SLASHES );
-		if ( false === strpbrk( $base, '*\\' ) ) {
-			$private[ $base . '/' ] = 'http.request.uri.path wildcard ' . wp_json_encode( $base . '/*', JSON_UNESCAPED_SLASHES );
-		} else {
-			$private[ $base . '/' ] = 'starts_with(lower(http.request.uri.path),' . wp_json_encode( $base . '/', JSON_UNESCAPED_SLASHES ) . ')';
-		}
-	}
-	if ( ! $exclude_all ) {
-		foreach ( array_unique( array_map( 'strtolower', $protected ) ) as $segment ) {
-			$base = rtrim( $root . $segment, '/' );
-			unset( $exact[ $base ], $private[ $base . '/' ] );
-			$private[ 'mid:/' . $segment . '/' ] = 'http.request.uri.path wildcard ' . wp_json_encode( '*/' . $segment . '/*', JSON_UNESCAPED_SLASHES );
-			$private[ 'end:/' . $segment ] = 'http.request.uri.path wildcard ' . wp_json_encode( '*/' . $segment, JSON_UNESCAPED_SLASHES );
-		}
-	}
-	if ( $exact ) {
-		array_unshift( $private, 'lower(http.request.uri.path) in {' . implode( ' ', $exact ) . '}' );
-	}
-	$conditions[] = '!(' . implode( '||', $private ) . ')';
 	$private_headers = '"cookie" "authorization" "proxy-authorization" "x-forwarded-authorization" "x-forwarded-host" "x-forwarded-user" ' .
 		'"x-remote-user" "cf-access-jwt-assertion" "cf-access-authenticated-user-email" "x-api-key" "x-auth-token" "x-wp-nonce" ' .
 		'"range" "if-range" "if-match" "if-none-match" "if-modified-since" "if-unmodified-since" "x-requested-with" "origin" ' .
@@ -322,7 +335,7 @@ function orchard_page_cache_sync_rules( $enable = null ) {
 	$specs = $enable ? orchard_page_cache_rule_specs( $config ) : array();
 	foreach ( $specs as $spec ) {
 		if ( strlen( $spec['expression'] ) > 4096 ) {
-			return orchard_page_cache_rule_status( 'The configured paths exceed the Cloudflare expression size limit.' );
+			return orchard_page_cache_rule_status( sprintf( 'The configured paths exceed the Cloudflare expression size limit (%d / 4096 bytes).', strlen( $spec['expression'] ) ) );
 		}
 	}
 	$cache = orchard_page_cache_sync_phase( $ref, $specs, false );
