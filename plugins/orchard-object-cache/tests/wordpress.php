@@ -1044,7 +1044,11 @@ $recorded = static function () use ($wpdb, $unconfirmed_add_marker) {
 };
 $check(false, $unreachable->add('lock', 1, 'unconfirmed'));
 $check(false, $recorded());
-$check(false, $unreachable->add('lock', 1, 'unconfirmed'));
+$check(1, $unreachable->get('lock', 'unconfirmed'));
+$check(false, $unreachable->add('lock', 2, 'unconfirmed'));
+$check(1, $unreachable->get('lock', 'unconfirmed'));
+$check(['alloptions'=>false], $unreachable->add_multiple(['alloptions'=>['siteurl'=>'https://example.test']], 'unconfirmed'));
+$check(['siteurl'=>'https://example.test'], $unreachable->get('alloptions', 'unconfirmed'));
 $check(false, $unreachable->incr('counter', 1, 'unconfirmed'));
 $check(false, $recorded());
 $fail_on = static function (string $op) use ($config, $unconfirmed_add_prefix) {
@@ -1069,6 +1073,29 @@ $fail_on = static function (string $op) use ($config, $unconfirmed_add_prefix) {
 $check(false, $fail_on('add')->add('lock', 1, 'unconfirmed'));
 $check(true, $recorded());
 $delete_markers($unconfirmed_add_marker);
+$expired_ahead = $fail_on('add');
+$client($unconfirmed_add_prefix)->set_multiple(['first'=>1, 'second'=>2, 'expiring'=>3], 'prefetched-expiry', 1);
+$expired_ahead->get('first', 'prefetched-expiry');
+$expired_ahead->get('second', 'prefetched-expiry');
+usleep(1100000);
+$check(false, $expired_ahead->add('expiring', 30, 'prefetched-expiry'));
+$check(30, $expired_ahead->get('expiring', 'prefetched-expiry'));
+$delete_markers($unconfirmed_add_marker);
+if (function_exists('gzcompress') && function_exists('gzuncompress')) {
+    $compressing_writer = $client($unconfirmed_add_prefix);
+    \Closure::bind(function () { $this->compress = true; }, $compressing_writer, $compressing_writer)();
+    $large_value = str_repeat('A', 1048576);
+    $compressing_writer->set_multiple(['first'=>1, 'second'=>2, 'large'=>$large_value], 'prefetched-live', 60);
+    $repeated_adds = $fail_on('add');
+    $repeated_adds->get('first', 'prefetched-live');
+    $repeated_adds->get('second', 'prefetched-live');
+    for ($i = 0; $i < 40; ++$i) {
+        $check(false, $repeated_adds->add('large', $i, 'prefetched-live'));
+    }
+    $check($large_value, $repeated_adds->get('large', 'prefetched-live'));
+    $check(true, \Closure::bind(fn() => $this->decompressed_bytes, $repeated_adds, $repeated_adds)() < 2 * strlen($large_value));
+    $delete_markers($unconfirmed_add_marker);
+}
 $client($unconfirmed_add_prefix)->set('counter', 5, 'unconfirmed');
 $check(false, $fail_on('cas')->incr('counter', 1, 'unconfirmed'));
 $check(true, $recorded());
