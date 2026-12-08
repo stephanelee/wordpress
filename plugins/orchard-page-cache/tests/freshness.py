@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1")
@@ -25,6 +26,34 @@ define('ORCHARD_CACHE_DIR', __DIR__);
 require_once getenv('ORCHARD_WP') . '/wp-includes/plugin.php';
 add_filter('pre_http_request', static function () { return new WP_Error('offline'); });
 add_filter('pre_option_home', static function () { return 'https://orchard.invalid'; });
+if (getenv('ORCHARD_TEST_PAGE_EDIT')) {
+    add_filter('pre_option_posts_per_page', static function () { return 1; });
+    add_filter('post_search_columns', static function ($columns, $search) {
+        if ($search === 'paper comet' && getenv('ORCHARD_HOME_READER') === 'rank-search') {
+            return array('post_excerpt');
+        }
+        return $search === 'orchardfixturekeyword' && getenv('ORCHARD_HOME_READER') === 'title-search'
+            ? array('post_title') : $columns;
+    }, 10, 2);
+    add_filter('query_loop_block_query_vars', static function ($args) {
+        if (getenv('ORCHARD_HOME_READER') === 'rank-search') {
+            $args['post_type'] = array('any');
+        } elseif (getenv('ORCHARD_HOME_READER') === 'tax-search') {
+            $args['post_type'] = '';
+            $args['tax_query'] = array(array('taxonomy'=>'fixture_page_topic', 'field'=>'slug', 'terms'=>'feed'));
+        } elseif (getenv('ORCHARD_HOME_READER') === 'date-list') {
+            $args['post__in'] = array((int)getenv('ORCHARD_OTHER_ID'));
+            $args['date_query'] = array(array('column'=>'post_modified_gmt', 'after'=>'2020-01-01'));
+        }
+        return $args;
+    });
+    add_action('init', static function () { register_taxonomy('fixture_page_topic', 'page', array('public'=>true)); });
+}
+add_action('wp', static function () {
+    if (getenv('ORCHARD_HOME_READER') === 'body' && is_home() && !is_paged()) {
+        $GLOBALS['fixture_feed_body'] = get_the_content(null, false, (int)getenv('ORCHARD_OTHER_ID'));
+    }
+});
 add_filter('pre_option_show_on_front', static function () { return 'posts'; });
 add_filter('pre_option_permalink_structure', static function () { return '/%category%/%postname%/'; });
 add_action('init', static function () {
@@ -32,7 +61,7 @@ add_action('init', static function () {
         'has_archive'=>true, 'rewrite'=>array('slug'=>'fixture-bulletins', 'with_front'=>false)));
 });
 add_filter('pre_option_orchard_page_cache_settings', static function () {
-    return array('excluded_campaign_tags' => getenv('ORCHARD_EXCLUDED_TAGS') ?: '', 'early' => 1, 'early_paths' => implode(PHP_EOL, array('/', '/fixture-bulletins/', getenv('ORCHARD_OTHER_PATH'), getenv('ORCHARD_LIST_PATH'))), 'edge' => 0, 'preload' => 0,
+    return array('excluded_campaign_tags' => getenv('ORCHARD_EXCLUDED_TAGS') ?: '', 'early' => 1, 'early_paths' => implode(PHP_EOL, array('/', '/fixture-bulletins/', getenv('ORCHARD_OTHER_PATH'), getenv('ORCHARD_LIST_PATH'))), 'edge' => (int)(getenv('ORCHARD_TEST_PAGE_EDIT') && PHP_SAPI === 'cli'), 'preload' => 0,
         'recent_warm' => 0, 'ttl' => 0, 'media' => 0);
 });
 """
@@ -43,6 +72,41 @@ echo is_user_logged_in() ? '<p>Member view</p>' : '<p>Guest view</p>';
 echo isset($_COOKIE['display_mode']) || isset($_GET['compact']) ? '<p>Compact</p>' : '<p>Default</p>';
 wp_nav_menu(array('menu' => (int) getenv('ORCHARD_MENU'), 'fallback_cb' => false));
 while (have_posts()) { the_post(); echo '<article>' . esc_html(get_the_title()) . '</article>'; }
+if (getenv('ORCHARD_TEST_PAGE_EDIT')) {
+    $feed = (int)getenv('ORCHARD_OTHER_ID');
+    if (is_home() && !is_paged()) {
+        $reader = getenv('ORCHARD_HOME_READER');
+        if ($reader === 'body') {
+            echo $GLOBALS['fixture_feed_body'];
+        } elseif ($reader === 'date') {
+            echo esc_html(get_the_modified_date('Y-m-d H:i:s', $feed));
+        } elseif ($reader === 'time') {
+            echo esc_html(get_the_modified_time('Y-m-d H:i:s', $feed));
+        } elseif ($reader === 'direct') {
+            echo esc_html(get_post_modified_time('Y-m-d H:i:s', false, $feed));
+        } elseif (in_array($reader, array('modified-list', 'title-list', 'keyword-list', 'title-search', 'rank-search', 'tax-search', 'date-list'), true)) {
+            $query = array('postType'=>'page', 'perPage'=>1, 'inherit'=>false, 'order'=>'desc',
+                'orderBy'=>$reader === 'modified-list' ? 'modified' : 'title');
+            if ($reader === 'rank-search') {
+                $query['search'] = 'paper comet';
+                $query['orderBy'] = 'relevance';
+            } elseif (in_array($reader, array('keyword-list', 'title-search', 'tax-search'), true)) {
+                $query['search'] = 'orchardfixturekeyword';
+            }
+            echo do_blocks('<!-- wp:query '.wp_json_encode(array('query'=>$query)).' -->'
+                .'<!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --><!-- /wp:query -->');
+        } else {
+            $link = array('kind'=>'post-type', 'type'=>'page', 'id'=>$feed, 'label'=>'Bound feed link',
+                'url'=>'https://orchard.invalid/unbound-url/',
+                'metadata'=>array('bindings'=>array('url'=>array('source'=>'core/post-data', 'args'=>array('field'=>'link')))));
+            echo do_blocks('<!-- wp:navigation-link '.wp_json_encode($link).' /-->');
+        }
+    }
+    echo '<a href="'.esc_url(get_permalink($feed)).'">Feed</a>';
+    if (is_page($feed) || (is_page((int)getenv('ORCHARD_LIST_ID')) && get_post_field('post_content', get_queried_object_id()) !== 'Removed feed')) {
+        echo getenv('ORCHARD_MODE') === 'early' ? get_the_excerpt($feed) : get_the_content(null, false, $feed);
+    }
+}
 if (is_page((int)getenv('ORCHARD_LIST_ID'))) {
     echo esc_html(implode(', ', get_terms(array('taxonomy'=>'category', 'hide_empty'=>false, 'fields'=>'names'))));
     echo esc_html(get_term_meta((int)get_option('default_category'), 'fixture_color', true));
@@ -110,8 +174,152 @@ def run_mode(work, mode):
         if mode == 'early':
             wp("orchard_page_cache_sync_early(true);")
             assert (site / 'wp-content/advanced-cache.php').is_file()
+        env['ORCHARD_TEST_PAGE_EDIT'] = '1'
         visit('cold', 'MISS', 'Original menu label', 'Original article title', 'Guest view', 'Default')
         visit('warm', hit, 'Original menu label', 'Original article title', 'Guest view', 'Default')
+        archive_page = '/page/2/'
+        queued = "echo wp_json_encode(array_map(static function ($r) { return wp_parse_url(json_decode($r->option_value, true)['url'], PHP_URL_PATH); }, orchard_page_cache_jobs('purge', 500)));"
+        visit('brief archive before feed edit', 'MISS', path=archive_page)
+        visit('feed before edit', 'MISS', path=other_path)
+        visit('reader before edit', 'MISS', path=directory_path)
+        wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+        # Plugins may attach runtime data to one WP_Post snapshot between save callbacks.
+        wp("add_action('wp_after_insert_post', static function ($id, $post, $update, $before) { "
+           "if ($before && $post->post_type === 'page') { $before->fixture_runtime_data = 'loaded'; } "
+           "}, 9, 4); " + f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Fresh feed body'));")
+        targets = set(json.loads(wp(queued)))
+        assert targets == {other_path, directory_path}, (mode, 'feed edit', targets)
+        visit('updated feed', 'MISS', 'Fresh feed body', path=other_path)
+        visit('updated feed reader', 'MISS', 'Fresh feed body', path=directory_path)
+        visit('home with bound link after feed edit', hit, 'Bound feed link', other_path, absent=('unbound-url',))
+        visit('brief archive after feed edit', 'HIT', path=archive_page)
+        wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'Removed feed'));")
+        visit('former reader without embed', 'MISS', path=directory_path, absent=('Fresh feed body',))
+        wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+        wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Second feed update'));")
+        targets = set(json.loads(wp(queued)))
+        assert targets == {other_path}, (mode, 'former reader', targets)
+        visit('former reader after feed edit', hit, path=directory_path, absent=('Second feed update',))
+        wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'<!-- wp:page-list /-->'));")
+        readers = {
+            'body': f"echo get_post_field('post_content', {other}, 'raw');",
+            'date': f"echo get_the_modified_date('Y-m-d H:i:s', {other});",
+            'time': f"echo get_the_modified_time('Y-m-d H:i:s', {other});",
+            'direct': f"echo get_post_modified_time('Y-m-d H:i:s', false, {other});",
+        }
+        for reader, marker in readers.items():
+            env['ORCHARD_HOME_READER'] = reader
+            # Changing the fixture template requires a fresh homepage render.
+            wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+            old_value = wp(marker)
+            visit(f'{reader} reader before edit', 'MISS', old_value)
+            visit(f'warm {reader} reader before edit', hit, old_value)
+            wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+            if reader != 'body':
+                time.sleep(1.1)  # WordPress stores modification times to the second.
+            wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Updated for {reader} reader'));")
+            new_value = wp(marker)
+            assert new_value != old_value and '/' in json.loads(wp(queued)), (mode, reader)
+            visit(f'{reader} reader after edit', 'MISS', new_value, absent=(old_value,))
+            visit(f'warm {reader} reader after edit', hit, new_value, absent=(old_value,))
+        env['ORCHARD_HOME_READER'] = 'modified-list'
+        wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+        time.sleep(1.1)
+        wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'<!-- wp:page-list /-->'));")
+        first_title = wp(f"echo get_the_title({directory});")
+        new_title = wp(f"echo get_the_title({other});")
+        visit('modified page listing', 'MISS', first_title, absent=(new_title,))
+        visit('warm modified page listing', hit, first_title, absent=(new_title,))
+        wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+        time.sleep(1.1)
+        wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Moves into first place'));")
+        assert '/' in json.loads(wp(queued)), (mode, 'modified page listing missing from purge')
+        visit('edited page enters modified listing', 'MISS', new_title, absent=(first_title,))
+        visit('warm reordered listing', hit, new_title, absent=(first_title,))
+
+        env['ORCHARD_HOME_READER'] = 'title-list'
+        wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+        visit('listing ordered by title', 'MISS')
+        wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+        time.sleep(1.1)
+        wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Same title order'));")
+        assert '/' not in json.loads(wp(queued)), (mode, 'title listing queued after body edit')
+        visit('title listing after body edit', hit)
+        # Pin both modification timestamps so only the edited search field can invalidate the listing.
+        def edit_search_field(field, value):
+            wp(f"$page=get_post({other}); "
+               "add_filter('wp_insert_post_data', static function ($data) use ($page) { "
+               "$data['post_modified']=$page->post_modified; $data['post_modified_gmt']=$page->post_modified_gmt; "
+               "return $data; }); "
+               f"wp_update_post(array('ID'=>{other}, '{field}'=>'{value}'));")
+
+        env['ORCHARD_HOME_READER'] = 'keyword-list'
+        wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+        visit('empty keyword listing', 'MISS', absent=(new_title,))
+        visit('warm empty keyword listing', hit, absent=(new_title,))
+        for field in ('post_content', 'post_excerpt'):
+            wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+            edit_search_field(field, 'orchardfixturekeyword')
+            assert '/' in json.loads(wp(queued)), (mode, field, 'keyword entry missing from purge')
+            visit(f'{field} enters keyword listing', 'MISS', new_title)
+            visit(f'warm keyword match in {field}', hit, new_title)
+            wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+            edit_search_field(field, 'No longer matches')
+            assert '/' in json.loads(wp(queued)), (mode, field, 'keyword removal missing from purge')
+            visit(f'{field} leaves keyword listing', 'MISS', absent=(new_title,))
+            visit(f'warm keyword listing after {field} removal', hit, absent=(new_title,))
+
+        env['ORCHARD_HOME_READER'] = 'title-search'
+        wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+        visit('keyword limited to titles', 'MISS', absent=(new_title,))
+        wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+        edit_search_field('post_content', 'orchardfixturekeyword')
+        assert '/' not in json.loads(wp(queued)), (mode, 'title-only search queued on body edit')
+        visit('title-only search after body edit', hit, absent=(new_title,))
+        env['ORCHARD_HOME_READER'] = 'tax-search'
+        wp(f"wp_set_object_terms({other}, 'feed', 'fixture_page_topic');")
+        edit_search_field('post_content', 'Unmatched')
+        wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+        visit('empty implicit page taxonomy search', 'MISS', absent=(new_title,))
+        visit('warm implicit page taxonomy search', hit, absent=(new_title,))
+        edit_search_field('post_content', 'orchardfixturekeyword')
+        visit('page enters implicit taxonomy search', 'MISS', new_title)
+
+        env['ORCHARD_HOME_READER'] = 'rank-search'
+        for page, year in ((other, 2019), (directory, 2021)):
+            wp(f"wp_update_post(array('ID'=>{page}, 'post_date'=>'{year}-01-01 00:00:00', "
+               "'post_excerpt'=>'paper with comet'));")
+        wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+        visit('excerpt matches ordered by relevance', 'MISS', first_title, absent=(new_title,))
+        visit('warm relevance listing', hit, first_title, absent=(new_title,))
+        edit_search_field('post_content', 'paper comet')
+        visit('body phrase changes top excerpt match', 'MISS', new_title, absent=(first_title,))
+
+        env['ORCHARD_HOME_READER'] = 'date-list'
+        def set_modified_gmt(year):
+            wp(f"add_filter('wp_insert_post_data', static function ($data) {{ "
+               f"$data['post_modified_gmt']='{year}-01-01 00:00:00'; return $data; }}); "
+               f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Edited in {year}'));")
+        set_modified_gmt(2019)
+        wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+        visit('outside modified date range', 'MISS', absent=(new_title,))
+        visit('warm modified date range', hit, absent=(new_title,))
+        set_modified_gmt(2021)
+        visit('page enters modified date range', 'MISS', new_title)
+        set_modified_gmt(2019)
+        visit('page leaves modified date range', 'MISS', absent=(new_title,))
+
+        del env['ORCHARD_HOME_READER']
+        new_brief = int(wp("echo wp_insert_post(array('post_status'=>'publish','post_title'=>'New public brief'));"))
+        try:
+            targets = set(json.loads(wp(queued)))
+            assert {'/', archive_page} <= targets, (mode, 'post publication', targets)
+            visit('home after brief publication', 'MISS', 'New public brief')
+            visit('archive after brief publication', 'MISS', path=archive_page)
+        finally:
+            wp(f"wp_delete_post({new_brief}, true);")
+            del env['ORCHARD_TEST_PAGE_EDIT']
+        visit('home after removing new brief', 'MISS', 'Original article title')
         visit('preference', 'BYPASS', 'Guest view', 'Compact', cookie='display_mode=compact', absent=('Default</p>',))
         visit('signed in', 'BYPASS', 'Member view', cookie=cookie, absent=('Guest view',))
         visit('campaign', hit, 'Guest view', 'Default', path='/?utm_source=fixture')

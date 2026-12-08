@@ -5,7 +5,7 @@ mode=${1:-fresh}
 db_prefix=wp_
 if [[ $mode == upgrade ]]; then db_prefix=orchard_upgrade_; fi
 site=$(mktemp -d "${RUNNER_TEMP:?}/orchard-wordpress.XXXXXXXX")
-wp core download --version="${WP_VERSION:-7.1.5}" --path="$site"
+wp core download --version="${WP_VERSION:-7.2}" --path="$site"
 wp config create --path="$site" --dbname=wordpress --dbprefix="$db_prefix" --dbuser=orchard --dbpass=disposable \
     --dbhost="127.0.0.1:${DB_PORT:?}" --skip-salts --extra-php <<'PHP'
 define( 'DISABLE_WP_CRON', true );

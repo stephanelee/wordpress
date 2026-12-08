@@ -190,9 +190,14 @@ foreach ( $boundary_specs as $role => $spec ) {
 // A confirmed full purge must drop all >30 covered URL purges, and an empty/malformed batch must not POST files:[].
 global $wpdb;
 $purge_calls = array();
-$purge_http = static function ( $pre, $args, $url ) use ( &$purge_calls ) {
+$fail_dns = false;
+$purge_http = static function ( $pre, $args, $url ) use ( &$purge_calls, &$fail_dns ) {
 	if ( false !== strpos( $url, '/purge_cache' ) ) {
 		$purge_calls[] = json_decode( $args['body'] ?? '', true );
+		if ( $fail_dns ) {
+			$fail_dns = false;
+			return new WP_Error( 'http_request_failed', 'cURL error 28: Resolving timed out' );
+		}
 		return array( 'response' => array( 'code' => 200 ), 'body' => wp_json_encode( array( 'success' => true, 'result' => array() ) ) );
 	}
 	return $pre;
@@ -209,6 +214,15 @@ try {
 	orchard_page_cache_purge_edge();
 	campaign_check( 1 === count( $purge_calls ) && ! empty( $purge_calls[0]['purge_everything'] ), 'Full purge did not send purge_everything' );
 	campaign_check( 0 === orchard_page_cache_job_count( 'purge' ), 'Full purge left covered URL purges behind' );
+
+	$purge_calls = array();
+	$fail_dns = true;
+	$url = home_url( '/newsfeed/' );
+	orchard_page_cache_queue( 'purge', $url );
+	orchard_page_cache_purge_edge();
+	$expected = array( 'files' => array( $url ) );
+	campaign_check( array( $expected, $expected ) === $purge_calls && 0 === orchard_page_cache_job_count( 'purge' ),
+		'A DNS timeout did not retry and clear the same URL purge' );
 
 	$purge_calls = array();
 	orchard_page_cache_index_set( orchard_page_cache_job_name( 'purge', home_url( '/malformed/' ) ), '{}' );
