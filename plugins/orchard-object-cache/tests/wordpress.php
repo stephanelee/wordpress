@@ -1081,6 +1081,21 @@ usleep(1100000);
 $check(false, $expired_ahead->add('expiring', 30, 'prefetched-expiry'));
 $check(30, $expired_ahead->get('expiring', 'prefetched-expiry'));
 $delete_markers($unconfirmed_add_marker);
+if (function_exists('gzcompress') && function_exists('gzuncompress')) {
+    $compressing_writer = $client($unconfirmed_add_prefix);
+    \Closure::bind(function () { $this->compress = true; }, $compressing_writer, $compressing_writer)();
+    $large_value = str_repeat('A', 1048576);
+    $compressing_writer->set_multiple(['first'=>1, 'second'=>2, 'large'=>$large_value], 'prefetched-live', 60);
+    $repeated_adds = $fail_on('add');
+    $repeated_adds->get('first', 'prefetched-live');
+    $repeated_adds->get('second', 'prefetched-live');
+    for ($i = 0; $i < 40; ++$i) {
+        $check(false, $repeated_adds->add('large', $i, 'prefetched-live'));
+    }
+    $check($large_value, $repeated_adds->get('large', 'prefetched-live'));
+    $check(true, \Closure::bind(fn() => $this->decompressed_bytes, $repeated_adds, $repeated_adds)() < 2 * strlen($large_value));
+    $delete_markers($unconfirmed_add_marker);
+}
 $client($unconfirmed_add_prefix)->set('counter', 5, 'unconfirmed');
 $check(false, $fail_on('cas')->incr('counter', 1, 'unconfirmed'));
 $check(true, $recorded());
