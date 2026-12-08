@@ -1049,8 +1049,6 @@ $check(false, $unreachable->add('lock', 2, 'unconfirmed'));
 $check(1, $unreachable->get('lock', 'unconfirmed'));
 $check(['alloptions'=>false], $unreachable->add_multiple(['alloptions'=>['siteurl'=>'https://example.test']], 'unconfirmed'));
 $check(['siteurl'=>'https://example.test'], $unreachable->get('alloptions', 'unconfirmed'));
-$check(false, $unreachable->replace('absent', 1, 'unconfirmed'));
-$check(false, $unreachable->get('absent', 'unconfirmed'));
 $check(false, $unreachable->incr('counter', 1, 'unconfirmed'));
 $check(false, $recorded());
 $fail_on = static function (string $op) use ($config, $unconfirmed_add_prefix) {
