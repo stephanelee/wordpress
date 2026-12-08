@@ -28,13 +28,11 @@ final class Orchard_Page_Delivery {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
 			// The main query may fetch a page before the template reveals that it uses the body.
 			self::$page_content_serial = (string) get_option( orchard_page_cache_meta_serial_name( 'page_content' ), '' );
-			// Both get_the_content() and get_the_excerpt() check the actual source post, including explicit IDs.
 			add_action( 'orchard_page_cache_read_page_content', array( __CLASS__, 'read_page_content' ) );
-			add_filter( 'post_password_required', array( __CLASS__, 'observe_page_content' ), 0, 2 );
+			add_filter( 'post_password_required', array( __CLASS__, 'observe_content_password_check' ), 0, 2 );
 			add_filter( 'post_content', array( __CLASS__, 'observe_page_content' ), 0, 2 );
 			add_filter( 'post_excerpt', array( __CLASS__, 'observe_page_content' ), 0, 2 );
-			add_filter( 'get_the_modified_date', array( __CLASS__, 'observe_modified_time' ), 0, 3 );
-			add_filter( 'get_the_modified_time', array( __CLASS__, 'observe_modified_time' ), 0, 3 );
+			add_filter( 'get_post_modified_time', array( __CLASS__, 'observe_modified_time' ), 0 );
 			foreach ( array( 'post', 'term', 'comment', 'user' ) as $type ) {
 				add_filter( "get_{$type}_metadata", array( __CLASS__, 'observe_meta' ), 0, 5 );
 			}
@@ -173,14 +171,36 @@ final class Orchard_Page_Delivery {
 		return $url;
 	}
 
+	public static function observe_content_password_check( $required, $post ) {
+		if ( $post instanceof WP_Post && 'page' === $post->post_type && ! isset( self::$page_sources[ $post->ID ] ) ) {
+			// Core also checks passwords when resolving a Navigation Link block's URL.
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Identify the direct caller without inspecting arguments.
+			$frames = debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS, 8 );
+			foreach ( $frames as $i => $frame ) {
+				if ( 'post_password_required' === $frame['function'] ) {
+					if ( in_array( $frames[ $i + 1 ]['function'] ?? '', array( 'get_the_content', 'get_the_excerpt' ), true ) ) {
+						self::read_page_content( $post );
+					}
+					break;
+				}
+			}
+		}
+		return $required;
+	}
+
 	public static function observe_page_content( $value, $source ) {
 		self::read_page_content( $source );
 		return $value;
 	}
 
-	public static function observe_modified_time( $value, $format, $post ) {
-		if ( $post ) {
-			self::read_page_content( $post );
+	public static function observe_modified_time( $value ) {
+		// Core passes the GMT flag to this filter. The source post is available on the getter itself.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Read the source argument from the core getter, including calls made through template tags.
+		foreach ( debug_backtrace( 0, 8 ) as $frame ) {
+			if ( 'get_post_modified_time' === $frame['function'] && ! isset( $frame['class'] ) ) {
+				self::read_page_content( $frame['args'][2] ?? null );
+				break;
+			}
 		}
 		return $value;
 	}

@@ -62,6 +62,13 @@ if (getenv('ORCHARD_TEST_PAGE_EDIT')) {
             echo esc_html(get_the_modified_date('Y-m-d H:i:s', $feed));
         } elseif ($reader === 'time') {
             echo esc_html(get_the_modified_time('Y-m-d H:i:s', $feed));
+        } elseif ($reader === 'direct') {
+            echo esc_html(get_post_modified_time('Y-m-d H:i:s', false, $feed));
+        } else {
+            $link = array('kind'=>'post-type', 'type'=>'page', 'id'=>$feed, 'label'=>'Bound feed link',
+                'url'=>'https://orchard.invalid/unbound-url/',
+                'metadata'=>array('bindings'=>array('url'=>array('source'=>'core/post-data', 'args'=>array('field'=>'link')))));
+            echo do_blocks('<!-- wp:navigation-link '.wp_json_encode($link).' /-->');
         }
     }
     echo '<a href="'.esc_url(get_permalink($feed)).'">Feed</a>';
@@ -153,7 +160,7 @@ def run_mode(work, mode):
         assert targets == {other_path, directory_path}, (mode, 'feed edit', targets)
         visit('updated feed', 'MISS', 'Fresh feed body', path=other_path)
         visit('updated feed reader', 'MISS', 'Fresh feed body', path=directory_path)
-        visit('home after feed edit', hit)
+        visit('home with bound link after feed edit', hit, 'Bound feed link', other_path, absent=('unbound-url',))
         visit('brief archive after feed edit', 'HIT', path=archive_page)
         wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'Removed feed'));")
         visit('former reader without embed', 'MISS', path=directory_path, absent=('Fresh feed body',))
@@ -163,12 +170,16 @@ def run_mode(work, mode):
         assert targets == {other_path}, (mode, 'former reader', targets)
         visit('former reader after feed edit', hit, path=directory_path, absent=('Second feed update',))
         wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'<!-- wp:page-list /-->'));")
-        for reader in ('body', 'date', 'time'):
+        readers = {
+            'body': f"echo get_post_field('post_content', {other}, 'raw');",
+            'date': f"echo get_the_modified_date('Y-m-d H:i:s', {other});",
+            'time': f"echo get_the_modified_time('Y-m-d H:i:s', {other});",
+            'direct': f"echo get_post_modified_time('Y-m-d H:i:s', false, {other});",
+        }
+        for reader, marker in readers.items():
             env['ORCHARD_HOME_READER'] = reader
             # Changing the fixture template requires a fresh homepage render.
             wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
-            marker = (f"echo get_post_field('post_content', {other}, 'raw');" if reader == 'body'
-                      else f"echo get_the_modified_{reader}('Y-m-d H:i:s', {other});")
             old_value = wp(marker)
             visit(f'{reader} reader before edit', 'MISS', old_value)
             visit(f'warm {reader} reader before edit', hit, old_value)
