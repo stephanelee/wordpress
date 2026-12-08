@@ -1235,6 +1235,16 @@ orchard_test_expect( $isolated_nav_rev === orchard_page_cache_revision( get_perm
 wp_update_post( array( 'ID' => $newest_a, 'post_title' => 'Renamed neighbor ' . wp_generate_uuid4() ) );
 orchard_test_expect( $isolated_nav_rev !== orchard_page_cache_revision( get_permalink( $first_tied ) ), 'A neighbor title edit missed adjacent-post navigation' );
 
+$neighbor_revision = orchard_page_cache_revision( get_permalink( $older_a ) );
+wp_set_post_categories( $newest_a, array( $category_b ) );
+orchard_test_expect( $neighbor_revision !== orchard_page_cache_revision( get_permalink( $older_a ) ), 'Moving a post between categories missed same-category navigation' );
+$neighbor_revision = orchard_page_cache_revision( get_permalink( $older_a ) );
+wp_set_post_categories( $newest_a, array( $category_a ), true );
+orchard_test_expect( $neighbor_revision !== orchard_page_cache_revision( get_permalink( $older_a ) ), 'Appending a category missed same-category navigation' );
+$neighbor_revision = orchard_page_cache_revision( get_permalink( $older_a ) );
+wp_set_post_categories( $newest_a, array( $category_a ), true );
+orchard_test_expect( $neighbor_revision === orchard_page_cache_revision( get_permalink( $older_a ) ), 'Appending an existing category invalidated same-category navigation' );
+
 $recent_posts_reader = home_url( '/sidebar-recent-posts/' );
 $recent_comments_reader = home_url( '/sidebar-recent-comments/' );
 $render_listing( $recent_posts_reader, static function () { Orchard_Page_Delivery::observe_post_widget( array() ); } );

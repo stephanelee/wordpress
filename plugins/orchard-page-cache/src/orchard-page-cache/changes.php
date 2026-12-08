@@ -300,7 +300,7 @@ final class Orchard_Page_Changes {
 		}
 		$dependencies = array( ORCHARD_POST_LIST_DEPENDENCY );
 		$post = get_post( $id );
-		if ( $post && 'publish' === $post->post_status ) {
+		if ( $before && $post && 'publish' === $post->post_status ) {
 			$dependencies[] = ORCHARD_ADJACENT_POST_DEPENDENCY;
 		}
 		if ( self::comment_link_moved( $id, $before ) ) {
