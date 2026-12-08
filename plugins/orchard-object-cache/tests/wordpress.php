@@ -1073,6 +1073,14 @@ $fail_on = static function (string $op) use ($config, $unconfirmed_add_prefix) {
 $check(false, $fail_on('add')->add('lock', 1, 'unconfirmed'));
 $check(true, $recorded());
 $delete_markers($unconfirmed_add_marker);
+$expired_ahead = $fail_on('add');
+$client($unconfirmed_add_prefix)->set_multiple(['first'=>1, 'second'=>2, 'expiring'=>3], 'prefetched-expiry', 1);
+$expired_ahead->get('first', 'prefetched-expiry');
+$expired_ahead->get('second', 'prefetched-expiry');
+usleep(1100000);
+$check(false, $expired_ahead->add('expiring', 30, 'prefetched-expiry'));
+$check(30, $expired_ahead->get('expiring', 'prefetched-expiry'));
+$delete_markers($unconfirmed_add_marker);
 $client($unconfirmed_add_prefix)->set('counter', 5, 'unconfirmed');
 $check(false, $fail_on('cas')->incr('counter', 1, 'unconfirmed'));
 $check(true, $recorded());

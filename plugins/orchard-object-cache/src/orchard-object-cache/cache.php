@@ -535,10 +535,23 @@ final class Orchard_Object_Cache {
 
 	private function keep_unconfirmed_additions( string $scope, array $entries ): void {
 		foreach ( $entries as $key => $entry ) {
-			if ( ! $this->present( $scope, $key ) && ! isset( $this->ahead[ $scope ][ $key ] ) ) {
+			if ( ! $this->present( $scope, $key ) && ! $this->usable_ahead( $scope, $key ) ) {
 				$this->local[ $scope ][ $key ] = $entry;
 			}
 		}
+	}
+
+	private function usable_ahead( string $scope, $key ): bool {
+		if ( ! isset( $this->ahead[ $scope ][ $key ] ) ) {
+			return false;
+		}
+		$raw     = $this->ahead[ $scope ][ $key ];
+		$discard = false;
+		if ( null !== $this->decode( \is_array( $raw ) ? $raw[0] : $raw, $scope, $key, $discard ) ) {
+			return true;
+		}
+		unset( $this->ahead[ $scope ][ $key ] );
+		return false;
 	}
 
 	private function one( string $op, $key, $value, $group, $expire ) {
