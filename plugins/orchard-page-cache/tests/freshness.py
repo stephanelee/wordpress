@@ -129,7 +129,10 @@ def run_mode(work, mode):
         visit('feed before edit', 'MISS', path=other_path)
         visit('reader before edit', 'MISS', path=directory_path)
         wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
-        wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Fresh feed body'));")
+        # Plugins may attach runtime data to one WP_Post snapshot between save callbacks.
+        wp("add_action('wp_after_insert_post', static function ($id, $post, $update, $before) { "
+           "if ($before && $post->post_type === 'page') { $before->fixture_runtime_data = 'loaded'; } "
+           "}, 9, 4); " + f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Fresh feed body'));")
         targets = set(json.loads(wp(queued)))
         assert targets == {other_path, directory_path}, (mode, 'feed edit', targets)
         visit('updated feed', 'MISS', 'Fresh feed body', path=other_path)

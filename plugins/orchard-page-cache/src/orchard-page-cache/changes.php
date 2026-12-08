@@ -157,8 +157,14 @@ final class Orchard_Page_Changes {
 			( $old_link !== null && $old_link !== get_permalink( $post ) ) ) {
 			return false;
 		}
-		$body_fields = array_flip( array( 'post_content', 'post_content_filtered', 'post_excerpt', 'post_modified', 'post_modified_gmt' ) );
-		return array_diff_key( get_object_vars( $before ), $body_fields ) === array_diff_key( get_object_vars( $post ), $body_fields );
+		// Save hooks can decorate either snapshot with temporary properties.
+		$ignored = array( 'filter', 'post_content', 'post_content_filtered', 'post_excerpt', 'post_modified', 'post_modified_gmt' );
+		foreach ( array_diff( array_keys( get_class_vars( 'WP_Post' ) ), $ignored ) as $field ) {
+			if ( $before->$field !== $post->$field ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	public static function committed( $id, $post, $before ) {
