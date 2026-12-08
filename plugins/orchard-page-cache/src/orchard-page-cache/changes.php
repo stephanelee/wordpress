@@ -152,11 +152,31 @@ final class Orchard_Page_Changes {
 		);
 	}
 
+	private static function page_body_update( $post, $before, $old_link ) {
+		if ( ! self::listed_page( $post ) || ! self::listed_page( $before ) || $post->post_password !== '' ||
+			( $old_link !== null && $old_link !== get_permalink( $post ) ) ) {
+			return false;
+		}
+		$body_fields = array_flip( array( 'post_content', 'post_content_filtered', 'post_excerpt', 'post_modified', 'post_modified_gmt' ) );
+		return array_diff_key( get_object_vars( $before ), $body_fields ) === array_diff_key( get_object_vars( $post ), $body_fields );
+	}
+
 	public static function committed( $id, $post, $before ) {
-		$new = orchard_page_cache_post_urls( $post, true );
-		$old = self::$before[ $id ]['urls'] ?? ( $before ? orchard_page_cache_post_urls( $before, true ) : array() );
-		$old_link = self::$before[ $id ]['permalink'] ?? null;
+		$previous = self::$before[ $id ] ?? array();
 		unset( self::$before[ $id ] );
+		$old_link = $previous['permalink'] ?? null;
+		if ( self::listed_page( $post ) || self::listed_page( $before ) ) {
+			orchard_page_cache_rotate_meta_serial( 'page_content' );
+		}
+		if ( self::page_body_update( $post, $before, $old_link ) ) {
+			$permalink = array( get_permalink( $post ) );
+			$urls = array_merge( apply_filters( 'orchard_page_cache_related_urls', $permalink, $before ),
+				apply_filters( 'orchard_page_cache_related_urls', $permalink, $post ) );
+			orchard_page_cache_invalidate_urls( $urls, $urls, false, array(), false );
+			return;
+		}
+		$new = orchard_page_cache_post_urls( $post, true );
+		$old = $previous['urls'] ?? ( $before ? orchard_page_cache_post_urls( $before, true ) : array() );
 		if ( self::shared_content( $post ) || self::shared_content( $before ) ||
 			( $before && ( $new || $old ) && self::menu_link_changed( $post, $before, $old_link ) ) ||
 			( $before && ( $before->post_name !== $post->post_name || (int) $before->post_parent !== (int) $post->post_parent ) &&
@@ -181,6 +201,9 @@ final class Orchard_Page_Changes {
 		}
 		$change = self::$deletions[ $id ];
 		unset( self::$deletions[ $id ] );
+		if ( $change['listed_page'] ) {
+			orchard_page_cache_rotate_meta_serial( 'page_content' );
+		}
 		foreach ( $change['attachments'] as $attachment ) {
 			// Core reparents attachments in one SQL update that skips their caches.
 			clean_post_cache( $attachment );

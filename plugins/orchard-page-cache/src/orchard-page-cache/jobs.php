@@ -151,9 +151,23 @@ function orchard_page_cache_register_dependencies( $epoch, $parents, $url ) {
 	return true;
 }
 
-function orchard_page_cache_register_dependency( $epoch, $parent, $url ) {
-	$name = orchard_page_cache_child_prefix( $epoch, $parent ) . hash( 'sha256', $url );
+function orchard_page_cache_register_dependency( $epoch, $parent, $url, $reader_revision = null ) {
 	global $wpdb;
+	$prefix = orchard_page_cache_child_prefix( $epoch, $parent );
+	$suffix = hash( 'sha256', $url );
+	if ( null !== $reader_revision ) {
+		// One row per source and reader. A late render must not replace a newer reader revision.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Register only while the reader revision is still current.
+		return false !== $wpdb->query( $wpdb->prepare(
+			"REPLACE INTO {$wpdb->prefix}orchard_pc_index (option_name,option_value)
+			SELECT %s,%s FROM (SELECT 1 AS seed) AS seed
+			LEFT JOIN {$wpdb->prefix}orchard_pc_index AS revision ON revision.option_name=%s
+			WHERE COALESCE(revision.option_value,'')=%s",
+			$prefix . 'c' . $suffix, wp_json_encode( array( $url, $reader_revision ) ),
+			orchard_page_cache_revision_name( $epoch, $url ), $reader_revision
+		) );
+	}
+	$name = $prefix . $suffix;
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	return false !== $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->prefix}orchard_pc_index (option_name,option_value) VALUES (%s,%s)", $name, $url ) );
 }
@@ -197,9 +211,22 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 	foreach ( $parents as $parent ) {
 		$prefix = orchard_page_cache_child_prefix( $epoch, $parent );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read indexed dependencies by prefix at invalidation time.
-		$children = $wpdb->get_col( $wpdb->prepare( "SELECT option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name LIKE %s",
-			$wpdb->esc_like( $prefix ) . '%' ) );
-		foreach ( $children as $child ) {
+		$children = $wpdb->get_results( $wpdb->prepare(
+			"SELECT child.option_value AS child, revision.option_value AS reader_revision
+			FROM {$wpdb->prefix}orchard_pc_index AS child
+			LEFT JOIN {$wpdb->prefix}orchard_pc_index AS revision ON SUBSTR(child.option_value,1,1)='['
+				AND revision.option_name=CONCAT(%s,SUBSTR(child.option_name,-64))
+			WHERE child.option_name LIKE %s", 'orchard_pc_v2_' . $epoch . '_r_', $wpdb->esc_like( $prefix ) . '%'
+		) );
+		foreach ( $children as $row ) {
+			$child = $row->child;
+			if ( '[' === substr( $child, 0, 1 ) ) {
+				$reader = json_decode( $child, true );
+				if ( ! isset( $reader[0], $reader[1] ) || (string) $row->reader_revision !== $reader[1] ) {
+					continue;
+				}
+				$child = $reader[0];
+			}
 			if ( orchard_page_cache_url( $child ) ) {
 				$all[ $child ] = true;
 			}

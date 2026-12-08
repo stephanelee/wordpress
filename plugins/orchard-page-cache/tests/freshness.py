@@ -25,6 +25,9 @@ define('ORCHARD_CACHE_DIR', __DIR__);
 require_once getenv('ORCHARD_WP') . '/wp-includes/plugin.php';
 add_filter('pre_http_request', static function () { return new WP_Error('offline'); });
 add_filter('pre_option_home', static function () { return 'https://orchard.invalid'; });
+if (getenv('ORCHARD_TEST_PAGE_EDIT')) {
+    add_filter('pre_option_posts_per_page', static function () { return 1; });
+}
 add_filter('pre_option_show_on_front', static function () { return 'posts'; });
 add_filter('pre_option_permalink_structure', static function () { return '/%category%/%postname%/'; });
 add_action('init', static function () {
@@ -32,7 +35,7 @@ add_action('init', static function () {
         'has_archive'=>true, 'rewrite'=>array('slug'=>'fixture-bulletins', 'with_front'=>false)));
 });
 add_filter('pre_option_orchard_page_cache_settings', static function () {
-    return array('excluded_campaign_tags' => getenv('ORCHARD_EXCLUDED_TAGS') ?: '', 'early' => 1, 'early_paths' => implode(PHP_EOL, array('/', '/fixture-bulletins/', getenv('ORCHARD_OTHER_PATH'), getenv('ORCHARD_LIST_PATH'))), 'edge' => 0, 'preload' => 0,
+    return array('excluded_campaign_tags' => getenv('ORCHARD_EXCLUDED_TAGS') ?: '', 'early' => 1, 'early_paths' => implode(PHP_EOL, array('/', '/fixture-bulletins/', getenv('ORCHARD_OTHER_PATH'), getenv('ORCHARD_LIST_PATH'))), 'edge' => (int)(getenv('ORCHARD_TEST_PAGE_EDIT') && PHP_SAPI === 'cli'), 'preload' => 0,
         'recent_warm' => 0, 'ttl' => 0, 'media' => 0);
 });
 """
@@ -43,6 +46,13 @@ echo is_user_logged_in() ? '<p>Member view</p>' : '<p>Guest view</p>';
 echo isset($_COOKIE['display_mode']) || isset($_GET['compact']) ? '<p>Compact</p>' : '<p>Default</p>';
 wp_nav_menu(array('menu' => (int) getenv('ORCHARD_MENU'), 'fallback_cb' => false));
 while (have_posts()) { the_post(); echo '<article>' . esc_html(get_the_title()) . '</article>'; }
+if (getenv('ORCHARD_TEST_PAGE_EDIT')) {
+    $feed = (int)getenv('ORCHARD_OTHER_ID');
+    echo '<a href="'.esc_url(get_permalink($feed)).'">Feed</a>';
+    if (is_page($feed) || (is_page((int)getenv('ORCHARD_LIST_ID')) && get_post_field('post_content', get_queried_object_id()) !== 'Removed feed')) {
+        echo getenv('ORCHARD_MODE') === 'early' ? get_the_excerpt($feed) : get_the_content(null, false, $feed);
+    }
+}
 if (is_page((int)getenv('ORCHARD_LIST_ID'))) {
     echo esc_html(implode(', ', get_terms(array('taxonomy'=>'category', 'hide_empty'=>false, 'fields'=>'names'))));
     echo esc_html(get_term_meta((int)get_option('default_category'), 'fixture_color', true));
@@ -110,8 +120,40 @@ def run_mode(work, mode):
         if mode == 'early':
             wp("orchard_page_cache_sync_early(true);")
             assert (site / 'wp-content/advanced-cache.php').is_file()
+        env['ORCHARD_TEST_PAGE_EDIT'] = '1'
         visit('cold', 'MISS', 'Original menu label', 'Original article title', 'Guest view', 'Default')
         visit('warm', hit, 'Original menu label', 'Original article title', 'Guest view', 'Default')
+        archive_page = '/page/2/'
+        queued = "echo wp_json_encode(array_map(static function ($r) { return wp_parse_url(json_decode($r->option_value, true)['url'], PHP_URL_PATH); }, orchard_page_cache_jobs('purge', 500)));"
+        visit('brief archive before feed edit', 'MISS', path=archive_page)
+        visit('feed before edit', 'MISS', path=other_path)
+        visit('reader before edit', 'MISS', path=directory_path)
+        wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+        wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Fresh feed body'));")
+        targets = set(json.loads(wp(queued)))
+        assert targets == {other_path, directory_path}, (mode, 'feed edit', targets)
+        visit('updated feed', 'MISS', 'Fresh feed body', path=other_path)
+        visit('updated feed reader', 'MISS', 'Fresh feed body', path=directory_path)
+        visit('home after feed edit', hit)
+        visit('brief archive after feed edit', 'HIT', path=archive_page)
+        wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'Removed feed'));")
+        visit('former reader without embed', 'MISS', path=directory_path, absent=('Fresh feed body',))
+        wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+        wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Second feed update'));")
+        targets = set(json.loads(wp(queued)))
+        assert targets == {other_path}, (mode, 'former reader', targets)
+        visit('former reader after feed edit', hit, path=directory_path, absent=('Second feed update',))
+        wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'<!-- wp:page-list /-->'));")
+        new_brief = int(wp("echo wp_insert_post(array('post_status'=>'publish','post_title'=>'New public brief'));"))
+        try:
+            targets = set(json.loads(wp(queued)))
+            assert {'/', archive_page} <= targets, (mode, 'post publication', targets)
+            visit('home after brief publication', 'MISS', 'New public brief')
+            visit('archive after brief publication', 'MISS', path=archive_page)
+        finally:
+            wp(f"wp_delete_post({new_brief}, true);")
+            del env['ORCHARD_TEST_PAGE_EDIT']
+        visit('home after removing new brief', 'MISS', 'Original article title')
         visit('preference', 'BYPASS', 'Guest view', 'Compact', cookie='display_mode=compact', absent=('Default</p>',))
         visit('signed in', 'BYPASS', 'Member view', cookie=cookie, absent=('Guest view',))
         visit('campaign', hit, 'Guest view', 'Default', path='/?utm_source=fixture')

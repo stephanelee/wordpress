@@ -21,9 +21,12 @@ final class Orchard_Page_Delivery {
 	private static $object_keys = array();
 	private static $dependency_limit = false;
 	private static $meta_serials = array();
+	private static $page_content_serial;
 
 	public static function observe_dependencies() {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
+			// The main query may fetch a page before the template reveals that it uses the body.
+			self::$page_content_serial = (string) get_option( orchard_page_cache_meta_serial_name( 'page_content' ), '' );
 			foreach ( array( 'post', 'term', 'comment', 'user' ) as $type ) {
 				add_filter( "get_{$type}_metadata", array( __CLASS__, 'observe_meta' ), 0, 5 );
 			}
@@ -45,7 +48,7 @@ final class Orchard_Page_Delivery {
 		return self::$mobile_dependent || did_filter( 'wp_is_mobile' ) > 0;
 	}
 
-	private static function dependency( $name, $metadata = true ) {
+	private static function dependency( $name, $metadata = true, $reader_revision = null ) {
 		if ( isset( self::$observed[ $name ] ) || ! self::$dependencies_registered ) {
 			return;
 		}
@@ -56,7 +59,7 @@ final class Orchard_Page_Delivery {
 		}
 		self::$observed[ $name ] = $metadata;
 		if ( ! $metadata ) {
-			self::$dependencies_registered = orchard_page_cache_register_dependency( self::$context['epoch'], $name, self::$context['url'] );
+			self::$dependencies_registered = orchard_page_cache_register_dependency( self::$context['epoch'], $name, self::$context['url'], $reader_revision );
 		} else {
 			foreach ( self::metadata_serials( $name ) as $serial_type ) {
 				self::observe_meta_serial( $serial_type );
@@ -160,6 +163,26 @@ final class Orchard_Page_Delivery {
 	public static function observe_post_link( $url, $post ) {
 		self::dependency( 'author/' . $post->post_author, false );
 		return $url;
+	}
+
+	public static function observe_page_content( $value, $source ) {
+		self::read_page_content( $source );
+		return $value;
+	}
+
+	public static function read_page_content( $source ) {
+		static $seen = array();
+		$page = get_post( $source );
+		if ( ! self::$dependencies_registered || ! $page || 'page' !== $page->post_type || 'publish' !== $page->post_status || isset( $seen[ $page->ID ] ) ) {
+			return;
+		}
+		// Permalink filters may themselves read the source content.
+		$seen[ $page->ID ] = true;
+		$url = get_permalink( $page );
+		if ( $url && self::$context['url'] !== $url ) {
+			self::dependency( $url, false, self::$context['rev'] );
+			self::$meta_serials['page_content'] = self::$page_content_serial;
+		}
 	}
 
 	public static function observe_page_list( $args ) {
@@ -388,6 +411,11 @@ final class Orchard_Page_Delivery {
 			self::private_response();
 			return;
 		}
+		// Both get_the_content() and get_the_excerpt() check the actual source post, including explicit IDs.
+		add_action( 'orchard_page_cache_read_page_content', array( __CLASS__, 'read_page_content' ) );
+		add_filter( 'post_password_required', array( __CLASS__, 'observe_page_content' ), 0, 2 );
+		add_filter( 'post_content', array( __CLASS__, 'observe_page_content' ), 0, 2 );
+		add_filter( 'post_excerpt', array( __CLASS__, 'observe_page_content' ), 0, 2 );
 		add_filter( 'author_link', array( __CLASS__, 'observe_author_link' ), 0, 2 );
 		add_filter( 'post_link', array( __CLASS__, 'observe_post_link' ), 0, 2 );
 		add_filter( 'pre_render_block', array( __CLASS__, 'observe_post_listing' ), 0, 2 );
