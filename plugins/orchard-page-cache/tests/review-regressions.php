@@ -1245,6 +1245,13 @@ $neighbor_revision = orchard_page_cache_revision( get_permalink( $older_a ) );
 wp_set_post_categories( $newest_a, array( $category_a ), true );
 orchard_test_expect( $neighbor_revision === orchard_page_cache_revision( get_permalink( $older_a ) ), 'Appending an existing category invalidated same-category navigation' );
 
+$absent_category = $navigation_category( 'Never assigned' );
+$neighbor_revision = orchard_page_cache_revision( get_permalink( $older_a ) );
+orchard_test_expect( false === wp_remove_object_terms( $newest_a, $absent_category, 'category' ), 'Removing an absent category unexpectedly succeeded' );
+orchard_test_expect( $neighbor_revision === orchard_page_cache_revision( get_permalink( $older_a ) ), 'Removing an absent category invalidated same-category navigation' );
+orchard_test_expect( true === wp_remove_object_terms( $newest_a, array( $absent_category, $category_a ), 'category' ), 'Mixed removal missed the assigned category' );
+orchard_test_expect( $neighbor_revision !== orchard_page_cache_revision( get_permalink( $older_a ) ), 'Removing an assigned category missed same-category navigation' );
+
 $recent_posts_reader = home_url( '/sidebar-recent-posts/' );
 $recent_comments_reader = home_url( '/sidebar-recent-comments/' );
 $render_listing( $recent_posts_reader, static function () { Orchard_Page_Delivery::observe_post_widget( array() ); } );

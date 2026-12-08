@@ -282,6 +282,17 @@ final class Orchard_Page_Changes {
 		}
 	}
 
+	public static function removing_terms( $id, $tt_ids, $taxonomy ) {
+		if ( isset( self::$before_terms[ $taxonomy ][ $id ] ) || ! is_object_in_taxonomy( get_post_type( $id ), $taxonomy ) ) {
+			return;
+		}
+		// WordPress fires the deletion hooks even when none of these relationships exist.
+		$assigned = wp_get_object_terms( $id, $taxonomy, array( 'fields' => 'tt_ids' ) );
+		if ( is_wp_error( $assigned ) || array_intersect( $tt_ids, $assigned ) ) {
+			self::changing_terms( $id, $tt_ids, $taxonomy );
+		}
+	}
+
 	public static function changed_terms( $id, $old_tt_ids, $taxonomy ) {
 		$before = self::$before_terms[ $taxonomy ][ $id ] ?? null;
 		unset( self::$before_terms[ $taxonomy ][ $id ] );
@@ -581,7 +592,7 @@ function orchard_page_cache_register_changes() {
 	}, 10, 2 );
 	add_action( 'set_object_terms', array( 'Orchard_Page_Changes', 'relationships' ), 10, 6 );
 	add_action( 'add_term_relationship', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
-	add_action( 'delete_term_relationships', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
+	add_action( 'delete_term_relationships', array( 'Orchard_Page_Changes', 'removing_terms' ), 10, 3 );
 	add_action( 'deleted_term_relationships', array( 'Orchard_Page_Changes', 'changed_terms' ), 10, 3 );
 	add_action( 'created_term', 'orchard_page_cache_term_created', 10, 3 );
 	add_action( 'edited_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
