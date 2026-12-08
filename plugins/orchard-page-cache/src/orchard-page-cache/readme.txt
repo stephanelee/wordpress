@@ -4,7 +4,7 @@ Tags: page cache, performance, cdn
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.27
+Stable tag: 1.2.28
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,6 +49,12 @@ Open the site's private `wp-config.php`. Paste these two lines inside its existi
 In WordPress, open Settings > Orchard Page Cache. Enable **Enable Cloudflare HTML headers and purge on changes**. Select **Manage Orchard Cloudflare cache and campaign rules** only if the token has the rule permissions above. Save the settings. Under Cloudflare CDN, select **Check Cloudflare now**. A `CF-Cache-Status: HIT` confirms that Cloudflare served the public homepage from cache.
 
 == Changelog ==
+
+= 1.2.28 =
+* Refresh cached previous and next post links, Recent Posts widgets, and Recent Comments widgets and blocks when their displayed content or links change.
+* Limit purges after page body edits to affected URLs and skip unrelated purges for Yoast dashboard notifications.
+* Retry Cloudflare purges after DNS or connection failures and allow more time for slow connections.
+* Tested with WordPress 7.2.
 
 = 1.2.27 =
 Adds bundled French (France) translations for settings, Cloudflare checks, cache operations and guest form messages.
