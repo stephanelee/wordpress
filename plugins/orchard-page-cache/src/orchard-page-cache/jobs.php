@@ -133,6 +133,7 @@ function orchard_page_cache_child_prefix( $epoch, $parent ) {
 const ORCHARD_PAGE_LIST_DEPENDENCY = 'core/page-list';
 const ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY = 'core/modified-page-list';
 const ORCHARD_POST_LIST_DEPENDENCY = 'core/post-listing';
+const ORCHARD_COMMENT_LIST_DEPENDENCY = 'core/comment-listing';
 const ORCHARD_PAGE_QUERY_DEPENDENCIES = array(
 	'post_modified'     => ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY,
 	'post_modified_gmt' => 'core/modified-gmt-page-list',
