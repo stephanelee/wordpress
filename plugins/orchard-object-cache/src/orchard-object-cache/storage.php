@@ -266,7 +266,7 @@ final class Orchard_Object_Store {
 			null,
 			0,
 			(float) $c['timeout'],
-			$c['tls'] ? array( 'stream' => $ssl ) : null
+			$c['tls'] ? array( 'stream' => $ssl ) : array()
 		) ) {
 			throw new \RuntimeException( 'Redis connection failed.' ); // fail() reports the connection stage.
 		}
