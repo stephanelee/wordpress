@@ -247,6 +247,25 @@ orchard_page_cache_register_dependency( $list_epoch, 'user/meta-query/', $user_q
 $token_revision = orchard_page_cache_revision( $token_reader );
 $profile_revision = orchard_page_cache_revision( $profile_reader );
 $user_query_revision = orchard_page_cache_revision( $user_query_reader );
+// Yoast writes this per-site dashboard option during authenticated REST request shutdown.
+add_filter( 'option_orchard_page_cache_settings', $enable_edge );
+$profile_job = orchard_page_cache_job_name( 'purge', $profile_reader );
+$old_job = orchard_page_cache_index_get( $profile_job );
+update_user_option( $customer, 'yoast_notifications', array( 'first' ) );
+update_user_option( $customer, 'yoast_notifications', array( 'second' ) );
+delete_user_option( $customer, 'yoast_notifications' );
+orchard_test_expect( orchard_page_cache_revision( $profile_reader ) === $profile_revision &&
+	orchard_page_cache_revision( $user_query_reader ) === $user_query_revision &&
+	orchard_page_cache_index_get( $profile_job ) === $old_job, 'Yoast dashboard notifications purged public author readers' );
+add_filter( 'orchard_page_cache_meta_invalidates', '__return_true' );
+update_user_option( $customer, 'yoast_notifications', array( 'public fixture' ) );
+remove_filter( 'orchard_page_cache_meta_invalidates', '__return_true' );
+orchard_test_expect( orchard_page_cache_revision( $profile_reader ) !== $profile_revision &&
+	orchard_page_cache_index_get( $profile_job ) !== $old_job, 'Explicit notification reader opt-in did not purge' );
+remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
+$profile_revision = orchard_page_cache_revision( $profile_reader );
+$user_query_revision = orchard_page_cache_revision( $user_query_reader );
+$user_serial = get_option( 'orchard_pc_meta_serial_user' );
 update_term_meta( $cat['term_id'], 'product_count_product_cat', 7 );
 update_user_meta( $customer, 'session_tokens', array( wp_generate_uuid4() => array() ) );
 orchard_test_expect( orchard_page_cache_revision( $term_reader ) === $term_revision && orchard_test_epoch() === $list_epoch,

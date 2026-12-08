@@ -324,7 +324,10 @@ function orchard_page_cache_public_meta_object( $type, $id ) {
 }
 
 function orchard_page_cache_object_meta_changed( $type, $id, $key ) {
-	if ( ! apply_filters( 'orchard_page_cache_meta_invalidates', true, $key, $id, $type ) ) {
+	global $wpdb;
+	// Yoast stores dashboard notices in a blog-prefixed user option, including on REST shutdown.
+	$invalidate = 'user' !== $type || $wpdb->get_blog_prefix() . 'yoast_notifications' !== $key;
+	if ( ! apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id, $type ) ) {
 		return;
 	}
 	if ( ! $id ) {
