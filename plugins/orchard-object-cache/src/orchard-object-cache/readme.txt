@@ -2,7 +2,7 @@
 Contributors: orchardp
 Tags: object cache, redis, performance
 Requires at least: 6.9
-Tested up to: 7.1
+Tested up to: 7.2
 Stable tag: 1.3.21
 Requires PHP: 8.0
 License: GPLv3 or later
