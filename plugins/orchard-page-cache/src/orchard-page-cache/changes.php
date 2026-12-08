@@ -268,7 +268,12 @@ final class Orchard_Page_Changes {
 		foreach ( $old_tt_ids as $tt_id ) {
 			$old = array_merge( $old, orchard_page_cache_term_urls( get_term_by( 'term_taxonomy_id', $tt_id, $taxonomy ) ) );
 		}
-		orchard_page_cache_invalidate_urls( array_merge( $new, $old ), $new );
+		orchard_page_cache_invalidate_urls( array_merge( $new, $old ), $new, false, self::comment_link_moved( $id, $before ) ? array( ORCHARD_POST_LIST_DEPENDENCY, ORCHARD_COMMENT_LIST_DEPENDENCY ) : null );
+	}
+
+	private static function comment_link_moved( $id, $before ) {
+		$post = get_post( $id );
+		return $before && $post && 'publish' === $post->post_status && (int) $post->comment_count > 0 && $before['permalink'] !== get_permalink( $post );
 	}
 
 	public static function term_changed( $id, $tt_id, $taxonomy ) {

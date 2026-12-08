@@ -1253,6 +1253,18 @@ foreach ( $parent_edits as $edit => $fields ) {
 	wp_update_post( array( 'ID' => $commented_post ) + $fields );
 	orchard_test_expect( $comments_revision !== orchard_page_cache_revision( $recent_comments_reader ), 'Changing the ' . $edit . ' of a commented post missed a Recent Comments widget' );
 }
+$previous_structure = get_option( 'permalink_structure' );
+$GLOBALS['wp_rewrite']->set_permalink_structure( '/%category%/%postname%/' );
+try {
+	$render_listing( $recent_comments_reader, static function () { Orchard_Page_Delivery::observe_comment_widget( array() ); } );
+	$comments_revision = orchard_page_cache_revision( $recent_comments_reader );
+	$category_link = get_permalink( $commented_post );
+	wp_set_post_categories( $commented_post, array( $category_a ) );
+	orchard_test_expect( $category_link !== get_permalink( $commented_post ), 'Moving the post to another category kept its permalink' );
+	orchard_test_expect( $comments_revision !== orchard_page_cache_revision( $recent_comments_reader ), 'Moving a commented post to another category missed a Recent Comments widget' );
+} finally {
+	$GLOBALS['wp_rewrite']->set_permalink_structure( $previous_structure );
+}
 $render_listing( $recent_comments_reader, static function () { Orchard_Page_Delivery::observe_comment_widget( array() ); } );
 $comments_revision = orchard_page_cache_revision( $recent_comments_reader );
 wp_update_post( array( 'ID' => $commented_post, 'post_content' => 'Body edit ' . wp_generate_uuid4() ) );
