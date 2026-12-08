@@ -64,16 +64,13 @@ function orchard_page_cache_post_urls( $post, $include_attachments = false ) {
 
 function orchard_page_cache_adjacent_urls( $post ) {
 	global $wpdb;
-	$urls = array();
-	foreach ( array( '<' => 'DESC', '>' => 'ASC' ) as $direction => $order ) {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Mirror get_adjacent_post() with fixed comparison and order keywords.
-		$id = (int) $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->posts WHERE post_type = %s AND post_status = 'publish' AND ID <> %d AND post_date $direction %s ORDER BY post_date $order, ID $order LIMIT 1",
-			$post->post_type, $post->ID, $post->post_date ) );
-		if ( $id ) {
-			$urls[] = get_permalink( $id );
-		}
-	}
-	return $urls;
+	$ids = array(
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s AND post_status = 'publish' AND ID <> %d AND post_date < %s ORDER BY post_date DESC, ID DESC LIMIT 1", $post->post_type, $post->ID, $post->post_date ) ),
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s AND post_status = 'publish' AND ID <> %d AND post_date > %s ORDER BY post_date ASC, ID ASC LIMIT 1", $post->post_type, $post->ID, $post->post_date ) ),
+	);
+	return array_values( array_filter( array_map( 'get_permalink', array_filter( array_map( 'intval', $ids ) ) ), 'is_string' ) );
 }
 
 function orchard_page_cache_term_urls( $term ) {
