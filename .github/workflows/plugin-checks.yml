@@ -65,6 +65,7 @@ jobs:
             php: '8.0'
             wordpress: '6.9'
             redis: '6.2'
+            phpredis: '5.3.7'
           - plugin: orchard-page-cache
             php: '7.4'
             wordpress: '6.9'
@@ -100,7 +101,7 @@ jobs:
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ matrix.php }}
-          extensions: mysqli, mbstring, dom, redis, pcntl
+          extensions: mysqli, mbstring, dom, ${{ matrix.phpredis && format('redis-{0}', matrix.phpredis) || 'redis' }}, pcntl
           tools: wp-cli
           coverage: none
       - name: Check PHP syntax
@@ -141,8 +142,10 @@ jobs:
         if: matrix.plugin == 'orchard-object-cache'
         env:
           ORCHARD_TEST_PAUSE_REDIS: '1'
+          PHPREDIS_VERSION: ${{ matrix.phpredis }}
         run: |
           php -r 'exit(extension_loaded("redis") && function_exists("pcntl_fork") ? 0 : 1);'
+          php -r 'exit(getenv("PHPREDIS_VERSION") === "" || phpversion("redis") === getenv("PHPREDIS_VERSION") ? 0 : 1);'
           php "plugins/$PLUGIN/tests/drop-in-ownership.php" "$WP_SITE"
           wp --path="$WP_SITE" orchard-cache health
           wp --path="$WP_SITE" eval-file "$GITHUB_WORKSPACE/plugins/$PLUGIN/tests/wordpress.php"
