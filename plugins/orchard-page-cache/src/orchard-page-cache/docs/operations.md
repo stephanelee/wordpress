@@ -75,7 +75,7 @@ add_filter( 'orchard_page_cache_invalidating_options', static function ( $option
 } );
 ```
 
-Pages that render the built-in Query Loop or Latest Posts block refresh after public content changes, including when a post first enters a listing or is withdrawn.
+Pages that render the built-in Query Loop or Latest Posts block, or the classic Recent Posts widget, refresh after public content changes, including when a post first enters a listing or is withdrawn. Pages that render previous or next post links refresh on the same public content changes, including when a link appears for the first time. Pages with the Latest Comments block or the classic Recent Comments widget refresh when an approved comment changes, or when a post with approved comments is published, unpublished, renamed, password-protected or given a new permalink, including a permalink that changes because the post moved to another category.
 
 Orchard records URLs that query the WordPress page list during rendering. Publishing, hiding, deleting, renaming, moving or reordering a listed page refreshes those URLs in both delivery modes. A body-only edit keeps a separate page with the built-in Page List block warm.
 
