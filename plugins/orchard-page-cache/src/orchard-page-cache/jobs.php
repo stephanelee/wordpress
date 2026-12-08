@@ -133,6 +133,12 @@ function orchard_page_cache_child_prefix( $epoch, $parent ) {
 const ORCHARD_PAGE_LIST_DEPENDENCY = 'core/page-list';
 const ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY = 'core/modified-page-list';
 const ORCHARD_POST_LIST_DEPENDENCY = 'core/post-listing';
+const ORCHARD_PAGE_QUERY_DEPENDENCIES = array(
+	'post_modified'     => ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY,
+	'post_modified_gmt' => 'core/modified-gmt-page-list',
+	'post_content'      => 'core/page-content-search',
+	'post_excerpt'      => 'core/page-excerpt-search',
+);
 
 function orchard_page_cache_register_dependencies( $epoch, $parents, $url ) {
 	global $wpdb;

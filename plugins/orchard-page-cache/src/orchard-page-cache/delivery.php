@@ -23,7 +23,7 @@ final class Orchard_Page_Delivery {
 	private static $meta_serials = array();
 	private static $page_content_serial;
 	private static $page_sources = array();
-	private static $reads_modified_page_list = false;
+	private static $page_query_dependencies = array();
 
 	public static function observe_dependencies() {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
@@ -37,7 +37,7 @@ final class Orchard_Page_Delivery {
 			foreach ( array( 'post', 'term', 'comment', 'user' ) as $type ) {
 				add_filter( "get_{$type}_metadata", array( __CLASS__, 'observe_meta' ), 0, 5 );
 			}
-			add_filter( 'posts_pre_query', array( __CLASS__, 'observe_modified_page_list' ), PHP_INT_MAX, 2 );
+			add_filter( 'posts_pre_query', array( __CLASS__, 'observe_page_query' ), PHP_INT_MAX, 2 );
 			add_action( 'pre_get_terms', array( __CLASS__, 'observe_term_listing' ), PHP_INT_MAX );
 			add_filter( 'get_meta_sql', array( __CLASS__, 'observe_meta_query' ), 0, 3 );
 			if ( did_filter( 'wp_is_mobile' ) > 0 ) {
@@ -243,15 +243,51 @@ final class Orchard_Page_Delivery {
 		return $args;
 	}
 
-	public static function observe_modified_page_list( $posts, $query ) {
-		$types = (array) $query->get( 'post_type' );
-		if ( array_intersect( array( 'page', 'any' ), $types ) ) {
-			$orderby = $query->get( 'orderby' );
-			$fields = is_array( $orderby ) ? array_keys( $orderby ) : explode( ' ', (string) $orderby );
-			if ( array_intersect( array( 'modified', 'post_modified' ), $fields ) ) {
-				self::$reads_modified_page_list = true;
-				self::$meta_serials['page_content'] = self::$page_content_serial;
-				remove_filter( 'posts_pre_query', array( __CLASS__, 'observe_modified_page_list' ), PHP_INT_MAX );
+	private static function query_includes_pages( $query ) {
+		$types = $query->get( 'post_type' );
+		if ( $types ) {
+			if ( is_array( $types ) && 1 === count( $types ) ) {
+				$types = reset( $types );
+			}
+			return in_array( 'page', (array) $types, true ) || ( 'any' === $types && ! get_post_type_object( 'page' )->exclude_from_search );
+		}
+		if ( ! $query->is_tax() ) {
+			return $query->is_page();
+		}
+		// WP_Query infers types from queried taxonomies and falls back to all searchable types.
+		$searchable = get_post_types( array( 'exclude_from_search' => false ) );
+		$taxonomies = array_keys( $query->tax_query->queried_terms );
+		if ( ! in_array( 'page', $searchable, true ) ) {
+			return false;
+		}
+		if ( array_intersect( $taxonomies, get_object_taxonomies( 'page' ) ) ) {
+			return true;
+		}
+		foreach ( $searchable as $type ) {
+			$registered = 'attachment' === $type ? get_taxonomies_for_attachments() : get_object_taxonomies( $type );
+			if ( array_intersect( $taxonomies, $registered ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	public static function observe_page_query( $posts, $query ) {
+		global $wpdb;
+		if ( ! self::query_includes_pages( $query ) ) {
+			return $posts;
+		}
+		// Core qualifies the columns used for matching and ordering, including relevance and date filters.
+		// Skip quoted values so a search term that looks like a column cannot register a dependency.
+		$literals = <<<'REGEX'
+'(?:[^'\\]++|\\.|'')*+'|"(?:[^"\\]++|\\.|"")*+"
+REGEX;
+		$pattern = '~(?:' . $literals . ')(*SKIP)(*F)|(?<![\w$])`?' . preg_quote( $wpdb->posts, '~' ) . '`?\s*\.\s*`?(post_\w+)\b`?~is';
+		$matched = preg_match_all( $pattern, $query->request, $columns );
+		$fields  = false === $matched ? array_keys( ORCHARD_PAGE_QUERY_DEPENDENCIES ) : array_map( 'strtolower', $columns[1] );
+		foreach ( $fields as $field ) {
+			if ( isset( ORCHARD_PAGE_QUERY_DEPENDENCIES[ $field ] ) ) {
+				self::$page_query_dependencies[ $field ] = ORCHARD_PAGE_QUERY_DEPENDENCIES[ $field ];
 			}
 		}
 		return $posts;
@@ -610,8 +646,9 @@ final class Orchard_Page_Delivery {
 			if ( ! self::validate_output( $body, $headers ) ) {
 				return;
 			}
-			if ( self::$reads_modified_page_list ) {
-				self::dependency( ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY, false, self::$context['rev'] );
+			foreach ( self::$page_query_dependencies as $dependency ) {
+				self::dependency( $dependency, false, self::$context['rev'] );
+				self::$meta_serials['page_content'] = self::$page_content_serial;
 			}
 			if ( ! self::$dependencies_registered || ! self::register_metadata() || ! orchard_page_cache_context_current( self::$context ) ) {
 				self::private_response();

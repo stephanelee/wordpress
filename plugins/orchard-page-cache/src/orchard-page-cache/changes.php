@@ -179,7 +179,12 @@ final class Orchard_Page_Changes {
 			$permalink = array( get_permalink( $post ) );
 			$urls = array_merge( apply_filters( 'orchard_page_cache_related_urls', $permalink, $before ),
 				apply_filters( 'orchard_page_cache_related_urls', $permalink, $post ) );
-			$dependencies = $before->post_modified !== $post->post_modified ? array( ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY ) : array();
+			$dependencies = array();
+			foreach ( ORCHARD_PAGE_QUERY_DEPENDENCIES as $field => $dependency ) {
+				if ( $before->$field !== $post->$field ) {
+					$dependencies[] = $dependency;
+				}
+			}
 			orchard_page_cache_invalidate_urls( $urls, $urls, false, $dependencies, false );
 			return;
 		}
@@ -194,7 +199,7 @@ final class Orchard_Page_Changes {
 		}
 		$page_list_changed = self::page_list_changed( $post, $before, $old_link );
 		if ( $new || $old || $page_list_changed ) {
-			$dependencies = $public_page ? array( ORCHARD_POST_LIST_DEPENDENCY, ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY ) : null;
+			$dependencies = $public_page ? array_merge( array( ORCHARD_POST_LIST_DEPENDENCY ), array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) ) : null;
 			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new, $page_list_changed, $dependencies );
 		}
 	}
@@ -223,7 +228,7 @@ final class Orchard_Page_Changes {
 		}
 		$new = orchard_page_cache_attachment_urls( $change['attachments'] );
 		if ( $change['old'] || $new || $change['listed_page'] ) {
-			$dependencies = $change['listed_page'] ? array( ORCHARD_POST_LIST_DEPENDENCY, ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY ) : null;
+			$dependencies = $change['listed_page'] ? array_merge( array( ORCHARD_POST_LIST_DEPENDENCY ), array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) ) : null;
 			orchard_page_cache_invalidate_urls( array_merge( $change['old'], $new ), array_merge( $change['warm'], $new ), $change['listed_page'], $dependencies );
 		}
 	}
