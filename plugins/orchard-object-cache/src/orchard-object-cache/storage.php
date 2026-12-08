@@ -242,11 +242,11 @@ final class Orchard_Object_Store {
 		}
 		$valid_port = is_int( $c['port'] ) || ( is_string( $c['port'] ) && ctype_digit( $c['port'] ) );
 		$valid_db   = is_int( $c['database'] ) || ( is_string( $c['database'] ) && ctype_digit( $c['database'] ) );
-		$valid_time = ( is_int( $c['timeout'] ) || is_float( $c['timeout'] ) ) && is_finite( (float) $c['timeout'] );
+		$valid_time = ( is_int( $c['timeout'] ) || is_float( $c['timeout'] ) || ( is_string( $c['timeout'] ) && is_numeric( $c['timeout'] ) ) ) && is_finite( (float) $c['timeout'] );
 		if ( ! is_bool( $c['tls'] ) || ! is_string( $c['host'] ) || ! self::valid_host( $c['host'] ) ||
 			! is_string( $c['password'] ) || ! is_string( $c['username'] ) ||
 			! $valid_port || ! $valid_db || ! $valid_time ||
-			$c['timeout'] <= 0 || (int) $c['port'] < 1 || (int) $c['port'] > 65535 || (int) $c['database'] < 0 ) {
+			(float) $c['timeout'] <= 0 || (int) $c['port'] < 1 || (int) $c['port'] > 65535 || (int) $c['database'] < 0 ) {
 			throw new Orchard_Object_Store_Failure( 'Invalid Redis connection settings.' );
 		}
 		$ssl         = array_intersect_key( $c, array_flip( array( 'cafile', 'capath', 'local_cert', 'local_pk', 'passphrase' ) ) );
