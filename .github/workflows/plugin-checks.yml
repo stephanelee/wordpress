@@ -88,7 +88,7 @@ jobs:
           --health-timeout=3s --health-retries=10
     env:
       PLUGIN: ${{ matrix.plugin }}
-      WP_VERSION: ${{ matrix.wordpress || '7.1.5' }}
+      WP_VERSION: ${{ matrix.wordpress || '7.2' }}
       PHP_SERIES: ${{ matrix.php }}
       ORCHARD_TEST_SITE: disposable
       RELEASE_BRANCH: ${{ github.head_ref }}

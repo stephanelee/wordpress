@@ -152,11 +152,44 @@ final class Orchard_Page_Changes {
 		);
 	}
 
+	private static function page_body_update( $post, $before, $old_link ) {
+		if ( ! self::listed_page( $post ) || ! self::listed_page( $before ) || $post->post_password !== '' ||
+			( $old_link !== null && $old_link !== get_permalink( $post ) ) ) {
+			return false;
+		}
+		// Save hooks can decorate either snapshot with temporary properties.
+		$ignored = array( 'filter', 'post_content', 'post_content_filtered', 'post_excerpt', 'post_modified', 'post_modified_gmt' );
+		foreach ( array_diff( array_keys( get_class_vars( 'WP_Post' ) ), $ignored ) as $field ) {
+			if ( $before->$field !== $post->$field ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	public static function committed( $id, $post, $before ) {
-		$new = orchard_page_cache_post_urls( $post, true );
-		$old = self::$before[ $id ]['urls'] ?? ( $before ? orchard_page_cache_post_urls( $before, true ) : array() );
-		$old_link = self::$before[ $id ]['permalink'] ?? null;
+		$previous = self::$before[ $id ] ?? array();
 		unset( self::$before[ $id ] );
+		$old_link = $previous['permalink'] ?? null;
+		$public_page = self::listed_page( $post ) || self::listed_page( $before );
+		if ( $public_page ) {
+			orchard_page_cache_rotate_meta_serial( 'page_content' );
+		}
+		if ( self::page_body_update( $post, $before, $old_link ) ) {
+			$permalink = array( get_permalink( $post ) );
+			$urls = array_merge( apply_filters( 'orchard_page_cache_related_urls', $permalink, $before ),
+				apply_filters( 'orchard_page_cache_related_urls', $permalink, $post ) );
+			$dependencies = array();
+			foreach ( ORCHARD_PAGE_QUERY_DEPENDENCIES as $field => $dependency ) {
+				if ( $before->$field !== $post->$field ) {
+					$dependencies[] = $dependency;
+				}
+			}
+			orchard_page_cache_invalidate_urls( $urls, $urls, false, $dependencies, false );
+			return;
+		}
+		$new = orchard_page_cache_post_urls( $post, true );
+		$old = $previous['urls'] ?? ( $before ? orchard_page_cache_post_urls( $before, true ) : array() );
 		if ( self::shared_content( $post ) || self::shared_content( $before ) ||
 			( $before && ( $new || $old ) && self::menu_link_changed( $post, $before, $old_link ) ) ||
 			( $before && ( $before->post_name !== $post->post_name || (int) $before->post_parent !== (int) $post->post_parent ) &&
@@ -166,7 +199,8 @@ final class Orchard_Page_Changes {
 		}
 		$page_list_changed = self::page_list_changed( $post, $before, $old_link );
 		if ( $new || $old || $page_list_changed ) {
-			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new, $page_list_changed );
+			$dependencies = $public_page ? array_merge( array( ORCHARD_POST_LIST_DEPENDENCY ), array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) ) : null;
+			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new, $page_list_changed, $dependencies );
 		}
 	}
 
@@ -181,6 +215,9 @@ final class Orchard_Page_Changes {
 		}
 		$change = self::$deletions[ $id ];
 		unset( self::$deletions[ $id ] );
+		if ( $change['listed_page'] ) {
+			orchard_page_cache_rotate_meta_serial( 'page_content' );
+		}
 		foreach ( $change['attachments'] as $attachment ) {
 			// Core reparents attachments in one SQL update that skips their caches.
 			clean_post_cache( $attachment );
@@ -191,7 +228,8 @@ final class Orchard_Page_Changes {
 		}
 		$new = orchard_page_cache_attachment_urls( $change['attachments'] );
 		if ( $change['old'] || $new || $change['listed_page'] ) {
-			orchard_page_cache_invalidate_urls( array_merge( $change['old'], $new ), array_merge( $change['warm'], $new ), $change['listed_page'] );
+			$dependencies = $change['listed_page'] ? array_merge( array( ORCHARD_POST_LIST_DEPENDENCY ), array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) ) : null;
+			orchard_page_cache_invalidate_urls( array_merge( $change['old'], $new ), array_merge( $change['warm'], $new ), $change['listed_page'], $dependencies );
 		}
 	}
 
@@ -301,7 +339,10 @@ function orchard_page_cache_public_meta_object( $type, $id ) {
 }
 
 function orchard_page_cache_object_meta_changed( $type, $id, $key ) {
-	if ( ! apply_filters( 'orchard_page_cache_meta_invalidates', true, $key, $id, $type ) ) {
+	global $wpdb;
+	// Yoast stores dashboard notices in a blog-prefixed user option, including on REST shutdown.
+	$invalidate = 'user' !== $type || $wpdb->get_blog_prefix() . 'yoast_notifications' !== $key;
+	if ( ! apply_filters( 'orchard_page_cache_meta_invalidates', $invalidate, $key, $id, $type ) ) {
 		return;
 	}
 	if ( ! $id ) {
