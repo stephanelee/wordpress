@@ -702,8 +702,9 @@ final class Orchard_Object_Cache {
 	}
 
 	public function flush_runtime() {
-		$this->local        = $this->ahead = $this->cold_reads = array();
-		$this->ahead_budget = 65536;
+		$this->local              = $this->ahead = $this->cold_reads = array();
+		$this->ahead_budget       = 65536;
+		$this->decompressed_bytes = 0;
 		return true;
 	}
 
