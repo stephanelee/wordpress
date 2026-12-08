@@ -125,8 +125,12 @@ final class Orchard_Page_Changes {
 		return $post && $post->post_type === 'page' && $post->post_status === 'publish';
 	}
 
-	private static function comment_visibility_changed( $post, $before ) {
-		return $before && ( 'publish' === $before->post_status ) !== ( 'publish' === $post->post_status ) && (int) $post->comment_count > 0;
+	private static function comment_listing_changed( $post, $before, $old_link ) {
+		if ( ! $before || (int) $post->comment_count < 1 || ( 'publish' !== $before->post_status && 'publish' !== $post->post_status ) ) {
+			return false;
+		}
+		return $before->post_status !== $post->post_status || $before->post_title !== $post->post_title ||
+			$before->post_password !== $post->post_password || ( null !== $old_link && $old_link !== get_permalink( $post ) );
 	}
 
 	private static function page_list_changed( $post, $before, $old_link ) {
@@ -203,7 +207,7 @@ final class Orchard_Page_Changes {
 		}
 		$page_list_changed = self::page_list_changed( $post, $before, $old_link );
 		if ( $new || $old || $page_list_changed ) {
-			$comment_listings = self::comment_visibility_changed( $post, $before ) ? array( ORCHARD_POST_LIST_DEPENDENCY, ORCHARD_COMMENT_LIST_DEPENDENCY ) : null;
+			$comment_listings = self::comment_listing_changed( $post, $before, $old_link ) ? array( ORCHARD_POST_LIST_DEPENDENCY, ORCHARD_COMMENT_LIST_DEPENDENCY ) : null;
 			$dependencies = $public_page ? array_merge( $comment_listings ?? array( ORCHARD_POST_LIST_DEPENDENCY ), array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) ) : $comment_listings;
 			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new, $page_list_changed, $dependencies );
 		}

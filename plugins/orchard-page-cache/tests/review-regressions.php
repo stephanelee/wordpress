@@ -1241,5 +1241,21 @@ foreach ( array( 'publish', 'draft' ) as $status ) {
 	wp_update_post( array( 'ID' => $commented_draft, 'post_status' => $status ) );
 	orchard_test_expect( $comments_revision !== orchard_page_cache_revision( $recent_comments_reader ), 'Changing a commented post to ' . $status . ' missed a Recent Comments widget' );
 }
+$commented_post = $navigation_post( '2001-02-09 10:00:00', $category_b );
+wp_insert_comment( array( 'comment_post_ID' => $commented_post, 'comment_approved' => 1, 'comment_content' => 'Comment on a published post' ) );
+$parent_edits = array(
+	'title' => array( 'post_title' => 'Renamed ' . wp_generate_uuid4() ),
+	'slug' => array( 'post_name' => 'moved-' . wp_generate_uuid4() ),
+);
+foreach ( $parent_edits as $edit => $fields ) {
+	$render_listing( $recent_comments_reader, static function () { Orchard_Page_Delivery::observe_comment_widget( array() ); } );
+	$comments_revision = orchard_page_cache_revision( $recent_comments_reader );
+	wp_update_post( array( 'ID' => $commented_post ) + $fields );
+	orchard_test_expect( $comments_revision !== orchard_page_cache_revision( $recent_comments_reader ), 'Changing the ' . $edit . ' of a commented post missed a Recent Comments widget' );
+}
+$render_listing( $recent_comments_reader, static function () { Orchard_Page_Delivery::observe_comment_widget( array() ); } );
+$comments_revision = orchard_page_cache_revision( $recent_comments_reader );
+wp_update_post( array( 'ID' => $commented_post, 'post_content' => 'Body edit ' . wp_generate_uuid4() ) );
+orchard_test_expect( $comments_revision === orchard_page_cache_revision( $recent_comments_reader ), 'A body edit of a commented post refreshed a Recent Comments widget' );
 
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );
