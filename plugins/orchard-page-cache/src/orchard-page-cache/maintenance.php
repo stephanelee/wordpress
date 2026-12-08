@@ -98,14 +98,20 @@ function orchard_page_cache_purge_edge() {
 	$success = false;
 	$status = 'Cloudflare credentials are missing or invalid.';
 	if ( orchard_page_cache_credentials() ) {
-		$result = wp_remote_post( 'https://api.cloudflare.com/client/v4/zones/' . ORCHARD_CF_ZONE_ID . '/purge_cache', array(
+		$url = 'https://api.cloudflare.com/client/v4/zones/' . ORCHARD_CF_ZONE_ID . '/purge_cache';
+		$args = array(
 			'headers' => array( 'Authorization' => 'Bearer ' . ORCHARD_CF_API_TOKEN, 'Content-Type' => 'application/json' ),
 			'body' => wp_json_encode( $full ? array( 'purge_everything' => true ) : array( 'files' => $files ) ),
-			'timeout' => 5,
+			'timeout' => 15,
 			'redirection' => 0,
 			'limit_response_size' => 32768,
 			'user-agent' => ORCHARD_HTTP_AGENT,
-		) );
+		);
+		$result = wp_remote_post( $url, $args );
+		// DNS and connection failures happen before Cloudflare receives the purge.
+		if ( is_wp_error( $result ) && preg_match( '/^cURL error (?:[67]:|28: Resolving timed out)/i', $result->get_error_message() ) ) {
+			$result = wp_remote_post( $url, $args );
+		}
 		$code = (int) wp_remote_retrieve_response_code( $result );
 		$reply = json_decode( wp_remote_retrieve_body( $result ), true );
 		$success = $code >= 200 && $code < 300 && isset( $reply['success'] ) && true === $reply['success'];
