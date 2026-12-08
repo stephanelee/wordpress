@@ -305,6 +305,11 @@ REGEX;
 		return $pre_render;
 	}
 
+	public static function observe_adjacent_post( $excluded_terms ) {
+		self::register_listing( ORCHARD_POST_LIST_DEPENDENCY );
+		return $excluded_terms;
+	}
+
 	public static function observe_post_widget( $args ) {
 		self::register_listing( ORCHARD_POST_LIST_DEPENDENCY );
 		return $args;
@@ -536,6 +541,8 @@ REGEX;
 		add_filter( 'post_link', array( __CLASS__, 'observe_post_link' ), 0, 2 );
 		add_filter( 'pre_render_block', array( __CLASS__, 'observe_listing_block' ), 0, 2 );
 		add_filter( 'widget_posts_args', array( __CLASS__, 'observe_post_widget' ), 0 );
+		add_filter( 'get_previous_post_excluded_terms', array( __CLASS__, 'observe_adjacent_post' ), 0 );
+		add_filter( 'get_next_post_excluded_terms', array( __CLASS__, 'observe_adjacent_post' ), 0 );
 		add_filter( 'widget_comments_args', array( __CLASS__, 'observe_comment_widget' ), 0 );
 		add_filter( 'get_pages_query_args', array( __CLASS__, 'observe_page_list' ), PHP_INT_MAX );
 		if ( self::$settings['media'] ) {

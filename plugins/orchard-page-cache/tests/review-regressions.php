@@ -1167,18 +1167,6 @@ try {
 	update_option( 'orchard_page_cache_edge_done', $real_done, false );
 }
 
-$neighbor_post = static function ( $date ) {
-	$id = wp_insert_post( array( 'post_title' => wp_generate_uuid4(), 'post_status' => 'publish', 'post_date' => $date ), true );
-	orchard_test_expect( is_int( $id ) && $id > 0, 'Could not create a dated post' );
-	return $id;
-};
-$earlier_neighbor = $neighbor_post( '2001-01-01 10:00:00' );
-$later_neighbor = $neighbor_post( '2001-01-03 10:00:00' );
-$between = $neighbor_post( '2001-01-02 10:00:00' );
-$between_urls = orchard_page_cache_post_urls( $between );
-foreach ( array( $earlier_neighbor, $later_neighbor ) as $neighbor ) {
-	orchard_test_expect( in_array( get_permalink( $neighbor ), $between_urls, true ), 'A post change missed the next or previous post link on its neighbor' );
-}
 $listing_context = new ReflectionProperty( 'Orchard_Page_Delivery', 'context' );
 $listing_names = new ReflectionProperty( 'Orchard_Page_Delivery', 'listings' );
 if ( PHP_VERSION_ID < 80100 ) {
@@ -1191,15 +1179,67 @@ $render_listing = static function ( $url, $observe ) use ( $listing_context, $li
 	$observe();
 	$listing_context->setValue( null, array() );
 };
+$navigation_category = static function ( $name ) {
+	$term = wp_insert_term( $name . ' ' . wp_generate_uuid4(), 'category' );
+	orchard_test_expect( is_array( $term ), 'Could not create a navigation category' );
+	return (int) $term['term_id'];
+};
+$navigation_post = static function ( $date, $category, $status = 'publish' ) {
+	$id = wp_insert_post( array( 'post_title' => wp_generate_uuid4(), 'post_status' => $status, 'post_date' => $date, 'post_category' => array( $category ) ), true );
+	orchard_test_expect( is_int( $id ) && $id > 0, 'Could not create a navigation post' );
+	return $id;
+};
+$render_navigation = static function ( $id, $in_same_term ) use ( $render_listing ) {
+	$render_listing( get_permalink( $id ), static function () use ( $id, $in_same_term ) {
+		global $post;
+		$post = get_post( $id );
+		add_filter( 'get_previous_post_excluded_terms', array( 'Orchard_Page_Delivery', 'observe_adjacent_post' ), 0 );
+		add_filter( 'get_next_post_excluded_terms', array( 'Orchard_Page_Delivery', 'observe_adjacent_post' ), 0 );
+		get_adjacent_post( $in_same_term, '', true );
+		get_adjacent_post( $in_same_term, '', false );
+		remove_filter( 'get_previous_post_excluded_terms', array( 'Orchard_Page_Delivery', 'observe_adjacent_post' ), 0 );
+		remove_filter( 'get_next_post_excluded_terms', array( 'Orchard_Page_Delivery', 'observe_adjacent_post' ), 0 );
+		$post = null;
+	} );
+};
+$category_a = $navigation_category( 'Navigation A' );
+$category_b = $navigation_category( 'Navigation B' );
+$tied_date = '2001-02-01 10:00:00';
+$first_tied = $navigation_post( $tied_date, $category_a );
+$render_navigation( $first_tied, false );
+$tied_revision = orchard_page_cache_revision( get_permalink( $first_tied ) );
+$navigation_post( $tied_date, $category_a );
+orchard_test_expect( $tied_revision !== orchard_page_cache_revision( get_permalink( $first_tied ) ), 'A post with the same timestamp missed the next link of an earlier ID' );
+$older_a = $navigation_post( '2001-02-02 10:00:00', $category_a );
+$navigation_post( '2001-02-03 10:00:00', $category_b );
+$render_navigation( $older_a, true );
+$same_term_revision = orchard_page_cache_revision( get_permalink( $older_a ) );
+$navigation_post( '2001-02-04 10:00:00', $category_a );
+orchard_test_expect( $same_term_revision !== orchard_page_cache_revision( get_permalink( $older_a ) ), 'A post in the same category missed the next link that skips another category' );
+$newest_a = $navigation_post( '2001-02-05 10:00:00', $category_a );
+$render_navigation( $newest_a, true );
+$empty_navigation_revision = orchard_page_cache_revision( get_permalink( $newest_a ) );
+$navigation_post( '2001-02-06 10:00:00', $category_a );
+orchard_test_expect( $empty_navigation_revision !== orchard_page_cache_revision( get_permalink( $newest_a ) ), 'The newest post missed its first next link' );
+
 $recent_posts_reader = home_url( '/sidebar-recent-posts/' );
 $recent_comments_reader = home_url( '/sidebar-recent-comments/' );
 $render_listing( $recent_posts_reader, static function () { Orchard_Page_Delivery::observe_post_widget( array() ); } );
 $render_listing( $recent_comments_reader, static function () { Orchard_Page_Delivery::observe_comment_widget( array() ); } );
 $posts_revision = orchard_page_cache_revision( $recent_posts_reader );
 $comments_revision = orchard_page_cache_revision( $recent_comments_reader );
-$neighbor_post( '2001-01-04 10:00:00' );
+$navigation_post( '2001-02-07 10:00:00', $category_b );
 orchard_test_expect( $posts_revision !== orchard_page_cache_revision( $recent_posts_reader ), 'A new post missed a Recent Posts widget' );
-wp_insert_comment( array( 'comment_post_ID' => $between, 'comment_approved' => 1, 'comment_content' => 'Sidebar fixture' ) );
+wp_insert_comment( array( 'comment_post_ID' => $newest_a, 'comment_approved' => 1, 'comment_content' => 'Sidebar fixture' ) );
 orchard_test_expect( $comments_revision !== orchard_page_cache_revision( $recent_comments_reader ), 'A new comment missed a Recent Comments widget' );
+
+$commented_draft = $navigation_post( '2001-02-08 10:00:00', $category_b, 'draft' );
+wp_insert_comment( array( 'comment_post_ID' => $commented_draft, 'comment_approved' => 1, 'comment_content' => 'Comment on a draft' ) );
+foreach ( array( 'publish', 'draft' ) as $status ) {
+	$render_listing( $recent_comments_reader, static function () { Orchard_Page_Delivery::observe_comment_widget( array() ); } );
+	$comments_revision = orchard_page_cache_revision( $recent_comments_reader );
+	wp_update_post( array( 'ID' => $commented_draft, 'post_status' => $status ) );
+	orchard_test_expect( $comments_revision !== orchard_page_cache_revision( $recent_comments_reader ), 'Changing a commented post to ' . $status . ' missed a Recent Comments widget' );
+}
 
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );

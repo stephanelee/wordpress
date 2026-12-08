@@ -47,9 +47,6 @@ function orchard_page_cache_post_urls( $post, $include_attachments = false ) {
 		$urls[] = get_month_link( $year, $month );
 		$urls[] = get_day_link( $year, $month, $day );
 	}
-	if ( 'attachment' !== $post->post_type && ! is_post_type_hierarchical( $post->post_type ) ) {
-		$urls = array_merge( $urls, orchard_page_cache_adjacent_urls( $post ) );
-	}
 	foreach ( get_object_taxonomies( $post->post_type, 'objects' ) as $taxonomy ) {
 		if ( ! $taxonomy->public ) {
 			continue;
@@ -60,17 +57,6 @@ function orchard_page_cache_post_urls( $post, $include_attachments = false ) {
 		}
 	}
 	return array_values( array_filter( apply_filters( 'orchard_page_cache_related_urls', $urls, $post ), 'is_string' ) );
-}
-
-function orchard_page_cache_adjacent_urls( $post ) {
-	global $wpdb;
-	$ids = array(
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
-		$wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s AND post_status = 'publish' AND ID <> %d AND post_date < %s ORDER BY post_date DESC, ID DESC LIMIT 1", $post->post_type, $post->ID, $post->post_date ) ),
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
-		$wpdb->get_var( $wpdb->prepare( "SELECT ID FROM {$wpdb->posts} WHERE post_type = %s AND post_status = 'publish' AND ID <> %d AND post_date > %s ORDER BY post_date ASC, ID ASC LIMIT 1", $post->post_type, $post->ID, $post->post_date ) ),
-	);
-	return array_values( array_filter( array_map( 'get_permalink', array_filter( array_map( 'intval', $ids ) ) ), 'is_string' ) );
 }
 
 function orchard_page_cache_term_urls( $term ) {
@@ -137,6 +123,10 @@ final class Orchard_Page_Changes {
 
 	private static function listed_page( $post ) {
 		return $post && $post->post_type === 'page' && $post->post_status === 'publish';
+	}
+
+	private static function comment_visibility_changed( $post, $before ) {
+		return $before && ( 'publish' === $before->post_status ) !== ( 'publish' === $post->post_status ) && (int) $post->comment_count > 0;
 	}
 
 	private static function page_list_changed( $post, $before, $old_link ) {
@@ -213,7 +203,8 @@ final class Orchard_Page_Changes {
 		}
 		$page_list_changed = self::page_list_changed( $post, $before, $old_link );
 		if ( $new || $old || $page_list_changed ) {
-			$dependencies = $public_page ? array_merge( array( ORCHARD_POST_LIST_DEPENDENCY ), array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) ) : null;
+			$comment_listings = self::comment_visibility_changed( $post, $before ) ? array( ORCHARD_POST_LIST_DEPENDENCY, ORCHARD_COMMENT_LIST_DEPENDENCY ) : null;
+			$dependencies = $public_page ? array_merge( $comment_listings ?? array( ORCHARD_POST_LIST_DEPENDENCY ), array_values( ORCHARD_PAGE_QUERY_DEPENDENCIES ) ) : $comment_listings;
 			orchard_page_cache_invalidate_urls( array_merge( $old, $new ), $new, $page_list_changed, $dependencies );
 		}
 	}
