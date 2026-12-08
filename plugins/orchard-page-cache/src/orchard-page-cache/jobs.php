@@ -131,6 +131,7 @@ function orchard_page_cache_child_prefix( $epoch, $parent ) {
 
 // Not URLs, so they never collide with a page's pagination parent.
 const ORCHARD_PAGE_LIST_DEPENDENCY = 'core/page-list';
+const ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY = 'core/modified-page-list';
 const ORCHARD_POST_LIST_DEPENDENCY = 'core/post-listing';
 
 function orchard_page_cache_register_dependencies( $epoch, $parents, $url ) {

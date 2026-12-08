@@ -23,6 +23,7 @@ final class Orchard_Page_Delivery {
 	private static $meta_serials = array();
 	private static $page_content_serial;
 	private static $page_sources = array();
+	private static $reads_modified_page_list = false;
 
 	public static function observe_dependencies() {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
@@ -36,6 +37,7 @@ final class Orchard_Page_Delivery {
 			foreach ( array( 'post', 'term', 'comment', 'user' ) as $type ) {
 				add_filter( "get_{$type}_metadata", array( __CLASS__, 'observe_meta' ), 0, 5 );
 			}
+			add_filter( 'posts_pre_query', array( __CLASS__, 'observe_modified_page_list' ), PHP_INT_MAX, 2 );
 			add_action( 'pre_get_terms', array( __CLASS__, 'observe_term_listing' ), PHP_INT_MAX );
 			add_filter( 'get_meta_sql', array( __CLASS__, 'observe_meta_query' ), 0, 3 );
 			if ( did_filter( 'wp_is_mobile' ) > 0 ) {
@@ -239,6 +241,20 @@ final class Orchard_Page_Delivery {
 			remove_filter( 'get_pages_query_args', array( __CLASS__, 'observe_page_list' ), PHP_INT_MAX );
 		}
 		return $args;
+	}
+
+	public static function observe_modified_page_list( $posts, $query ) {
+		$types = (array) $query->get( 'post_type' );
+		if ( array_intersect( array( 'page', 'any' ), $types ) ) {
+			$orderby = $query->get( 'orderby' );
+			$fields = is_array( $orderby ) ? array_keys( $orderby ) : explode( ' ', (string) $orderby );
+			if ( array_intersect( array( 'modified', 'post_modified' ), $fields ) ) {
+				self::$reads_modified_page_list = true;
+				self::$meta_serials['page_content'] = self::$page_content_serial;
+				remove_filter( 'posts_pre_query', array( __CLASS__, 'observe_modified_page_list' ), PHP_INT_MAX );
+			}
+		}
+		return $posts;
 	}
 
 	public static function observe_post_listing( $pre_render, $block ) {
@@ -593,6 +609,9 @@ final class Orchard_Page_Delivery {
 			$headers = self::headers();
 			if ( ! self::validate_output( $body, $headers ) ) {
 				return;
+			}
+			if ( self::$reads_modified_page_list ) {
+				self::dependency( ORCHARD_MODIFIED_PAGE_LIST_DEPENDENCY, false, self::$context['rev'] );
 			}
 			if ( ! self::$dependencies_registered || ! self::register_metadata() || ! orchard_page_cache_context_current( self::$context ) ) {
 				self::private_response();

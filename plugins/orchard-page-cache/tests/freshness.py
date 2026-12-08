@@ -64,6 +64,11 @@ if (getenv('ORCHARD_TEST_PAGE_EDIT')) {
             echo esc_html(get_the_modified_time('Y-m-d H:i:s', $feed));
         } elseif ($reader === 'direct') {
             echo esc_html(get_post_modified_time('Y-m-d H:i:s', false, $feed));
+        } elseif ($reader === 'modified-list' || $reader === 'title-list') {
+            $query = array('postType'=>'page', 'perPage'=>1, 'inherit'=>false, 'order'=>'desc',
+                'orderBy'=>$reader === 'modified-list' ? 'modified' : 'title');
+            echo do_blocks('<!-- wp:query '.wp_json_encode(array('query'=>$query)).' -->'
+                .'<!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template --><!-- /wp:query -->');
         } else {
             $link = array('kind'=>'post-type', 'type'=>'page', 'id'=>$feed, 'label'=>'Bound feed link',
                 'url'=>'https://orchard.invalid/unbound-url/',
@@ -191,6 +196,29 @@ def run_mode(work, mode):
             assert new_value != old_value and '/' in json.loads(wp(queued)), (mode, reader)
             visit(f'{reader} reader after edit', 'MISS', new_value, absent=(old_value,))
             visit(f'warm {reader} reader after edit', hit, new_value, absent=(old_value,))
+        env['ORCHARD_HOME_READER'] = 'modified-list'
+        wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+        time.sleep(1.1)
+        wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'<!-- wp:page-list /-->'));")
+        first_title = wp(f"echo get_the_title({directory});")
+        new_title = wp(f"echo get_the_title({other});")
+        visit('modified page listing', 'MISS', first_title, absent=(new_title,))
+        visit('warm modified page listing', hit, first_title, absent=(new_title,))
+        wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+        time.sleep(1.1)
+        wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Moves into first place'));")
+        assert '/' in json.loads(wp(queued)), (mode, 'modified page listing missing from purge')
+        visit('edited page enters modified listing', 'MISS', new_title, absent=(first_title,))
+        visit('warm reordered listing', hit, new_title, absent=(first_title,))
+
+        env['ORCHARD_HOME_READER'] = 'title-list'
+        wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+        visit('listing ordered by title', 'MISS')
+        wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+        time.sleep(1.1)
+        wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Same title order'));")
+        assert '/' not in json.loads(wp(queued)), (mode, 'title listing queued after body edit')
+        visit('title listing after body edit', hit)
         del env['ORCHARD_HOME_READER']
         new_brief = int(wp("echo wp_insert_post(array('post_status'=>'publish','post_title'=>'New public brief'));"))
         try:
