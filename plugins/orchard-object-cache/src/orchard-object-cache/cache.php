@@ -508,6 +508,9 @@ final class Orchard_Object_Cache {
 			}
 			// A persistent conditional write needs confirmation from Redis, even in fallback mode.
 			if ( null === $reply && ! isset( $this->volatile[ $group ] ) ) {
+				if ( 'add' === $op ) {
+					$this->keep_unconfirmed_additions( $scope, $entries );
+				}
 				continue;
 			}
 			$i = 0;
@@ -528,6 +531,15 @@ final class Orchard_Object_Cache {
 			}
 		}
 		return $result;
+	}
+
+	private function keep_unconfirmed_additions( string $scope, array $entries ): void {
+		foreach ( $entries as $key => $entry ) {
+			if ( ! $this->present( $scope, $key ) ) {
+				unset( $this->ahead[ $scope ][ $key ] );
+				$this->local[ $scope ][ $key ] = $entry;
+			}
+		}
 	}
 
 	private function one( string $op, $key, $value, $group, $expire ) {
