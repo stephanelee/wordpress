@@ -51,16 +51,24 @@ function orchard_page_cache_guest_nonce_field( $action, $name = '_wpnonce' ) {
 		'">' . esc_html__( 'Open the live form', 'orchard-page-cache' ) . '</a></span>';
 }
 
-function orchard_page_cache_expected_origin() {
-	$parts  = wp_parse_url( get_option( 'home' ) );
-	$scheme = strtolower( (string) ( $parts['scheme'] ?? '' ) );
-	$host   = strtolower( (string) ( $parts['host'] ?? '' ) );
-	if ( '' === $scheme || '' === $host ) {
+function orchard_page_cache_normalize_origin( $url, $allow_path = false ) {
+	$parts = wp_parse_url( (string) $url );
+	if ( ! is_array( $parts ) || empty( $parts['scheme'] ) || empty( $parts['host'] ) ) {
 		return '';
 	}
+	if ( ! $allow_path && ( isset( $parts['user'] ) || isset( $parts['pass'] ) ||
+		( isset( $parts['path'] ) && '' !== $parts['path'] ) || isset( $parts['query'] ) || isset( $parts['fragment'] ) ) ) {
+		return '';
+	}
+	$scheme       = strtolower( (string) $parts['scheme'] );
+	$host         = strtolower( (string) $parts['host'] );
 	$port         = isset( $parts['port'] ) ? (int) $parts['port'] : null;
 	$default_port = 'https' === $scheme ? 443 : ( 'http' === $scheme ? 80 : null );
 	return $scheme . '://' . $host . ( null !== $port && $port !== $default_port ? ':' . $port : '' );
+}
+
+function orchard_page_cache_expected_origin() {
+	return orchard_page_cache_normalize_origin( get_option( 'home' ), true );
 }
 
 function orchard_page_cache_guest_token() {
@@ -71,7 +79,7 @@ function orchard_page_cache_guest_token() {
 	$origin = orchard_page_cache_request_value( 'HTTP_ORIGIN' );
 	$expected_origin = orchard_page_cache_expected_origin();
 	if ( ( orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) !== 'POST' || ! orchard_page_cache_guest_action( $action ) ||
-		! orchard_page_cache_plain_guest() || ( '' !== $origin && ( '' === $expected_origin || 0 !== strcasecmp( $origin, $expected_origin ) ) ) ) {
+		! orchard_page_cache_plain_guest() || ( '' !== $origin && ( '' === $expected_origin || orchard_page_cache_normalize_origin( $origin ) !== $expected_origin ) ) ) {
 		wp_send_json_error( array( 'message' => __( 'Guest refresh is unavailable.', 'orchard-page-cache' ) ), 403 );
 	}
 	wp_send_json_success( array( 'token' => wp_create_nonce( $action ) ) );

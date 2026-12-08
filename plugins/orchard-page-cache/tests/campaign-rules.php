@@ -186,6 +186,23 @@ foreach ( $boundary_specs as $role => $spec ) {
 		campaign_check( false !== strpos( $expr, '"' . $hdr . '"' ), "Missing forwarding/override header exclusion $hdr in $role" );
 	}
 }
+// Explicit edge_paths mode filters contact routes in PHP and omits the redundant 1.9 KB protected-segment block.
+$explicit_specs = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array(
+	'all_public_routes' => 0, 'campaigns' => 1, 'edge_paths' => "/\n/landing/\n/contact/\n/en/contact/",
+) ) );
+foreach ( $explicit_specs as $role => $spec ) {
+	$expr = $spec['expression'];
+	campaign_check( strlen( $expr ) < 2200, "Explicit edge_paths expression for $role unexpectedly bloated (" . strlen( $expr ) . ' B)' );
+	campaign_check( false === strpos( $expr, 'contact' ) && false === strpos( $expr, 'wp-admin' ), "Explicit edge_paths rule for $role kept contact or redundant protected wildcards" );
+}
+// User exclusions already covered by a protected segment at any depth must not consume extra bytes.
+$dedup_base = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array(
+	'all_public_routes' => 1, 'campaigns' => 1, 'exclusions' => '/members/',
+) ) );
+$dedup_nested = orchard_page_cache_rule_specs( array_merge( orchard_page_cache_settings(), array(
+	'all_public_routes' => 1, 'campaigns' => 1, 'exclusions' => "/members/\n/en/checkout/\n/shop/cart\n/en/contact/",
+) ) );
+campaign_check( $dedup_base['public']['expression'] === $dedup_nested['public']['expression'], 'Protected nested user exclusions consumed extra Cloudflare rule bytes' );
 
 // A confirmed full purge must drop all >30 covered URL purges, and an empty/malformed batch must not POST files:[].
 global $wpdb;

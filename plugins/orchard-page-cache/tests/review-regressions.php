@@ -1096,7 +1096,7 @@ try {
 	}
 }
 
-// Guest Origin comparison normalizes scheme/host case and omits default ports.
+// Guest Origin comparison normalizes scheme/host case and omits default ports on both home and incoming Origin.
 $home_filter = static function () { return 'https://Example.COM:443/blog'; };
 add_filter( 'option_home', $home_filter );
 orchard_test_expect( 'https://example.com' === orchard_page_cache_expected_origin(), 'Default HTTPS port or uppercase host was not normalized for Origin check' );
@@ -1105,6 +1105,10 @@ $home_port_filter = static function () { return 'https://Example.COM:8443/blog';
 add_filter( 'option_home', $home_port_filter );
 orchard_test_expect( 'https://example.com:8443' === orchard_page_cache_expected_origin(), 'Non-default port was stripped from expected Origin' );
 remove_filter( 'option_home', $home_port_filter );
+orchard_test_expect( 'https://example.com' === orchard_page_cache_normalize_origin( 'HTTPS://Example.COM:443' ), 'Explicit default HTTPS port on incoming Origin failed to normalize' );
+orchard_test_expect( 'http://example.com' === orchard_page_cache_normalize_origin( 'http://EXAMPLE.com:80' ), 'Explicit default HTTP port on incoming Origin failed to normalize' );
+orchard_test_expect( '' === orchard_page_cache_normalize_origin( 'https://example.com/path' ), 'Incoming Origin with path was accepted' );
+orchard_test_expect( '' === orchard_page_cache_normalize_origin( 'https://user@example.com' ), 'Incoming Origin with userinfo was accepted' );
 
 // Saving nonce_actions enforces the orchard_page_cache_guest_name() denylist on save.
 $saved_post = $_POST;
@@ -1221,6 +1225,15 @@ $render_navigation( $newest_a, true );
 $empty_navigation_revision = orchard_page_cache_revision( get_permalink( $newest_a ) );
 $navigation_post( '2001-02-06 10:00:00', $category_a );
 orchard_test_expect( $empty_navigation_revision !== orchard_page_cache_revision( get_permalink( $newest_a ) ), 'The newest post missed its first next link' );
+
+// Adjacent-post navigation must not invalidate on unrelated comments or body-only edits of another post.
+$isolated_nav_rev = orchard_page_cache_revision( get_permalink( $first_tied ) );
+wp_insert_comment( array( 'comment_post_ID' => $newest_a, 'comment_approved' => 1, 'comment_content' => 'Unrelated comment' ) );
+orchard_test_expect( $isolated_nav_rev === orchard_page_cache_revision( get_permalink( $first_tied ) ), 'An unrelated comment invalidated another post via adjacent-post navigation' );
+wp_update_post( array( 'ID' => $newest_a, 'post_content' => 'Body-only edit ' . wp_generate_uuid4() ) );
+orchard_test_expect( $isolated_nav_rev === orchard_page_cache_revision( get_permalink( $first_tied ) ), 'A body-only post edit invalidated another post via adjacent-post navigation' );
+wp_update_post( array( 'ID' => $newest_a, 'post_title' => 'Renamed neighbor ' . wp_generate_uuid4() ) );
+orchard_test_expect( $isolated_nav_rev !== orchard_page_cache_revision( get_permalink( $first_tied ) ), 'A neighbor title edit missed adjacent-post navigation' );
 
 $recent_posts_reader = home_url( '/sidebar-recent-posts/' );
 $recent_comments_reader = home_url( '/sidebar-recent-comments/' );
