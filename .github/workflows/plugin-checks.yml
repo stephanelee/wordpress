@@ -42,8 +42,8 @@ jobs:
           test "$candidate_blob" = "$(git hash-object "$asset")"
           echo "[Download the candidate ZIP]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/raw/$HEAD_SHA/$asset)" >> "$GITHUB_STEP_SUMMARY"
           sha256sum "$asset" >> "$GITHUB_STEP_SUMMARY"
-      - name: Test on-demand Redis size measurement
-        run: node --test plugins/orchard-object-cache/tests/cache-size.test.js
+      - name: Test Redis size measurement and the documented ACL
+        run: node --test plugins/orchard-object-cache/tests/cache-size.test.js plugins/orchard-object-cache/tests/acl-docs.test.js
       - name: Test the Redis Lua script
         working-directory: plugins/orchard-object-cache
         run: |
