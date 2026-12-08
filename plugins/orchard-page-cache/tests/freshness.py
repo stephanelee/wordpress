@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 "
       "(KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1")
@@ -28,6 +29,11 @@ add_filter('pre_option_home', static function () { return 'https://orchard.inval
 if (getenv('ORCHARD_TEST_PAGE_EDIT')) {
     add_filter('pre_option_posts_per_page', static function () { return 1; });
 }
+add_action('wp', static function () {
+    if (getenv('ORCHARD_HOME_READER') === 'body' && is_home() && !is_paged()) {
+        $GLOBALS['fixture_feed_body'] = get_the_content(null, false, (int)getenv('ORCHARD_OTHER_ID'));
+    }
+});
 add_filter('pre_option_show_on_front', static function () { return 'posts'; });
 add_filter('pre_option_permalink_structure', static function () { return '/%category%/%postname%/'; });
 add_action('init', static function () {
@@ -48,6 +54,16 @@ wp_nav_menu(array('menu' => (int) getenv('ORCHARD_MENU'), 'fallback_cb' => false
 while (have_posts()) { the_post(); echo '<article>' . esc_html(get_the_title()) . '</article>'; }
 if (getenv('ORCHARD_TEST_PAGE_EDIT')) {
     $feed = (int)getenv('ORCHARD_OTHER_ID');
+    if (is_home() && !is_paged()) {
+        $reader = getenv('ORCHARD_HOME_READER');
+        if ($reader === 'body') {
+            echo $GLOBALS['fixture_feed_body'];
+        } elseif ($reader === 'date') {
+            echo esc_html(get_the_modified_date('Y-m-d H:i:s', $feed));
+        } elseif ($reader === 'time') {
+            echo esc_html(get_the_modified_time('Y-m-d H:i:s', $feed));
+        }
+    }
     echo '<a href="'.esc_url(get_permalink($feed)).'">Feed</a>';
     if (is_page($feed) || (is_page((int)getenv('ORCHARD_LIST_ID')) && get_post_field('post_content', get_queried_object_id()) !== 'Removed feed')) {
         echo getenv('ORCHARD_MODE') === 'early' ? get_the_excerpt($feed) : get_the_content(null, false, $feed);
@@ -147,6 +163,24 @@ def run_mode(work, mode):
         assert targets == {other_path}, (mode, 'former reader', targets)
         visit('former reader after feed edit', hit, path=directory_path, absent=('Second feed update',))
         wp(f"wp_update_post(array('ID'=>{directory}, 'post_content'=>'<!-- wp:page-list /-->'));")
+        for reader in ('body', 'date', 'time'):
+            env['ORCHARD_HOME_READER'] = reader
+            # Changing the fixture template requires a fresh homepage render.
+            wp("orchard_page_cache_invalidate_urls(array(home_url('/')));")
+            marker = (f"echo get_post_field('post_content', {other}, 'raw');" if reader == 'body'
+                      else f"echo get_the_modified_{reader}('Y-m-d H:i:s', {other});")
+            old_value = wp(marker)
+            visit(f'{reader} reader before edit', 'MISS', old_value)
+            visit(f'warm {reader} reader before edit', hit, old_value)
+            wp("foreach (orchard_page_cache_jobs('purge', 500) as $job) { orchard_page_cache_ack($job); }")
+            if reader != 'body':
+                time.sleep(1.1)  # WordPress stores modification times to the second.
+            wp(f"wp_update_post(array('ID'=>{other}, 'post_content'=>'Updated for {reader} reader'));")
+            new_value = wp(marker)
+            assert new_value != old_value and '/' in json.loads(wp(queued)), (mode, reader)
+            visit(f'{reader} reader after edit', 'MISS', new_value, absent=(old_value,))
+            visit(f'warm {reader} reader after edit', hit, new_value, absent=(old_value,))
+        del env['ORCHARD_HOME_READER']
         new_brief = int(wp("echo wp_insert_post(array('post_status'=>'publish','post_title'=>'New public brief'));"))
         try:
             targets = set(json.loads(wp(queued)))

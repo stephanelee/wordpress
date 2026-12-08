@@ -22,11 +22,19 @@ final class Orchard_Page_Delivery {
 	private static $dependency_limit = false;
 	private static $meta_serials = array();
 	private static $page_content_serial;
+	private static $page_sources = array();
 
 	public static function observe_dependencies() {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
 			// The main query may fetch a page before the template reveals that it uses the body.
 			self::$page_content_serial = (string) get_option( orchard_page_cache_meta_serial_name( 'page_content' ), '' );
+			// Both get_the_content() and get_the_excerpt() check the actual source post, including explicit IDs.
+			add_action( 'orchard_page_cache_read_page_content', array( __CLASS__, 'read_page_content' ) );
+			add_filter( 'post_password_required', array( __CLASS__, 'observe_page_content' ), 0, 2 );
+			add_filter( 'post_content', array( __CLASS__, 'observe_page_content' ), 0, 2 );
+			add_filter( 'post_excerpt', array( __CLASS__, 'observe_page_content' ), 0, 2 );
+			add_filter( 'get_the_modified_date', array( __CLASS__, 'observe_modified_time' ), 0, 3 );
+			add_filter( 'get_the_modified_time', array( __CLASS__, 'observe_modified_time' ), 0, 3 );
 			foreach ( array( 'post', 'term', 'comment', 'user' ) as $type ) {
 				add_filter( "get_{$type}_metadata", array( __CLASS__, 'observe_meta' ), 0, 5 );
 			}
@@ -170,15 +178,32 @@ final class Orchard_Page_Delivery {
 		return $value;
 	}
 
+	public static function observe_modified_time( $value, $format, $post ) {
+		if ( $post ) {
+			self::read_page_content( $post );
+		}
+		return $value;
+	}
+
 	public static function read_page_content( $source ) {
-		static $seen = array();
 		$page = get_post( $source );
-		if ( ! self::$dependencies_registered || ! $page || 'page' !== $page->post_type || 'publish' !== $page->post_status || isset( $seen[ $page->ID ] ) ) {
+		if ( ! self::$dependencies_registered || ! $page || 'page' !== $page->post_type || 'publish' !== $page->post_status || isset( self::$page_sources[ $page->ID ] ) ) {
+			return;
+		}
+		if ( count( self::$page_sources ) >= self::DEPENDENCY_LIMIT ) {
+			self::$dependency_limit = true;
+			self::$dependencies_registered = false;
 			return;
 		}
 		// Permalink filters may themselves read the source content.
-		$seen[ $page->ID ] = true;
-		$url = get_permalink( $page );
+		self::$page_sources[ $page->ID ] = true;
+		if ( self::$context ) {
+			self::register_page_reader( $page->ID );
+		}
+	}
+
+	private static function register_page_reader( $id ) {
+		$url = get_permalink( $id );
 		if ( $url && self::$context['url'] !== $url ) {
 			self::dependency( $url, false, self::$context['rev'] );
 			self::$meta_serials['page_content'] = self::$page_content_serial;
@@ -411,11 +436,9 @@ final class Orchard_Page_Delivery {
 			self::private_response();
 			return;
 		}
-		// Both get_the_content() and get_the_excerpt() check the actual source post, including explicit IDs.
-		add_action( 'orchard_page_cache_read_page_content', array( __CLASS__, 'read_page_content' ) );
-		add_filter( 'post_password_required', array( __CLASS__, 'observe_page_content' ), 0, 2 );
-		add_filter( 'post_content', array( __CLASS__, 'observe_page_content' ), 0, 2 );
-		add_filter( 'post_excerpt', array( __CLASS__, 'observe_page_content' ), 0, 2 );
+		foreach ( array_keys( self::$page_sources ) as $id ) {
+			self::register_page_reader( $id );
+		}
 		add_filter( 'author_link', array( __CLASS__, 'observe_author_link' ), 0, 2 );
 		add_filter( 'post_link', array( __CLASS__, 'observe_post_link' ), 0, 2 );
 		add_filter( 'pre_render_block', array( __CLASS__, 'observe_post_listing' ), 0, 2 );
