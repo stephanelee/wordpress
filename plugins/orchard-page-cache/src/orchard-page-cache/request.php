@@ -3,7 +3,7 @@ defined( 'ABSPATH' ) || exit;
 
 require_once __DIR__ . '/metadata.php';
 
-const ORCHARD_CACHE_RELEASE = '1.2.30';
+const ORCHARD_CACHE_RELEASE = '1.2.31';
 
 const ORCHARD_PAGE_CACHE_REPLAY_HEADERS = array( 'link', 'x-frame-options', 'x-content-type-options', 'x-robots-tag', 'content-security-policy',
 	'content-security-policy-report-only', 'referrer-policy', 'strict-transport-security', 'permissions-policy', 'vary', 'content-language' );
