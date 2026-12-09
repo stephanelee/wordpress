@@ -158,6 +158,29 @@ function orchard_page_cache_early_path_matches( $path, $patterns ) {
 const ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS = array( 'wp-admin', 'wp-login', 'wp-json', 'wp-content', 'wp-includes', 'feed', 'search', 'preview', 'embed',
 	'trackback', 'checkout', 'cart', 'basket', 'my-account', 'account', 'login', 'logout', 'register', 'wc-api', 'edd-api' );
 
+function orchard_page_cache_edge_protected_path( $path ) {
+	$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
+	$segments  = array_filter( explode( '/', strtolower( (string) $path ) ), 'strlen' );
+	foreach ( $segments as $segment ) {
+		if ( in_array( $segment, $protected, true ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function orchard_page_cache_early_path_allowed( $path, $config ) {
+	if ( ! orchard_page_cache_early_path_matches( $path, $config['early_paths'] ?? '' ) ) {
+		return false;
+	}
+	if ( empty( $config['edge'] ) ) {
+		return true;
+	}
+	// Early reads send CDN no-store. Keep edge-eligible paths on normal delivery.
+	return ! empty( $config['manage_rules'] ) && ( orchard_page_cache_edge_protected_path( $path ) ||
+		( empty( $config['all_public_routes'] ) && ! in_array( $path, orchard_page_cache_lines( $config['edge_paths'] ?? '' ), true ) ) );
+}
+
 function orchard_page_cache_public_path( $path, $exclusions ) {
 	if ( ! is_string( $path ) || ! preg_match( '~^/[a-z0-9/_\~-]*$~iD', $path ) || strpos( $path, '//' ) !== false ||
 		array_intersect( explode( '/', strtolower( $path ) ), ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS ) ) {

@@ -500,7 +500,8 @@ REGEX;
 		}
 		global $wpdb;
 		$url = orchard_page_cache_request_url( $path );
-		self::$context = array( 'url' => $url, 'epoch' => $epoch, 'rev' => orchard_page_cache_revision( $url, $epoch ) );
+		list( $revision, $sampled_at ) = orchard_page_cache_request_state( $url, $epoch, self::$settings['recent_warm'] );
+		self::$context = array( 'url' => $url, 'epoch' => $epoch, 'rev' => $revision );
 		if ( $wpdb->last_error ) {
 			self::private_response();
 			return;
@@ -516,7 +517,7 @@ REGEX;
 		}
 		if ( false !== $entry ) {
 			header( 'Content-Type: ' . $entry[1] );
-			orchard_page_cache_recent( $url );
+			orchard_page_cache_recent( $url, $sampled_at );
 			self::public_response( 'HIT', $ttl ? max( 1, $entry[2] + $ttl - time() ) : 0 );
 			echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
 			exit;

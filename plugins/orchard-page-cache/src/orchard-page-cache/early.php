@@ -17,13 +17,13 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	$config = get_option( 'orchard_page_cache_settings', array() );
-	if ( empty( $config['early'] ) || ! empty( $config['edge'] ) ) {
+	if ( empty( $config['early'] ) || ( ! empty( $config['edge'] ) && empty( $config['manage_rules'] ) ) ) {
 		return;
 	}
 	require_once __DIR__ . '/request.php';
 	require_once __DIR__ . '/storage.php';
 	$path = orchard_page_cache_request_path( $config['campaigns'] ?? true, $config['excluded_campaign_tags'] ?? '' );
-	if ( ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_early_path_matches( $path, $config['early_paths'] ?? '' ) ||
+	if ( ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_early_path_allowed( $path, $config ) ||
 		! orchard_page_cache_public_path( $path, $config['exclusions'] ?? '' ) ) {
 		return;
 	}
@@ -34,6 +34,10 @@ defined( 'ABSPATH' ) || exit;
 		'HTTP_VIA', 'HTTP_CDN_LOOP', 'HTTP_X_REQUEST_ID', 'HTTP_CF_CONNECTING_IP', 'HTTP_CF_RAY', 'HTTP_CF_VISITOR',
 		'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE', 'HTTP_CACHE_CONTROL', 'HTTP_PRAGMA' );
 	foreach ( $_SERVER as $name => $value ) {
+		// Apache can populate this variable with an empty string for anonymous requests.
+		if ( 'HTTP_AUTHORIZATION' === $name && '' === $value ) {
+			continue;
+		}
 		if ( strpos( $name, 'HTTP_' ) === 0 && ! in_array( $name, $allowed, true ) ) {
 			return;
 		}
