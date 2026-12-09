@@ -90,6 +90,94 @@ def wp(code):
                                    env=dict(os.environ, ORCHARD_WP=str(site)), text=True).strip()
 
 
+def check_managed_edge(script):
+    # Use the installed drop-in and real database markers. All HTTP calls are blocked by the fixture.
+    setup = """
+define( 'ORCHARD_CF_ZONE_ID', str_repeat( '0', 32 ) );
+define( 'ORCHARD_CF_API_TOKEN', 'offline-fixture' );
+add_filter( 'pre_option_orchard_pc_remote_rules', '__return_true' );
+add_filter( 'pre_option_orchard_pc_rules_status', static function () { return 'Synchronized.'; } );
+"""
+    managed = (bootstrap.replace("define( 'ORCHARD_CACHE_DIR', __DIR__ );", "")
+               .replace("add_filter( 'pre_option_home'", setup + "add_filter( 'pre_option_home'")
+               .replace("'edge' => 0", "'edge' => 1, 'manage_rules' => 1, 'all_public_routes' => 1, 'edge_ttl' => 90"))
+    script.write_text(managed)
+    # The previous origin-only entry cannot become a shared early response when the rule expands.
+    assert response(script, 'normal')[0]['X-Orchard-Cache'] == 'HIT'
+    # Earlier offline tests can leave a full purge and a homepage job unacknowledged.
+    acknowledge = """
+update_option('orchard_page_cache_edge_done', get_option('orchard_page_cache_edge_wanted', ''), false);
+global $wpdb;
+$wpdb->delete($wpdb->prefix.'orchard_pc_index', ['option_name'=>orchard_page_cache_job_name('purge', 'https://orchard.invalid/')]);
+"""
+    wp("orchard_page_cache_content_changed();" + acknowledge)
+    # Simulate a visibility change before the URL revision or the object cache has caught up.
+    wp("""
+global $wpdb;
+$id = wp_insert_post(['post_type'=>'page', 'post_status'=>'publish', 'post_title'=>'Visibility fixture']);
+$ctx = ['url'=>'https://orchard.invalid/visibility-test/', 'epoch'=>get_option('orchard_page_cache_epoch'), 'rev'=>'', 'post_id'=>$id];
+if (!$id || !orchard_page_cache_context_current($ctx, true)) { throw new Exception('Public post missing'); }
+get_post($id);
+foreach ([['post_password'=>'secret'], ['post_password'=>'', 'post_status'=>'draft']] as $change) {
+    $wpdb->update($wpdb->posts, $change, ['ID'=>$id]);
+    if (orchard_page_cache_context_current($ctx, true)) { throw new Exception('Private post eligible'); }
+}
+wp_delete_post($id, true);
+""" + acknowledge)
+    cold, rendered = response(script, 'normal')
+    assert cold['X-Orchard-Cache'] == 'MISS' and b'/apple.png' in rendered, cold.items()
+
+    def check(state, policy, uri='/', **extra):
+        headers, body = response(script, 'normal', uri, extra=extra)
+        assert headers['X-Orchard-Cache'] == state, (state, headers.items())
+        assert headers['Cloudflare-CDN-Cache-Control'] == policy, headers.items()
+        if state == 'EARLY-HIT':
+            assert body == rendered and headers['Cache-Control'].startswith('private,')
+
+    public = 'public, max-age=90'
+    check('EARLY-HIT', public, HTTP_CF_VISITOR='{"scheme":"https"}', HTTP_CF_RAY='fixture')
+    check('HIT', 'no-store', '/?utm_source=fixture')
+    for extra in ({'HTTP_AUTHORIZATION': 'Bearer fixture'}, {'HTTP_COOKIE': 'session=1'},
+                  {'HTTP_DNT': '1'}, {'HTTP_X_FORWARDED_PROTO': 'http'}):
+        check('BYPASS', 'no-store', **extra)
+
+    # A disk entry stays on hand through policy changes and outstanding purge requests.
+    script.write_text(managed.replace("'all_public_routes' => 1", "'all_public_routes' => 0, 'edge_paths' => '/'"))
+    check('EARLY-HIT', public)
+    script.write_text(managed.replace("'all_public_routes' => 1", "'all_public_routes' => 0, 'edge_paths' => '/other/'"))
+    check('EARLY-HIT', 'no-store')
+    script.write_text(managed.replace("'offline-fixture'", "''"))
+    check('HIT', 'no-store')
+    script.write_text(managed.replace("'Synchronized.'", "'Sync failed'"))
+    assert response(script, 'normal')[0]['X-Orchard-Cache'] == 'HIT'
+    script.write_text(managed.replace(setup, setup + "add_filter('orchard_page_cache_negotiated_locale', '__return_true');"))
+    check('HIT', 'no-store')
+    cookie = "add_filter('pre_determine_locale', static function ($locale) { header('Set-Cookie: test=1'); return $locale; });"
+    script.write_text(managed.replace(setup, setup + cookie))
+    check('BYPASS', 'no-store')
+    script.write_text(managed.replace("'ttl' => 0", "'ttl' => 45"))
+    limited, _ = response(script, 'normal')
+    assert limited['X-Orchard-Cache'] == 'EARLY-HIT'
+    assert 0 < int(limited['Cloudflare-CDN-Cache-Control'].split('max-age=')[1]) <= 45
+    script.write_text(managed)
+    wp("update_option('orchard_page_cache_edge_wanted', wp_generate_uuid4(), false);")
+    check('HIT', 'no-store')
+    wp("update_option('orchard_page_cache_edge_done', get_option('orchard_page_cache_edge_wanted'), false);")
+    check('EARLY-HIT', public)
+    for marker in ("orchard_page_cache_job_name('purge', 'https://orchard.invalid/')",
+                   "orchard_page_cache_locale_name(['epoch'=>get_option('orchard_page_cache_epoch'), 'url'=>'https://orchard.invalid/'])"):
+        wp(f"orchard_page_cache_index_set({marker}, '1');")
+        try:
+            check('HIT', 'no-store')
+        finally:
+            wp(f"global $wpdb; $wpdb->delete($wpdb->prefix.'orchard_pc_index', ['option_name'=>{marker}]);")
+        check('EARLY-HIT', public)
+
+    wp("orchard_page_cache_invalidate_urls(array('https://orchard.invalid/'));" + acknowledge)
+    check('MISS', public)
+    check('EARLY-HIT', public)
+
+
 with tempfile.TemporaryDirectory() as work:
     script = Path(work, "index.php")
     script.write_text(bootstrap)
@@ -392,6 +480,7 @@ with tempfile.TemporaryDirectory() as work:
             assert warm['X-Orchard-Cache'] == expected and replayed == rendered, (settings, warm)
             if expected == 'EARLY-HIT':
                 assert warm['Cloudflare-CDN-Cache-Control'] == 'no-store', warm
+        check_managed_edge(script)
     finally:
         wp("orchard_page_cache_sync_early(false);")
 

@@ -195,14 +195,14 @@ foreach ( $explicit_specs as $role => $spec ) {
 	campaign_check( strlen( $expr ) < 2200, "Explicit edge_paths expression for $role unexpectedly bloated (" . strlen( $expr ) . ' B)' );
 	campaign_check( false === strpos( $expr, 'contact' ) && false === strpos( $expr, 'wp-admin' ), "Explicit edge_paths rule for $role kept contact or redundant protected wildcards" );
 }
-// A reviewed, locally cacheable route may use early delivery only outside the managed edge rule.
+// Early delivery must distinguish edge-eligible paths from origin-only paths exactly as the rules do.
 foreach ( array( '/contact', '/en/CONTACT/form', '/contact-us', '/landing/', '/Landing/' ) as $path ) {
 	$early_config = array_merge( orchard_page_cache_settings(), array( 'edge' => 1, 'manage_rules' => 1, 'early_paths' => $path, 'all_public_routes' => 1 ) );
-	campaign_check( orchard_page_cache_early_path_allowed( $path, $early_config ) === $eval_cf_exclusions( $boundary_specs['public']['expression'], $path ),
+	campaign_check( orchard_page_cache_managed_edge_path( $path, $early_config ) === ! $eval_cf_exclusions( $boundary_specs['public']['expression'], $path ),
 		"Early path eligibility disagreed with the site-wide rule for $path" );
 	$early_config['all_public_routes'] = 0;
 	$early_config['edge_paths'] = "/\n/landing/\n/en/CONTACT/form";
-	campaign_check( orchard_page_cache_early_path_allowed( $path, $early_config ) === ( '/landing/' !== $path ),
+	campaign_check( orchard_page_cache_managed_edge_path( $path, $early_config ) === ( '/landing/' === $path ),
 		"Early path eligibility disagreed with the exact edge list for $path" );
 }
 

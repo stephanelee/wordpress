@@ -603,7 +603,7 @@ REGEX;
 		if ( apply_filters( 'orchard_page_cache_negotiated_locale', false, $path ) ) {
 			return false;
 		}
-		$name = 'orchard_pc_v2_' . self::$context['epoch'] . '_l_' . hash( 'sha256', self::$context['url'] );
+		$name = orchard_page_cache_locale_name( self::$context );
 		$seen = (string) orchard_page_cache_index_get( $name );
 		$locale = determine_locale();
 		if ( $locale === orchard_page_cache_site_locale() || $locale === apply_filters( 'orchard_page_cache_url_locale', '', $path ) ) {
@@ -633,10 +633,8 @@ REGEX;
 	private static function public_response( $state, $ttl ) {
 		header( 'X-Orchard-Cache: ' . $state );
 		orchard_page_cache_browser_headers( (int) self::$settings['browser_ttl'], $ttl );
-		$edge_ttl = max( 1, (int) self::$settings['edge_ttl'] );
-		$edge_ttl = $ttl ? min( $edge_ttl, $ttl ) : $edge_ttl;
 		$edge = ( orchard_page_cache_request_value( 'QUERY_STRING' ) ) === '' && self::$settings['edge'] && self::$uniform_locale && orchard_page_cache_credentials() && orchard_page_cache_context_current( self::$context, true );
-		header( 'Cloudflare-CDN-Cache-Control: ' . ( $edge ? 'public, max-age=' . $edge_ttl : 'no-store' ) );
+		orchard_page_cache_edge_headers( $edge, self::$settings['edge_ttl'], $ttl );
 	}
 
 	private static function validate_output( $html, $headers ) {
