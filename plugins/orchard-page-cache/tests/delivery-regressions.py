@@ -144,17 +144,26 @@ orchard_page_cache_content_changed();
         finally:
             other.unlink()
         # A stock loader can delegate to a modified runtime that restricts access.
-        runtime = site / 'wp-content/plugins/orchard-object-cache'
         loader = Path(__file__).resolve().parents[2] / 'orchard-object-cache/src/orchard-object-cache/drop-in.php'
         with tempfile.TemporaryDirectory(dir=script.parent) as fixture:
             plugins = Path(fixture)
-            (plugins / 'orchard-page-cache').symlink_to(runtime.parent / 'orchard-page-cache', target_is_directory=True)
-            (plugins / 'orchard-object-cache').mkdir()
-            (plugins / 'orchard-object-cache/api.php').write_text("<?php define('DONOTCACHEPAGE', true);")
+            (plugins / 'orchard-page-cache').symlink_to(site / 'wp-content/plugins/orchard-page-cache', target_is_directory=True)
+            local = plugins / 'orchard-object-cache'
+            local.mkdir()
+            api = local / 'api.php'
+            api.write_text("<?php define('DONOTCACHEPAGE', true);")
             with other.open('xb') as stream:
                 stream.write(loader.read_bytes())
             try:
-                probe('normal', 'BYPASS', hook=f"define('WP_PLUGIN_DIR', '{plugins}');")
+                hook = f"define('WP_PLUGIN_DIR', '{plugins}');"
+                probe('normal', 'BYPASS', hook=hook)
+                # Identical API bytes loaded through a file symlink can require a different sibling.
+                for filename in ('api.php', 'bootstrap.php', 'storage.php', 'connection.php', 'cache.php'):
+                    (local / filename).write_bytes((loader.parent / filename).read_bytes())
+                (plugins / 'bootstrap.php').write_text("<?php define('DONOTCACHEPAGE', true); require __DIR__.'/orchard-object-cache/bootstrap.php';")
+                api.rename(plugins / 'api.php')
+                api.symlink_to(plugins / 'api.php')
+                probe('normal', 'BYPASS', hook=hook)
             finally:
                 other.unlink()
         probe('normal', 'EARLY-HIT', hook="add_action('shutdown', static function () { file_put_contents(__DIR__.'/shutdown', 'ran'); });")

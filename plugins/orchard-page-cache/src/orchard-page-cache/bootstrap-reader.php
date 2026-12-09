@@ -38,14 +38,17 @@ defined( 'ABSPATH' ) || exit;
 	}
 	// A custom object cache can register access checks or change option values.
 	$object = WP_CONTENT_DIR . '/object-cache.php';
-	// Pin reviewed Orchard Object Cache loaders, including the legacy loader retained on upgrades.
-	if ( is_link( $object ) || ( file_exists( $object ) && ! in_array( @hash_file( 'sha256', $object ), array(
-		'f9d17b5449f730b427f0d65d685d94812d12e573a16707042d4b1b4341b1cc33',
-		'a62734cab76329474d53b303f429ed5da8bca31d4b2116bd77dabe77b1de6733',
-	), true ) ) ) {
+	if ( is_link( $object ) ) {
 		return;
 	}
 	if ( file_exists( $object ) ) {
+		// Pin reviewed Orchard Object Cache loaders, including the legacy loader retained on upgrades.
+		if ( ! is_file( $object ) || ! in_array( @hash_file( 'sha256', $object ), array(
+			'f9d17b5449f730b427f0d65d685d94812d12e573a16707042d4b1b4341b1cc33',
+			'a62734cab76329474d53b303f429ed5da8bca31d4b2116bd77dabe77b1de6733',
+		), true ) ) {
+			return;
+		}
 		// The loader delegates to these files before WordPress reaches the usual reader.
 		$runtime = ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins' ) . '/orchard-object-cache/';
 		$verified = array(
@@ -56,7 +59,9 @@ defined( 'ABSPATH' ) || exit;
 			'connection.php' => 'dc0cf1eac8557d8026dc2e6905ffc10b2c168c25e96ec4106fbadcae8e515fbf',
 		);
 		foreach ( $verified as $file => $digest ) {
-			if ( $digest !== @hash_file( 'sha256', $runtime . $file ) ) {
+			// PHP resolves __DIR__ at the symlink target, which could load different siblings.
+			$path = $runtime . $file;
+			if ( is_link( $path ) || ! is_file( $path ) || $digest !== @hash_file( 'sha256', $path ) ) {
 				return;
 			}
 		}
