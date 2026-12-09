@@ -4,7 +4,7 @@ Tags: page cache, performance, cdn
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.2.31
+Stable tag: 1.2.32
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -49,6 +49,10 @@ Open the site's private `wp-config.php`. Paste these two lines inside its existi
 In WordPress, open Settings > Orchard Page Cache. Enable **Enable Cloudflare HTML headers and purge on changes**. Select **Manage Orchard Cloudflare cache and campaign rules** only if the token has the rule permissions above. Save the settings. Under Cloudflare CDN, select **Check Cloudflare now**. A `CF-Cache-Status: HIT` confirms that Cloudflare served the public homepage from cache.
 
 == Changelog ==
+
+= 1.2.32 =
+* Add optional faster delivery for reviewed public pages with ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP. The reader checks the current database revision and post visibility before serving cached HTML.
+* Preserve normal WordPress startup for custom cache loaders and incompatible hooks, including cron, AJAX, database and shutdown callbacks.
 
 = 1.2.31 =
 * Allow early delivery on reviewed public pages covered by synchronized Orchard-managed Cloudflare rules.
