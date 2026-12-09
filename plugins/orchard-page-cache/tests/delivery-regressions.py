@@ -90,6 +90,90 @@ def wp(code):
                                    env=dict(os.environ, ORCHARD_WP=str(site)), text=True).strip()
 
 
+def check_fast_bootstrap(script):
+    # Use real options. A shutdown marker distinguishes a database-stage hit from the MU fallback.
+    fast = """<?php
+define('WP_CACHE', true);
+define('WP_USE_THEMES', true);
+define('ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP', true);
+define('ORCHARD_CF_ZONE_ID', str_repeat('0', 32));
+define('ORCHARD_CF_API_TOKEN', 'offline-fixture');
+require_once getenv('ORCHARD_WP') . '/wp-includes/plugin.php';
+add_filter('pre_http_request', static function () { return new WP_Error('offline'); });
+register_shutdown_function(static function () {
+    file_put_contents(__DIR__.'/stage', function_exists('wp_cache_init') ? 'normal' : 'fast');
+});
+add_filter('template_include', static function () { return __DIR__.'/template.php'; }, PHP_INT_MAX);
+require getenv('ORCHARD_WP') . '/wp-blog-header.php';
+"""
+    marker = script.parent / 'stage'
+
+    def probe(stage, state, extra=None, hook=''):
+        script.write_text(fast.replace("register_shutdown_function(", hook + "register_shutdown_function("))
+        marker.unlink(missing_ok=True)
+        headers, body = response(script, 'normal', extra=extra)
+        assert headers['X-Orchard-Cache'] == state and marker.read_text() == stage, (headers.items(), marker.read_text(), body[:300])
+        return headers, body
+
+    offline = "add_filter('pre_http_request', static function () { return new WP_Error('offline'); });"
+    saved = wp("echo base64_encode(wp_json_encode(array_map('get_option', ['orchard_page_cache_settings','orchard_pc_remote_rules','orchard_pc_rules_status'])));")
+    ack = """update_option('orchard_page_cache_edge_done',get_option('orchard_page_cache_edge_wanted',''),false);
+global $wpdb; $wpdb->delete($wpdb->prefix.'orchard_pc_index',['option_name'=>orchard_page_cache_job_name('purge',home_url('/'))]);"""
+    try:
+        wp(offline + """
+$s=orchard_page_cache_settings();
+$s=array_replace($s,['early'=>1,'early_paths'=>'/','edge'=>1,'manage_rules'=>1,'all_public_routes'=>1,
+    'preload'=>0,'recent_warm'=>0,'edge_ttl'=>120,'ttl'=>300,'exclusions'=>'']);
+update_option('orchard_page_cache_settings',$s);
+update_option('orchard_pc_remote_rules',1);
+update_option('orchard_pc_rules_status','Synchronized.');
+orchard_page_cache_content_changed();
+""" + ack)
+        _, original = probe('normal', 'MISS')
+        headers, replay = probe('fast', 'EARLY-HIT')
+        assert original == replay and b'/apple.png' in replay and headers['Cloudflare-CDN-Cache-Control'] == 'public, max-age=120'
+        for extra in ({'HTTP_COOKIE': 'session=1'}, {'HTTP_AUTHORIZATION': 'Bearer token'}, {'HTTP_DNT': '1'},
+                      {'HTTP_X_FORWARDED_PROTO': 'http'}, {'HTTP_RANGE': 'bytes=0-10'}):
+            assert probe('normal', 'BYPASS', extra)[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+        other = site / 'wp-content/object-cache.php'
+        # Only touch a file we exclusively created in the disposable installation.
+        with other.open('x') as stream:
+            stream.write("<?php define('DONOTCACHEPAGE', true);")
+        try:
+            probe('normal', 'BYPASS')
+        finally:
+            other.unlink()
+        mu = script.parent / 'mu'
+        mu.mkdir()
+        (mu / 'private.php').write_text("<?php define('DONOTCACHEPAGE', true);")
+        probe('normal', 'BYPASS', hook="define('WPMU_PLUGIN_DIR', __DIR__.'/mu');")
+        probe('normal', 'EARLY-HIT', hook="add_filter('enable_loading_object_cache_dropin', '__return_false');")
+        probe('normal', 'EARLY-HIT', hook="add_action('muplugins_loaded', static function () {});")
+        probe('normal', 'BYPASS', hook="add_action('muplugins_loaded', static function () { define('DONOTCACHEPAGE',true); });")
+        probe('normal', 'HIT', hook="add_filter('pre_option_orchard_pc_rules_status', static function () {return 'Failed';});")
+        wp(offline + "orchard_page_cache_index_set(orchard_page_cache_job_name('purge',home_url('/')), '1');")
+        assert probe('normal', 'HIT')[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+        wp(offline + ack)
+        probe('fast', 'EARLY-HIT')
+        wp(offline + "update_option('orchard_page_cache_edge_wanted',wp_generate_uuid4());")
+        assert probe('normal', 'HIT')[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+        wp(offline + ack)
+        probe('fast', 'EARLY-HIT')
+        wp(offline + "orchard_page_cache_invalidate_urls([home_url('/')]);" + ack)
+        probe('normal', 'MISS')
+        probe('fast', 'EARLY-HIT')
+        wp(offline + "orchard_page_cache_content_changed();" + ack)
+        probe('normal', 'MISS')
+        probe('fast', 'EARLY-HIT')
+        wp(offline + "$s=orchard_page_cache_settings();$s['edge']=0;update_option('orchard_page_cache_settings',$s);")
+        probe('normal', 'MISS')
+        assert probe('fast', 'EARLY-HIT')[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+    finally:
+        wp(offline + "$saved=json_decode(base64_decode('" + saved + "'),true);"
+           "foreach(['orchard_page_cache_settings','orchard_pc_remote_rules','orchard_pc_rules_status'] as $k=>$name) {"
+           "if(false===$saved[$k])delete_option($name);else update_option($name,$saved[$k]);}")
+
+
 def check_managed_edge(script):
     # Use the installed drop-in and real database markers. All HTTP calls are blocked by the fixture.
     setup = """
@@ -118,7 +202,7 @@ $id = wp_insert_post(['post_type'=>'page', 'post_status'=>'publish', 'post_title
 $ctx = ['url'=>'https://orchard.invalid/visibility-test/', 'epoch'=>get_option('orchard_page_cache_epoch'), 'rev'=>'', 'post_id'=>$id];
 if (!$id || !orchard_page_cache_context_current($ctx, true)) { throw new Exception('Public post missing'); }
 get_post($id);
-foreach ([['post_password'=>'secret'], ['post_password'=>'', 'post_status'=>'draft']] as $change) {
+foreach ([['post_password'=>'secret'], ['post_password'=>' '], ['post_password'=>'', 'post_status'=>'PUBLISH'], ['post_status'=>'draft']] as $change) {
     $wpdb->update($wpdb->posts, $change, ['ID'=>$id]);
     if (orchard_page_cache_context_current($ctx, true)) { throw new Exception('Private post eligible'); }
 }
@@ -481,6 +565,7 @@ with tempfile.TemporaryDirectory() as work:
             if expected == 'EARLY-HIT':
                 assert warm['Cloudflare-CDN-Cache-Control'] == 'no-store', warm
         check_managed_edge(script)
+        check_fast_bootstrap(script)
     finally:
         wp("orchard_page_cache_sync_early(false);")
 

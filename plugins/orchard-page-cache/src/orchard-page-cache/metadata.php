@@ -53,22 +53,28 @@ function orchard_page_cache_locale_name( $context ) {
 function orchard_page_cache_context_current( $context, $edge = false ) {
 	global $wpdb;
 	$revision = orchard_page_cache_revision_name( $context['epoch'], $context['url'] );
-	$sql = "SELECT e.option_value AS epoch, r.option_value AS revision FROM $wpdb->options e
-		LEFT JOIN {$wpdb->prefix}orchard_pc_index r ON r.option_name=%s WHERE e.option_name='orchard_page_cache_epoch'";
+	$singular = ! empty( $context['post_id'] );
 	$args = array( $revision );
+	$sql = 'SELECT e.option_value AS epoch, r.option_value AS revision';
+	if ( $singular ) {
+		$sql .= ', p.post_status, LENGTH(p.post_password) AS password_bytes';
+	}
+	$sql .= " FROM $wpdb->options e LEFT JOIN {$wpdb->prefix}orchard_pc_index r ON r.option_name=%s";
+	if ( $singular ) {
+		$sql .= " INNER JOIN $wpdb->posts p ON p.ID=%d";
+		$args[] = $context['post_id'];
+	}
+	$sql .= " WHERE e.option_name='orchard_page_cache_epoch'";
 	if ( $edge ) {
 		$args[] = orchard_page_cache_job_name( 'purge', $context['url'] );
 		$args[] = orchard_page_cache_locale_name( $context );
 		$sql .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (%s,%s))
 			AND COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_wanted'),'')
 			= COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_done'),'')";
-		// A persistent object cache can still hold a public post during a visibility change.
-		if ( ! empty( $context['post_id'] ) ) {
-			$sql .= " AND EXISTS (SELECT 1 FROM $wpdb->posts WHERE ID=%d AND post_status='publish' AND post_password='')";
-			$args[] = $context['post_id'];
-		}
 	}
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- SQL assembled solely from fixed clauses above.
 	$row = $wpdb->get_row( $wpdb->prepare( $sql, $args ) );
-	return $row && $row->epoch === $context['epoch'] && (string) $row->revision === $context['rev'];
+	// Match get_post() strictly even on case-insensitive, space-padding database collations.
+	return $row && $row->epoch === $context['epoch'] && (string) $row->revision === $context['rev'] &&
+		( ! $singular || ( 'publish' === $row->post_status && '0' === (string) $row->password_bytes ) );
 }

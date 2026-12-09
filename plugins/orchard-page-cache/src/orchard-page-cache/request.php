@@ -64,12 +64,12 @@ function orchard_page_cache_forwarded_headers_ok( $home = null, $server_slashed 
 	return orchard_page_cache_request_value( 'HTTP_X_FORWARDED_PORT', $public_port ) === $public_port;
 }
 
-function orchard_page_cache_early_dir_valid( $dir ) {
+function orchard_page_cache_early_dir_valid( $dir, $home = null ) {
 	if ( ! is_string( $dir ) || '' === $dir || realpath( $dir ) !== $dir || 'disk_cache' !== basename( $dir ) ) {
 		return false;
 	}
 	if ( ! defined( 'ORCHARD_CACHE_DIR' ) ) {
-		return $dir === Orchard_Page_Store::directory( false );
+		return $dir === Orchard_Page_Store::directory( false, $home );
 	}
 	// The custom directory name uses pluggable functions unavailable during early delivery.
 	$parent = ORCHARD_CACHE_DIR;
@@ -177,7 +177,7 @@ function orchard_page_cache_managed_edge_path( $path, $config ) {
 		( ! empty( $config['all_public_routes'] ) || in_array( $path, orchard_page_cache_lines( $config['edge_paths'] ?? '' ), true ) );
 }
 
-function orchard_page_cache_early_path_allowed( $path, $config ) {
+function orchard_page_cache_early_path_allowed( $path, $config, $snapshot = null ) {
 	if ( ! orchard_page_cache_early_path_matches( $path, $config['early_paths'] ?? '' ) || ! orchard_page_cache_public_path( $path, $config['exclusions'] ?? '' ) ) {
 		return false;
 	}
@@ -190,9 +190,15 @@ function orchard_page_cache_early_path_allowed( $path, $config ) {
 	if ( ! orchard_page_cache_managed_edge_path( $path, $config ) ) {
 		return true;
 	}
-	$root = trailingslashit( (string) wp_parse_url( get_option( 'home' ), PHP_URL_PATH ) );
-	return 0 === strpos( $path, $root ) && '' === orchard_page_cache_request_value( 'QUERY_STRING' ) && orchard_page_cache_credentials() &&
-		get_option( 'orchard_pc_remote_rules' ) && 'Synchronized.' === get_option( 'orchard_pc_rules_status' );
+	$home = null === $snapshot ? wp_parse_url( get_option( 'home' ) ) : parse_url( $snapshot['home'] );
+	$root = trailingslashit( $home['path'] ?? '' );
+	if ( 0 !== strpos( $path, $root ) || '' !== orchard_page_cache_request_value( 'QUERY_STRING' ) || ! orchard_page_cache_credentials() ) {
+		return false;
+	}
+	if ( null !== $snapshot ) {
+		return ! empty( $snapshot['orchard_pc_remote_rules'] ) && 'Synchronized.' === ( $snapshot['orchard_pc_rules_status'] ?? '' );
+	}
+	return get_option( 'orchard_pc_remote_rules' ) && 'Synchronized.' === get_option( 'orchard_pc_rules_status' );
 }
 
 function orchard_page_cache_public_path( $path, $exclusions ) {
