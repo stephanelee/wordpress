@@ -48,7 +48,10 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Hash the exact request bytes before WordPress adds slashes.
-	$url = ( is_ssl() ? 'https://' : 'http://' ) . $_SERVER['HTTP_HOST'] . $_SERVER['REQUEST_URI'];
+	$host = $_SERVER['HTTP_HOST'];
+	$origin = ( is_ssl() ? 'https://' : 'http://' ) . $host;
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Compare the raw URI to the verified request path below.
+	$url = $origin . $_SERVER['REQUEST_URI'];
 	// Join only the epoch row to its URL revision. The final check repeats both after reading the body.
 	$slots = implode( ',', array_fill( 0, count( $names ), '%s' ) );
 	$previous = $wpdb->suppress_errors();
@@ -65,6 +68,12 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	$options = array_column( $rows, 'option_value', 'option_name' );
+	// wp_parse_url() is not loaded yet. Leave ports, subdirectories and noncanonical hosts to WordPress.
+	if ( ! preg_match( '/^[a-zA-Z0-9.-]+$/D', $host ) ||
+		! in_array( $options['home'] ?? '', array( $origin, $origin . '/' ), true ) ) {
+		return;
+	}
+	$options['parsed_home'] = array( 'scheme' => is_ssl() ? 'https' : 'http', 'host' => $host );
 	$options['request_url'] = $url;
 	$options['revision'] = (string) ( array_column( $rows, 'revision', 'option_name' )['orchard_page_cache_epoch'] ?? '' );
 	if ( empty( $options['siteurl'] ) || empty( $options['home'] ) || '1' !== ( $options['orchard_pc_index_version'] ?? '' ) ) {

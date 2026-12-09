@@ -190,7 +190,7 @@ function orchard_page_cache_early_path_allowed( $path, $config, $snapshot = null
 	if ( ! orchard_page_cache_managed_edge_path( $path, $config ) ) {
 		return true;
 	}
-	$home = null === $snapshot ? wp_parse_url( get_option( 'home' ) ) : parse_url( $snapshot['home'] );
+	$home = null === $snapshot ? wp_parse_url( get_option( 'home' ) ) : $snapshot['parsed_home'];
 	$root = trailingslashit( $home['path'] ?? '' );
 	if ( 0 !== strpos( $path, $root ) || '' !== orchard_page_cache_request_value( 'QUERY_STRING' ) || ! orchard_page_cache_credentials() ) {
 		return false;

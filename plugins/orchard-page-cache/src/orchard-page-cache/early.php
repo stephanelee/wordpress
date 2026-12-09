@@ -52,7 +52,7 @@ defined( 'ABSPATH' ) || exit;
 	if ( $accept !== '*/*' && ( ! preg_match( '~^text/html(?:,|$)~i', $accept ) || stripos( $accept, 'json' ) !== false ) ) {
 		return;
 	}
-	$home = $fast ? parse_url( $snapshot['home'] ) : wp_parse_url( get_option( 'home' ) );
+	$home = $fast ? $snapshot['parsed_home'] : wp_parse_url( get_option( 'home' ) );
 	if ( empty( $home['host'] ) || empty( $home['scheme'] ) ) {
 		return;
 	}
