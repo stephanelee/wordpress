@@ -23,7 +23,7 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
-	foreach ( array( 'all', 'shutdown', 'pre_option', 'pre_wp_load_alloptions', 'pre_cache_alloptions', 'alloptions', 'locale', 'determine_locale', 'pre_determine_locale',
+	foreach ( array( 'all', 'shutdown', 'wp_doing_cron', 'wp_doing_ajax', 'pre_option', 'pre_wp_load_alloptions', 'pre_cache_alloptions', 'alloptions', 'locale', 'determine_locale', 'pre_determine_locale',
 		'orchard_page_cache_bypass', 'orchard_page_cache_negotiated_locale' ) as $hook ) {
 		if ( has_filter( $hook ) ) {
 			return;

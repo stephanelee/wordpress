@@ -166,6 +166,13 @@ orchard_page_cache_content_changed();
                 probe('normal', 'BYPASS', hook=hook)
             finally:
                 other.unlink()
+        # Register after wp_debug_mode(), which itself calls wp_doing_ajax() very early.
+        for name in ('wp_doing_cron', 'wp_doing_ajax'):
+            hook = """add_filter('enable_loading_advanced_cache_dropin', static function ($enabled) {
+                add_filter('%s', static function ($value) { return $value || wp_cache_get('orchard_test_override'); });
+                return $enabled;
+            });""" % name
+            assert probe('normal', 'EARLY-HIT', hook=hook)[1] == original
         probe('normal', 'EARLY-HIT', hook="add_action('shutdown', static function () { file_put_contents(__DIR__.'/shutdown', 'ran'); });")
         assert (script.parent / 'shutdown').read_text() == 'ran'
         mu = script.parent / 'mu'
