@@ -143,6 +143,22 @@ orchard_page_cache_content_changed();
             probe('normal', 'BYPASS')
         finally:
             other.unlink()
+        # A stock loader can delegate to a modified runtime that restricts access.
+        runtime = site / 'wp-content/plugins/orchard-object-cache'
+        loader = Path(__file__).resolve().parents[2] / 'orchard-object-cache/src/orchard-object-cache/drop-in.php'
+        with tempfile.TemporaryDirectory(dir=script.parent) as fixture:
+            plugins = Path(fixture)
+            (plugins / 'orchard-page-cache').symlink_to(runtime.parent / 'orchard-page-cache', target_is_directory=True)
+            (plugins / 'orchard-object-cache').mkdir()
+            (plugins / 'orchard-object-cache/api.php').write_text("<?php define('DONOTCACHEPAGE', true);")
+            with other.open('xb') as stream:
+                stream.write(loader.read_bytes())
+            try:
+                probe('normal', 'BYPASS', hook=f"define('WP_PLUGIN_DIR', '{plugins}');")
+            finally:
+                other.unlink()
+        probe('normal', 'EARLY-HIT', hook="add_action('shutdown', static function () { file_put_contents(__DIR__.'/shutdown', 'ran'); });")
+        assert (script.parent / 'shutdown').read_text() == 'ran'
         mu = script.parent / 'mu'
         mu.mkdir()
         (mu / 'private.php').write_text("<?php define('DONOTCACHEPAGE', true);")
@@ -168,6 +184,12 @@ orchard_page_cache_content_changed();
         wp(offline + "$s=orchard_page_cache_settings();$s['edge']=0;update_option('orchard_page_cache_settings',$s);")
         probe('normal', 'MISS')
         assert probe('fast', 'EARLY-HIT')[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+        # Simulate losing database eligibility after reading the body. The normal variant is still warm.
+        deny = """add_filter('query', static function ($sql) {
+            return strpos($sql, 'SELECT e.option_value AS epoch, r.option_value AS revision') === 0 ? $sql.' AND 1=0' : $sql;
+        });"""
+        assert probe('normal', 'BYPASS', hook=deny)[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+        probe('fast', 'EARLY-HIT')
     finally:
         wp(offline + "$saved=json_decode(base64_decode('" + saved + "'),true);"
            "foreach(['orchard_page_cache_settings','orchard_pc_remote_rules','orchard_pc_rules_status'] as $k=>$name) {"

@@ -106,6 +106,10 @@ defined( 'ABSPATH' ) || exit;
 	}
 	$verify = $edge || ( defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP );
 	if ( $verify && ! orchard_page_cache_context_current( $entry[3], $edge ) ) {
+		// Only an edge-only denial (such as a pending purge) may fall back to a normal cache hit.
+		if ( ! $edge || ! orchard_page_cache_context_current( $entry[3] ) ) {
+			add_filter( 'orchard_page_cache_bypass', '__return_true', PHP_INT_MAX );
+		}
 		return;
 	}
 	$remaining = $ttl ? $entry[2] + $ttl - time() : 0;
