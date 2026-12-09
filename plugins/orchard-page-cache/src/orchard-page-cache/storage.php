@@ -9,8 +9,8 @@ final class Orchard_Page_Store {
 	const LIMIT = 2097152;
 	const GUARD = "# Orchard Page Cache\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder deny,allow\nDeny from all\n</IfModule>\n";
 
-	private static function site_name() {
-		$home = wp_parse_url( get_option( 'home' ) );
+	private static function site_name( $home ) {
+		$home = $home ?? wp_parse_url( get_option( 'home' ) );
 		if ( empty( $home['host'] ) || ! in_array( $home['scheme'] ?? '', array( 'http', 'https' ), true ) ) {
 			return false;
 		}
@@ -110,11 +110,11 @@ final class Orchard_Page_Store {
 		return ! is_link( $dir . '/.htaccess' ) && ( ! file_exists( $dir . '/.htaccess' ) || self::guard( $dir, false ) );
 	}
 
-	public static function directory( $create ) {
-		return self::site_directory( $create, false );
+	public static function directory( $create, $home = null ) {
+		return self::site_directory( $create, false, $home );
 	}
 
-	private static function site_directory( $create, $old_default ) {
+	private static function site_directory( $create, $old_default, $home = null ) {
 		$override = defined( 'ORCHARD_CACHE_DIR' );
 		$base = self::base_directory( $override ? ORCHARD_CACHE_DIR : WP_CONTENT_DIR, $override && $create );
 		if ( $base && ! $override && ! $old_default ) {
@@ -129,7 +129,7 @@ final class Orchard_Page_Store {
 		}
 		$site = $root;
 		if ( ! $override ) {
-			$name = self::site_name();
+			$name = self::site_name( $home );
 			$site = $name ? self::child_directory( $root, $name, $create ) : false;
 			if ( ! $site || ! self::inherited_guard( $site ) ) {
 				return false;

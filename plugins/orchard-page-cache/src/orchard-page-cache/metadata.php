@@ -62,11 +62,11 @@ function orchard_page_cache_context_current( $context, $edge = false ) {
 		$sql .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (%s,%s))
 			AND COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_wanted'),'')
 			= COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_done'),'')";
-		// A persistent object cache can still hold a public post during a visibility change.
-		if ( ! empty( $context['post_id'] ) ) {
-			$sql .= " AND EXISTS (SELECT 1 FROM $wpdb->posts WHERE ID=%d AND post_status='publish' AND post_password='')";
-			$args[] = $context['post_id'];
-		}
+	}
+	// Match get_post() strictly even on case-insensitive, space-padding database collations.
+	if ( ! empty( $context['post_id'] ) ) {
+		$sql .= " AND EXISTS (SELECT 1 FROM $wpdb->posts WHERE ID=%d AND HEX(post_status)=HEX('publish') AND LENGTH(post_password)=0)";
+		$args[] = $context['post_id'];
 	}
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- SQL assembled solely from fixed clauses above.
 	$row = $wpdb->get_row( $wpdb->prepare( $sql, $args ) );

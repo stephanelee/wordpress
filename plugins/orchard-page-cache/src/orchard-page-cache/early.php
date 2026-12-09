@@ -1,7 +1,7 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-( static function () {
+( static function ( $snapshot ) {
 	// Runs from the advanced-cache drop-in, before ordinary plugins and the main query.
 	if ( ! defined( 'WP_CACHE' ) || ! WP_CACHE || ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) ||
 		( defined( 'WP_CLI' ) && WP_CLI ) || wp_doing_cron() || wp_doing_ajax() || is_admin() || headers_sent() ||
@@ -16,18 +16,21 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
-	$plugin = plugin_basename( __DIR__ . '/orchard-page-cache.php' );
-	if ( ! in_array( $plugin, (array) get_option( 'active_plugins' ), true ) ) {
+	$fast = null !== $snapshot;
+	if ( ! $fast && ! in_array( plugin_basename( __DIR__ . '/orchard-page-cache.php' ), (array) get_option( 'active_plugins' ), true ) ) {
 		return;
 	}
-	$config = get_option( 'orchard_page_cache_settings', array() );
+	$config = $fast ? $snapshot['orchard_page_cache_settings'] : get_option( 'orchard_page_cache_settings', array() );
 	if ( empty( $config['early'] ) ) {
 		return;
 	}
 	require_once __DIR__ . '/request.php';
 	require_once __DIR__ . '/storage.php';
+	if ( $fast && ( $snapshot['orchard_pc_release'] ?? '' ) !== ORCHARD_CACHE_RELEASE ) {
+		return;
+	}
 	$path = orchard_page_cache_request_path( $config['campaigns'] ?? true, $config['excluded_campaign_tags'] ?? '' );
-	if ( ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_early_path_allowed( $path, $config ) ) {
+	if ( ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_early_path_allowed( $path, $config, $snapshot ) ) {
 		return;
 	}
 	$allowed = array( 'HTTP_HOST', 'HTTP_ACCEPT', 'HTTP_ACCEPT_LANGUAGE', 'HTTP_ACCEPT_ENCODING', 'HTTP_USER_AGENT', 'HTTP_CONNECTION',
@@ -49,25 +52,35 @@ defined( 'ABSPATH' ) || exit;
 	if ( $accept !== '*/*' && ( ! preg_match( '~^text/html(?:,|$)~i', $accept ) || stripos( $accept, 'json' ) !== false ) ) {
 		return;
 	}
-	$home = wp_parse_url( get_option( 'home' ) );
+	$home = $fast ? $snapshot['parsed_home'] : wp_parse_url( get_option( 'home' ) );
+	if ( empty( $home['host'] ) || empty( $home['scheme'] ) ) {
+		return;
+	}
 	$host = $home['host'] . ( isset( $home['port'] ) ? ':' . $home['port'] : '' );
 	if ( strcasecmp( $host, orchard_page_cache_request_value( 'HTTP_HOST' ) ) !== 0 || $home['scheme'] !== ( is_ssl() ? 'https' : 'http' ) ||
 		! orchard_page_cache_forwarded_headers_ok( $home ) ) {
 		return;
 	}
 	$url = $home['scheme'] . '://' . $host . $path;
-	$epoch = get_option( 'orchard_page_cache_epoch' );
-	if ( ! $epoch || ! get_option( 'orchard_pc_index_version' ) ) {
+	$epoch = $fast ? ( $snapshot['orchard_page_cache_epoch'] ?? '' ) : get_option( 'orchard_page_cache_epoch' );
+	if ( ! $epoch || ( ! $fast && ! get_option( 'orchard_pc_index_version' ) ) ) {
 		return;
 	}
-	$rev = (string) orchard_page_cache_index_get( orchard_page_cache_revision_name( $epoch, $url ) );
-	global $wpdb;
-	if ( $wpdb->last_error ) {
-		return;
+	if ( $fast ) {
+		if ( $snapshot['request_url'] !== $url ) {
+			return;
+		}
+		$rev = $snapshot['revision'];
+	} else {
+		global $wpdb;
+		$rev = (string) orchard_page_cache_index_get( orchard_page_cache_revision_name( $epoch, $url ) );
+		if ( $wpdb->last_error ) {
+			return;
+		}
 	}
 	$key = orchard_page_cache_early_key( array( 'epoch' => $epoch, 'url' => $url, 'rev' => $rev ) );
-	$dir = get_option( 'orchard_pc_early_dir', '' );
-	if ( ! orchard_page_cache_early_dir_valid( $dir ) ) {
+	$dir = $fast ? ( $snapshot['orchard_pc_early_dir'] ?? '' ) : get_option( 'orchard_pc_early_dir', '' );
+	if ( ! orchard_page_cache_early_dir_valid( $dir, $home ) ) {
 		return;
 	}
 	$ttl = max( 0, min( DAY_IN_SECONDS, (int) ( $config['ttl'] ?? DAY_IN_SECONDS ) ) );
@@ -77,16 +90,26 @@ defined( 'ABSPATH' ) || exit;
 		$entry[3]['url'] !== $url || $entry[3]['rev'] !== $rev || $entry[3]['epoch'] !== $epoch ) {
 		return;
 	}
-	if ( ! empty( $entry[3]['post_id'] ) ) {
+	if ( ! $fast && ! empty( $entry[3]['post_id'] ) ) {
 		$post = get_post( $entry[3]['post_id'] );
 		if ( ! $post || $post->post_status !== 'publish' || $post->post_password !== '' ) {
 			return;
 		}
 	}
 	$edge = orchard_page_cache_managed_edge_path( $path, $config );
-	if ( $edge && ( ! isset( $entry[3]['edge_locale'] ) || $entry[3]['edge_locale'] !== orchard_page_cache_site_locale() ||
-		has_filter( 'orchard_page_cache_negotiated_locale' ) || determine_locale() !== $entry[3]['edge_locale'] ||
-		! orchard_page_cache_context_current( $entry[3], true ) ) ) {
+	if ( $edge ) {
+		$locale = $fast ? ( ( $snapshot['WPLANG'] ?? '' ) ?: 'en_US' ) : orchard_page_cache_site_locale();
+		if ( ( $entry[3]['edge_locale'] ?? '' ) !== $locale || has_filter( 'orchard_page_cache_negotiated_locale' ) ||
+			( ! $fast && determine_locale() !== $locale ) ) {
+			return;
+		}
+	}
+	$verify = $edge || ( defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP );
+	if ( $verify && ! orchard_page_cache_context_current( $entry[3], $edge ) ) {
+		// Only an edge-only denial (such as a pending purge) may fall back to a normal cache hit.
+		if ( ! $edge || ! orchard_page_cache_context_current( $entry[3] ) ) {
+			add_filter( 'orchard_page_cache_bypass', '__return_true', PHP_INT_MAX );
+		}
 		return;
 	}
 	$remaining = $ttl ? $entry[2] + $ttl - time() : 0;
@@ -119,4 +142,4 @@ defined( 'ABSPATH' ) || exit;
 	header( 'X-Orchard-Cache: EARLY-HIT' );
 	echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
 	exit;
-} )();
+} )( $orchard_page_cache_snapshot ?? null );
