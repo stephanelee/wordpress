@@ -86,7 +86,7 @@ function orchard_page_cache_sync_early( $enabled = null ) {
 function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
 	$config = orchard_page_cache_settings();
 	if ( ! $config['early'] || has_filter( 'orchard_page_cache_bypass' ) || ! empty( $_COOKIE ) ||
-		! orchard_page_cache_early_path_matches( wp_parse_url( $ctx['url'], PHP_URL_PATH ), $config['early_paths'] ) ) {
+		! orchard_page_cache_early_path_allowed( wp_parse_url( $ctx['url'], PHP_URL_PATH ), $config ) ) {
 		return;
 	}
 	$replay = array();
@@ -215,17 +215,6 @@ function orchard_page_cache_cf( $method, $path, $data = null ) {
 		return new WP_Error( 'cf_' . $code, 'Cloudflare request failed (HTTP ' . $code . ').' );
 	}
 	return $reply['result'] ?? array();
-}
-
-function orchard_page_cache_edge_protected_path( $path ) {
-	$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
-	$segments  = array_filter( explode( '/', strtolower( (string) $path ) ), 'strlen' );
-	foreach ( $segments as $segment ) {
-		if ( in_array( $segment, $protected, true ) ) {
-			return true;
-		}
-	}
-	return false;
 }
 
 function orchard_page_cache_rule_specs( $config ) {

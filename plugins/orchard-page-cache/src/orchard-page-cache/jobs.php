@@ -384,11 +384,27 @@ function orchard_page_cache_request_url( $path ) {
 	return $parts['scheme'] . '://' . $parts['host'] . ( isset( $parts['port'] ) ? ':' . $parts['port'] : '' ) . $path;
 }
 
-function orchard_page_cache_recent( $url ) {
-	if ( ! orchard_page_cache_settings()['recent_warm'] ) {
+function orchard_page_cache_recent_slot( $url ) {
+	return 'orchard_pc_recent_slot_' . ( hexdec( substr( hash( 'sha256', $url ), 0, 6 ) ) % 64 );
+}
+
+function orchard_page_cache_request_state( $url, $epoch, $recent_warm ) {
+	if ( ! $recent_warm ) {
+		return array( orchard_page_cache_revision( $url, $epoch ), 0 );
+	}
+	global $wpdb;
+	$revision = orchard_page_cache_revision_name( $epoch, $url );
+	$slot = orchard_page_cache_recent_slot( $url );
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read both request markers by their unique names.
+	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name,option_value FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (%s,%s)", $revision, $slot ), OBJECT_K );
+	return array( (string) ( $rows[ $revision ]->option_value ?? '' ), (int) substr( $rows[ $slot ]->option_value ?? '', 0, 10 ) );
+}
+
+function orchard_page_cache_recent( $url, $sampled_at = 0 ) {
+	if ( ! orchard_page_cache_settings()['recent_warm'] || $sampled_at + 600 > time() ) {
 		return;
 	}
-	$slot = orchard_page_cache_recent_slots()[ hexdec( substr( hash( 'sha256', $url ), 0, 6 ) ) % 64 ];
+	$slot = orchard_page_cache_recent_slot( $url );
 	$seen = (int) substr( (string) orchard_page_cache_index_get( $slot ), 0, 10 );
 	if ( $seen + 600 > time() ) {
 		return;

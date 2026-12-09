@@ -212,6 +212,10 @@ with tempfile.TemporaryDirectory() as work:
         assert headers["X-Orchard-Cache"] == expected, (expected, headers.items())
     headers, _ = response(script, "early", extra=proxy)
     assert headers["X-Orchard-Cache"] == "EARLY-HIT", headers
+    # Apache may export an empty authorization variable even on anonymous GETs.
+    for value, expected in (("", "EARLY-HIT"), ("0", "BYPASS"), ("Bearer fixture", "BYPASS")):
+        headers, _ = response(script, "early", extra={"HTTP_AUTHORIZATION": value})
+        assert headers["X-Orchard-Cache"] == expected, (value, headers.items())
     for forwarded in ({"HTTP_X_FORWARDED_PROTO": "http"}, {"HTTP_X_FORWARDED_PROTO": "https, http"},
                       {"HTTP_CF_VISITOR": '{"scheme":"http"}'}, {"HTTP_CF_VISITOR": "https"},
                       {"HTTP_X_FORWARDED_PORT": "8443"}, {"HTTP_X_FORWARDED_PORT": "443, 8443"}):
@@ -368,9 +372,30 @@ with tempfile.TemporaryDirectory() as work:
         for state in ('MISS', 'EARLY-HIT'):
             headers, body = response(script, 'normal')
             assert headers['X-Orchard-Cache'] == state and b'/apple.png' in body, (headers, body[:300])
+        # Keep a published entry on disk as the configured scope changes, so each read must check the current rule.
+        wp("orchard_page_cache_content_changed();")
+        for managed, site_wide, edge_paths, early_paths, expected in (
+            (1, 0, '/edge/', '/', 'EARLY-HIT'),
+            (1, 0, '/', '/', 'HIT'),
+            (1, 1, '', '/', 'HIT'),
+            (0, 0, '/edge/', '/', 'HIT'),
+            (1, 0, '/edge/', '/other/', 'HIT'),
+        ):
+            settings = (f"'edge' => 1, 'manage_rules' => {managed}, 'all_public_routes' => {site_wide}, "
+                        f"'edge_paths' => '{edge_paths}', 'early_paths' => '{early_paths}'")
+            script.write_text(bootstrap.replace("define( 'ORCHARD_CACHE_DIR', __DIR__ );", "")
+                              .replace("'early_paths' => '/', 'edge' => 0", settings))
+            if expected == 'EARLY-HIT':
+                cold, rendered = response(script, 'normal')
+                assert cold['X-Orchard-Cache'] == 'MISS' and b'/apple.png' in rendered, cold
+            warm, replayed = response(script, 'normal')
+            assert warm['X-Orchard-Cache'] == expected and replayed == rendered, (settings, warm)
+            if expected == 'EARLY-HIT':
+                assert warm['Cloudflare-CDN-Cache-Control'] == 'no-store', warm
     finally:
         wp("orchard_page_cache_sync_early(false);")
 
+    script.write_text(bootstrap)
     wp("orchard_page_cache_content_changed();")
     for _ in range(2):
         headers, body = response(script, 'stream')
