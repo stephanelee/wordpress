@@ -1,11 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-function orchard_page_cache_credentials() {
-	return defined( 'ORCHARD_CF_ZONE_ID' ) && preg_match( '/^[0-9a-f]{32}$/iD', ORCHARD_CF_ZONE_ID )
-		&& defined( 'ORCHARD_CF_API_TOKEN' ) && is_string( ORCHARD_CF_API_TOKEN ) && ORCHARD_CF_API_TOKEN !== '';
-}
-
 function orchard_page_cache_option_raw( $name ) {
 	global $wpdb;
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read committed edge purge markers directly, bypassing stale object-cache entries.

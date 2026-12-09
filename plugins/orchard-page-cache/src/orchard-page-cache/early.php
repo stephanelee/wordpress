@@ -4,27 +4,30 @@ defined( 'ABSPATH' ) || exit;
 ( static function () {
 	// Runs from the advanced-cache drop-in, before ordinary plugins and the main query.
 	if ( ! defined( 'WP_CACHE' ) || ! WP_CACHE || ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) ||
-		( defined( 'WP_CLI' ) && WP_CLI ) || ( defined( 'DOING_CRON' ) && DOING_CRON ) || headers_sent() ||
+		( defined( 'WP_CLI' ) && WP_CLI ) || wp_doing_cron() || wp_doing_ajax() || is_admin() || headers_sent() ||
+		( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST ) ||
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Bypass every request with form data.
 		! isset( $_SERVER['REQUEST_METHOD'] ) || 'GET' !== $_SERVER['REQUEST_METHOD'] || ! empty( $_POST ) || ! empty( $_COOKIE ) ||
-		! empty( $_SERVER['CONTENT_LENGTH'] ) || ! empty( $_SERVER['REMOTE_USER'] ) ||
-		! empty( $_SERVER['PHP_AUTH_USER'] ) || ! empty( $_SERVER['PHP_AUTH_PW'] ) || ! empty( $_SERVER['PHP_AUTH_DIGEST'] ) ||
-		! empty( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) || has_filter( 'orchard_page_cache_bypass' ) || is_multisite() ) {
+		! empty( $_SERVER['CONTENT_LENGTH'] ) || has_filter( 'orchard_page_cache_bypass' ) || is_multisite() ) {
 		return;
+	}
+	foreach ( array( 'REMOTE_USER', 'PHP_AUTH_USER', 'PHP_AUTH_PW', 'PHP_AUTH_DIGEST', 'REDIRECT_HTTP_AUTHORIZATION' ) as $name ) {
+		if ( isset( $_SERVER[ $name ] ) && '' !== $_SERVER[ $name ] ) {
+			return;
+		}
 	}
 	$plugin = plugin_basename( __DIR__ . '/orchard-page-cache.php' );
 	if ( ! in_array( $plugin, (array) get_option( 'active_plugins' ), true ) ) {
 		return;
 	}
 	$config = get_option( 'orchard_page_cache_settings', array() );
-	if ( empty( $config['early'] ) || ( ! empty( $config['edge'] ) && empty( $config['manage_rules'] ) ) ) {
+	if ( empty( $config['early'] ) ) {
 		return;
 	}
 	require_once __DIR__ . '/request.php';
 	require_once __DIR__ . '/storage.php';
 	$path = orchard_page_cache_request_path( $config['campaigns'] ?? true, $config['excluded_campaign_tags'] ?? '' );
-	if ( ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_early_path_allowed( $path, $config ) ||
-		! orchard_page_cache_public_path( $path, $config['exclusions'] ?? '' ) ) {
+	if ( ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_early_path_allowed( $path, $config ) ) {
 		return;
 	}
 	$allowed = array( 'HTTP_HOST', 'HTTP_ACCEPT', 'HTTP_ACCEPT_LANGUAGE', 'HTTP_ACCEPT_ENCODING', 'HTTP_USER_AGENT', 'HTTP_CONNECTION',
@@ -46,11 +49,6 @@ defined( 'ABSPATH' ) || exit;
 	if ( $accept !== '*/*' && ( ! preg_match( '~^text/html(?:,|$)~i', $accept ) || stripos( $accept, 'json' ) !== false ) ) {
 		return;
 	}
-	foreach ( headers_list() as $header ) {
-		if ( stripos( $header, 'X-Powered-By:' ) !== 0 ) {
-			return;
-		}
-	}
 	$home = wp_parse_url( get_option( 'home' ) );
 	$host = $home['host'] . ( isset( $home['port'] ) ? ':' . $home['port'] : '' );
 	if ( strcasecmp( $host, orchard_page_cache_request_value( 'HTTP_HOST' ) ) !== 0 || $home['scheme'] !== ( is_ssl() ? 'https' : 'http' ) ||
@@ -59,7 +57,7 @@ defined( 'ABSPATH' ) || exit;
 	}
 	$url = $home['scheme'] . '://' . $host . $path;
 	$epoch = get_option( 'orchard_page_cache_epoch' );
-	if ( ! get_option( 'orchard_pc_index_version' ) ) {
+	if ( ! $epoch || ! get_option( 'orchard_pc_index_version' ) ) {
 		return;
 	}
 	$rev = (string) orchard_page_cache_index_get( orchard_page_cache_revision_name( $epoch, $url ) );
@@ -74,7 +72,9 @@ defined( 'ABSPATH' ) || exit;
 	}
 	$ttl = max( 0, min( DAY_IN_SECONDS, (int) ( $config['ttl'] ?? DAY_IN_SECONDS ) ) );
 	$entry = Orchard_Page_Store::read_at( $dir, $key, $ttl );
-	if ( ! $entry || ( $entry[3]['release'] ?? '' ) !== ORCHARD_CACHE_RELEASE || $entry[3]['url'] !== $url || $entry[3]['rev'] !== $rev || $entry[3]['epoch'] !== $epoch ) {
+	if ( ! $entry || ! isset( $entry[3]['headers'], $entry[3]['post_id'], $entry[3]['url'], $entry[3]['rev'], $entry[3]['epoch'] ) ||
+		! is_array( $entry[3]['headers'] ) || ! is_int( $entry[3]['post_id'] ) || ( $entry[3]['release'] ?? '' ) !== ORCHARD_CACHE_RELEASE ||
+		$entry[3]['url'] !== $url || $entry[3]['rev'] !== $rev || $entry[3]['epoch'] !== $epoch ) {
 		return;
 	}
 	if ( ! empty( $entry[3]['post_id'] ) ) {
@@ -83,12 +83,27 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
-	if ( http_response_code() !== 200 ) {
+	$edge = orchard_page_cache_managed_edge_path( $path, $config );
+	if ( $edge && ( ! isset( $entry[3]['edge_locale'] ) || $entry[3]['edge_locale'] !== orchard_page_cache_site_locale() ||
+		has_filter( 'orchard_page_cache_negotiated_locale' ) || determine_locale() !== $entry[3]['edge_locale'] ||
+		! orchard_page_cache_context_current( $entry[3], true ) ) ) {
 		return;
 	}
+	$remaining = $ttl ? $entry[2] + $ttl - time() : 0;
+	if ( ( $ttl && $remaining <= 0 ) || headers_sent() || http_response_code() !== 200 ) {
+		return;
+	}
+	foreach ( headers_list() as $header ) {
+		if ( stripos( $header, 'X-Powered-By:' ) !== 0 ) {
+			return;
+		}
+	}
 	foreach ( $entry[3]['headers'] as $name => $values ) {
+		if ( ! in_array( $name, ORCHARD_PAGE_CACHE_REPLAY_HEADERS, true ) || ! is_array( $values ) ) {
+			return;
+		}
 		foreach ( $values as $value ) {
-			if ( ! preg_match( '/^[a-z0-9-]+$/D', $name ) || ! is_string( $value ) || preg_match( '/[\r\n]/', $value ) ) {
+			if ( ! is_string( $value ) || preg_match( '/[\r\n\x00]/', $value ) ) {
 				return;
 			}
 		}
@@ -99,8 +114,8 @@ defined( 'ABSPATH' ) || exit;
 		}
 	}
 	header( 'Content-Type: ' . $entry[1] );
-	orchard_page_cache_browser_headers( (int) ( $config['browser_ttl'] ?? 60 ), $ttl ? max( 1, $entry[2] + $ttl - time() ) : 0 );
-	header( 'Cloudflare-CDN-Cache-Control: no-store' );
+	orchard_page_cache_browser_headers( (int) ( $config['browser_ttl'] ?? 60 ), $remaining );
+	orchard_page_cache_edge_headers( $edge, $config['edge_ttl'] ?? YEAR_IN_SECONDS, $remaining );
 	header( 'X-Orchard-Cache: EARLY-HIT' );
 	echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
 	exit;

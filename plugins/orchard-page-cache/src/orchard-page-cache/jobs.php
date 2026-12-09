@@ -19,10 +19,6 @@ function orchard_page_cache_url( $url ) {
 	return $url === $home ? $home . '/' : $url;
 }
 
-function orchard_page_cache_job_name( $kind, $url ) {
-	return 'orchard_pc_' . $kind . '_' . hash( 'sha256', $url );
-}
-
 function orchard_page_cache_queue( $kind, $url ) {
 	$name = orchard_page_cache_job_name( $kind, $url );
 	if ( $kind === 'warm' && ! orchard_page_cache_index_get( $name ) && orchard_page_cache_job_count( 'warm' ) >= 100 ) {
@@ -446,20 +442,4 @@ function orchard_page_cache_warm_recent() {
 			orchard_page_cache_queue( 'warm', $url );
 		}
 	}
-}
-
-function orchard_page_cache_context_current( $context, $edge = false ) {
-	global $wpdb;
-	$revision = orchard_page_cache_revision_name( $context['epoch'], $context['url'] );
-	$sql = "SELECT e.option_value AS epoch, r.option_value AS revision FROM $wpdb->options e
-		LEFT JOIN {$wpdb->prefix}orchard_pc_index r ON r.option_name=%s WHERE e.option_name='orchard_page_cache_epoch'";
-	if ( $edge ) {
-		$sql .= " AND NOT EXISTS (SELECT 1 FROM {$wpdb->prefix}orchard_pc_index WHERE option_name = %s)
-			AND COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_wanted'),'')
-			= COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_done'),'')";
-	}
-	$args = $edge ? array( $revision, orchard_page_cache_job_name( 'purge', $context['url'] ) ) : array( $revision );
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- SQL assembled solely from fixed clauses above.
-	$row = $wpdb->get_row( $wpdb->prepare( $sql, $args ) );
-	return $row && $row->epoch === $context['epoch'] && (string) $row->revision === $context['rev'];
 }
