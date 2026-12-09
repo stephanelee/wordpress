@@ -23,10 +23,20 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
-	foreach ( array( 'all', 'shutdown', 'wp_doing_cron', 'wp_doing_ajax', 'pre_option', 'pre_wp_load_alloptions', 'pre_cache_alloptions', 'alloptions', 'locale', 'determine_locale', 'pre_determine_locale',
+	foreach ( array( 'all', 'shutdown', 'wp_doing_cron', 'wp_doing_ajax', 'log_query_custom_data', 'pre_option', 'pre_wp_load_alloptions', 'pre_cache_alloptions', 'alloptions', 'locale', 'determine_locale', 'pre_determine_locale',
 		'orchard_page_cache_bypass', 'orchard_page_cache_negotiated_locale' ) as $hook ) {
 		if ( has_filter( $hook ) ) {
 			return;
+		}
+	}
+	// wpdb can install its own placeholder filter while connecting. Other query callbacks may need wp_cache_*().
+	if ( has_filter( 'query' ) ) {
+		foreach ( $GLOBALS['wp_filter']['query']->callbacks as $callbacks ) {
+			foreach ( $callbacks as $callback ) {
+				if ( array( $wpdb, 'remove_placeholder_escape' ) !== $callback['function'] ) {
+					return;
+				}
+			}
 		}
 	}
 	$names = array( 'home', 'siteurl', 'active_plugins', 'WPLANG', 'orchard_page_cache_settings', 'orchard_page_cache_epoch',
