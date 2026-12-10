@@ -91,7 +91,7 @@ def wp(code):
 
 
 def check_fast_bootstrap(script):
-    # Use real options. A shutdown marker distinguishes a database-stage hit from the MU fallback.
+    # Use real options. A shutdown marker records whether the drop-in, the database stage or the MU fallback answered.
     fast = """<?php
 define('WP_CACHE', true);
 define('WP_USE_THEMES', true);
@@ -99,28 +99,38 @@ define('ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP', true);
 define('ORCHARD_CF_ZONE_ID', str_repeat('0', 32));
 define('ORCHARD_CF_API_TOKEN', 'offline-fixture');
 require_once getenv('ORCHARD_WP') . '/wp-includes/plugin.php';
-add_filter('pre_http_request', static function () { return new WP_Error('offline'); });
 register_shutdown_function(static function () {
-    file_put_contents(__DIR__.'/stage', function_exists('wp_cache_init') ? 'normal' : 'fast');
+    file_put_contents(__DIR__.'/stage', ! class_exists('wpdb', false) ? 'drop-in' : (function_exists('wp_cache_init') ? 'normal' : 'fast'));
 });
-add_filter('template_include', static function () { return __DIR__.'/template.php'; }, PHP_INT_MAX);
 require getenv('ORCHARD_WP') . '/wp-blog-header.php';
 """
     marker = script.parent / 'stage'
+    # Callbacks registered before the drop-in disable its reader, so the fixture renders through an ordinary plugin.
+    fixture = site / 'wp-content/plugins/orchard-fixture.php'
+    fixture.write_text("""<?php
+/* Plugin Name: Orchard test fixture */
+add_filter('pre_http_request', static function () { return new WP_Error('offline'); });
+add_filter('template_include', static function () { return dirname($_SERVER['SCRIPT_FILENAME']).'/template.php'; }, PHP_INT_MAX);
+""")
 
-    def probe(stage, state, extra=None, hook=''):
+    def probe(stage, state, extra=None, hook='', uri='/', status=None):
         script.write_text(fast.replace("register_shutdown_function(", hook + "register_shutdown_function("))
         marker.unlink(missing_ok=True)
-        headers, body = response(script, 'normal', extra=extra)
-        assert headers['X-Orchard-Cache'] == state and marker.read_text() == stage, (headers.items(), marker.read_text(), body[:300])
+        headers, body = response(script, 'normal', uri, extra=extra)
+        assert headers['X-Orchard-Cache'] == state and marker.read_text() == stage, (uri, headers.items(), marker.read_text(), body[:300])
+        if status:
+            assert (headers['Status'] or '').startswith(status), headers.items()
         return headers, body
 
     offline = "add_filter('pre_http_request', static function () { return new WP_Error('offline'); });"
-    saved = wp("echo base64_encode(wp_json_encode(array_map('get_option', ['orchard_page_cache_settings','orchard_pc_remote_rules','orchard_pc_rules_status'])));")
+    saved = wp("echo base64_encode(wp_json_encode(array_map('get_option', ['orchard_page_cache_settings','orchard_pc_remote_rules','orchard_pc_rules_status','active_plugins','permalink_structure'])));")
     ack = """update_option('orchard_page_cache_edge_done',get_option('orchard_page_cache_edge_wanted',''),false);
 global $wpdb; $wpdb->delete($wpdb->prefix.'orchard_pc_index',['option_name'=>orchard_page_cache_job_name('purge',home_url('/'))]);"""
+    alias = "Orchard_Page_Store::directory(false).'/'.orchard_page_cache_fast_key(home_url(%s)).'.json'"
+    page = None
     try:
         wp(offline + """
+$p=get_option('active_plugins'); $p[]='orchard-fixture.php'; update_option('active_plugins',$p);
 $s=orchard_page_cache_settings();
 $s=array_replace($s,['early'=>1,'early_paths'=>'/','edge'=>1,'manage_rules'=>1,'all_public_routes'=>1,
     'preload'=>0,'recent_warm'=>0,'edge_ttl'=>120,'ttl'=>300,'exclusions'=>'']);
@@ -130,11 +140,25 @@ update_option('orchard_pc_rules_status','Synchronized.');
 orchard_page_cache_content_changed();
 """ + ack)
         _, original = probe('normal', 'MISS')
-        headers, replay = probe('fast', 'EARLY-HIT')
+        headers, replay = probe('drop-in', 'EARLY-HIT')
         assert original == replay and b'/apple.png' in replay and headers['Cloudflare-CDN-Cache-Control'] == 'public, max-age=120'
+        assert headers['Cache-Control'].startswith('private,') and headers['Set-Cookie'] is None
         for extra in ({'HTTP_COOKIE': 'session=1'}, {'HTTP_AUTHORIZATION': 'Bearer token'}, {'HTTP_DNT': '1'},
                       {'HTTP_X_FORWARDED_PROTO': 'http'}, {'HTTP_RANGE': 'bytes=0-10'}):
             assert probe('normal', 'BYPASS', extra)[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+        # A host that only differs in case, another language or an unlisted header cannot use the URL-scoped copy.
+        probe('normal', 'EARLY-HIT', {'HTTP_HOST': 'Orchard.invalid'})
+        probe('normal', 'HIT', {'HTTP_ACCEPT_LANGUAGE': 'fr'})
+        probe('normal', 'BYPASS', {'HTTP_X_ORIGINAL_URL': '/other/'})
+        probe('fast', 'EARLY-HIT', hook="define('MYSQL_CLIENT_FLAGS', MYSQLI_CLIENT_FOUND_ROWS);")
+        probe('fast', 'EARLY-HIT', hook="add_action('init', '__return_true');")
+        db = site / 'wp-content/db.php'
+        with db.open('x') as stream:
+            stream.write("<?php")
+        try:
+            probe('fast', 'EARLY-HIT')
+        finally:
+            db.unlink()
         other = site / 'wp-content/object-cache.php'
         # Only touch a file we exclusively created in the disposable installation.
         with other.open('x') as stream:
@@ -145,9 +169,10 @@ orchard_page_cache_content_changed();
             other.unlink()
         # A stock loader can delegate to a modified runtime that restricts access.
         loader = Path(__file__).resolve().parents[2] / 'orchard-object-cache/src/orchard-object-cache/drop-in.php'
-        with tempfile.TemporaryDirectory(dir=script.parent) as fixture:
-            plugins = Path(fixture)
+        with tempfile.TemporaryDirectory(dir=script.parent) as fixture_dir:
+            plugins = Path(fixture_dir)
             (plugins / 'orchard-page-cache').symlink_to(site / 'wp-content/plugins/orchard-page-cache', target_is_directory=True)
+            (plugins / 'orchard-fixture.php').symlink_to(fixture)
             local = plugins / 'orchard-object-cache'
             local.mkdir()
             api = local / 'api.php'
@@ -183,33 +208,153 @@ orchard_page_cache_content_changed();
         probe('normal', 'EARLY-HIT', hook="add_action('muplugins_loaded', static function () {});")
         probe('normal', 'BYPASS', hook="add_action('muplugins_loaded', static function () { define('DONOTCACHEPAGE',true); });")
         probe('normal', 'HIT', hook="add_filter('pre_option_orchard_pc_rules_status', static function () {return 'Failed';});")
+        # Database markers written without WordPress hooks still reach the drop-in reader.
+        rules = "global $wpdb; $wpdb->update($wpdb->options,['option_value'=>'%s'],['option_name'=>'orchard_pc_rules_status']);"
+        wp(rules % 'Failed')
+        probe('normal', 'HIT')
+        wp(rules % 'Synchronized.')
+        probe('drop-in', 'EARLY-HIT')
         wp(offline + "orchard_page_cache_index_set(orchard_page_cache_job_name('purge',home_url('/')), '1');")
         assert probe('normal', 'HIT')[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
         wp(offline + ack)
-        probe('fast', 'EARLY-HIT')
+        probe('drop-in', 'EARLY-HIT')
+        wp(offline + "orchard_page_cache_index_set(orchard_page_cache_locale_name(['epoch'=>get_option('orchard_page_cache_epoch'),'url'=>home_url('/')]), '1');")
+        assert probe('normal', 'HIT')[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+        wp("global $wpdb; $wpdb->delete($wpdb->prefix.'orchard_pc_index',['option_name'=>orchard_page_cache_locale_name(['epoch'=>get_option('orchard_page_cache_epoch'),'url'=>home_url('/')])]);")
+        probe('drop-in', 'EARLY-HIT')
         wp(offline + "update_option('orchard_page_cache_edge_wanted',wp_generate_uuid4());")
         assert probe('normal', 'HIT')[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
         wp(offline + ack)
-        probe('fast', 'EARLY-HIT')
+        probe('drop-in', 'EARLY-HIT')
+        # A revision changed directly in the index table is authoritative even though the URL-scoped copy still names the old one.
+        wp("orchard_page_cache_index_set(orchard_page_cache_revision_name(get_option('orchard_page_cache_epoch'), home_url('/')), wp_generate_uuid4());")
+        probe('normal', 'MISS')
+        probe('drop-in', 'EARLY-HIT')
         wp(offline + "orchard_page_cache_invalidate_urls([home_url('/')]);" + ack)
         probe('normal', 'MISS')
-        probe('fast', 'EARLY-HIT')
+        probe('drop-in', 'EARLY-HIT')
         wp(offline + "orchard_page_cache_content_changed();" + ack)
         probe('normal', 'MISS')
+        probe('drop-in', 'EARLY-HIT')
+        # A plugin deactivated by editing the option directly leaves the drop-in in place but must stop every early read.
+        wp("global $wpdb; $p=array_values(array_diff(get_option('active_plugins'),['orchard-page-cache/orchard-page-cache.php']));"
+           "$wpdb->update($wpdb->options,['option_value'=>serialize($p)],['option_name'=>'active_plugins']); wp_cache_flush();")
+        headers, _ = probe('normal', None)
+        assert headers['X-Orchard-Cache'] is None, headers.items()
+        wp("global $wpdb; $p=get_option('active_plugins'); $p[]='orchard-page-cache/orchard-page-cache.php';"
+           "$wpdb->update($wpdb->options,['option_value'=>serialize($p)],['option_name'=>'active_plugins']); wp_cache_flush();")
+        probe('drop-in', 'EARLY-HIT')
+        # A copy past its lifetime is never served. Repair keeps the original render time, so the lifetime cannot grow.
+        stale = wp("$f=" + alias % "'/'" + "; $m=json_decode(file_get_contents($f),true); $m['at']-=400; file_put_contents($f,wp_json_encode($m)); echo $m['at'];")
         probe('fast', 'EARLY-HIT')
+        assert wp("echo json_decode(file_get_contents(" + alias % "'/'" + "),true)['at'];") == str(int(stale) + 400)
+        probe('drop-in', 'EARLY-HIT')
+        # An older render that wins the publish race leaves a stale URL-scoped copy. The database stage repairs it.
+        older = wp("echo base64_encode(file_get_contents(" + alias % "'/'" + "));")
+        wp(offline + "orchard_page_cache_invalidate_urls([home_url('/')]);" + ack)
+        probe('normal', 'MISS')
+        wp("file_put_contents(" + alias % "'/'" + ", base64_decode('" + older + "'));")
+        probe('fast', 'EARLY-HIT')
+        probe('drop-in', 'EARLY-HIT')
+        # A corrupted body is rejected by every reader and rendered again.
+        wp("$m=json_decode(file_get_contents(" + alias % "'/'" + "),true); file_put_contents(Orchard_Page_Store::directory(false).'/'.$m['hash'].'.html', ' ', FILE_APPEND);")
+        probe('normal', 'MISS')
+        probe('drop-in', 'EARLY-HIT')
+        # A failed write never leaves an earlier revision reachable.
+        leaf = Path(wp("echo Orchard_Page_Store::directory(false);"))
+        wp(offline + "orchard_page_cache_invalidate_urls([home_url('/')]);" + ack)
+        leaf.chmod(0o500)
+        try:
+            probe('normal', 'BYPASS')
+            probe('normal', 'BYPASS')
+        finally:
+            leaf.chmod(0o700)
+        probe('normal', 'MISS')
+        probe('drop-in', 'EARLY-HIT')
         wp(offline + "$s=orchard_page_cache_settings();$s['edge']=0;update_option('orchard_page_cache_settings',$s);")
         probe('normal', 'MISS')
-        assert probe('fast', 'EARLY-HIT')[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
-        # Simulate losing database eligibility after reading the body. The normal variant is still warm.
+        assert probe('drop-in', 'EARLY-HIT')[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+        # Singular visibility changed directly in the database, without hooks or a new revision.
+        wp("update_option('permalink_structure', '/%postname%/'); flush_rewrite_rules(false);")
+        page = wp(offline + """$id=wp_insert_post(['post_type'=>'page','post_status'=>'publish','post_title'=>'Fast fixture','post_name'=>'fast-fixture']);
+$s=orchard_page_cache_settings();$s['early_paths']="/\\n/fast-fixture/";update_option('orchard_page_cache_settings',$s); echo $id;""")
+        uri = '/fast-fixture/'
+        probe('normal', 'MISS', uri=uri)
+        probe('drop-in', 'EARLY-HIT', uri=uri)
+        for change in ("['post_status'=>'draft']", "['post_status'=>'PUBLISH']", "['post_password'=>'secret']", "['post_password'=>' ']"):
+            wp(f"global $wpdb; $wpdb->update($wpdb->posts,{change},['ID'=>{page}]);")
+            assert probe('normal', 'BYPASS', uri=uri)[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+            wp(f"global $wpdb; $wpdb->update($wpdb->posts,['post_status'=>'publish','post_password'=>''],['ID'=>{page}]); clean_post_cache({page});")
+            probe('drop-in', 'EARLY-HIT', uri=uri)
+        check_fast_concurrency(script, probe, page, uri)
+        # Deny the final freshness query in the database stage. The normal variant is still warm.
         deny = """add_filter('query', static function ($sql) {
             return strpos($sql, 'SELECT e.option_value AS epoch, r.option_value AS revision') === 0 ? $sql.' AND 1=0' : $sql;
         });"""
         assert probe('normal', 'BYPASS', hook=deny)[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
-        probe('fast', 'EARLY-HIT')
+        probe('drop-in', 'EARLY-HIT')
     finally:
+        if page:
+            wp(f"wp_delete_post({page}, true);")
         wp(offline + "$saved=json_decode(base64_decode('" + saved + "'),true);"
-           "foreach(['orchard_page_cache_settings','orchard_pc_remote_rules','orchard_pc_rules_status'] as $k=>$name) {"
-           "if(false===$saved[$k])delete_option($name);else update_option($name,$saved[$k]);}")
+           "foreach(['orchard_page_cache_settings','orchard_pc_remote_rules','orchard_pc_rules_status','active_plugins','permalink_structure'] as $k=>$name) {"
+           "if(false===$saved[$k])delete_option($name);else update_option($name,$saved[$k]);} flush_rewrite_rules(false);")
+        fixture.unlink()
+
+
+def check_fast_concurrency(script, probe, page, uri):
+    # Flip visibility directly in the database while concurrent requests read. Every early hit must overlap a public moment.
+    import json
+    import threading
+    import time
+    log = script.parent / 'flips'
+    stop = script.parent / 'stop-flips'
+    stop.unlink(missing_ok=True)
+    flipper = subprocess.Popen(['php', '-r', """require getenv('ORCHARD_WP') . '/wp-load.php'; global $wpdb; $public = true;
+while (!file_exists(getenv('ORCHARD_STOP'))) {
+    $public = !$public;
+    $wpdb->update($wpdb->posts, ['post_status' => $public ? 'publish' : 'private'], ['ID' => (int) getenv('ORCHARD_PAGE')]);
+    file_put_contents(getenv('ORCHARD_LOG'), sprintf("%.6f %d\\n", microtime(true), $public), FILE_APPEND);
+    usleep(random_int(2000, 20000));
+}
+$wpdb->update($wpdb->posts, ['post_status' => 'publish'], ['ID' => (int) getenv('ORCHARD_PAGE')]);"""],
+                               env=dict(os.environ, ORCHARD_WP=str(site), ORCHARD_STOP=str(stop), ORCHARD_LOG=str(log), ORCHARD_PAGE=page))
+    results = []
+
+    def worker():
+        for _ in range(25):
+            env = dict(os.environ, REDIRECT_STATUS="200", REQUEST_METHOD="GET", REQUEST_URI=uri, QUERY_STRING="",
+                       SCRIPT_NAME="/index.php", SCRIPT_FILENAME=str(script), DOCUMENT_ROOT=str(site),
+                       HTTP_HOST="orchard.invalid", SERVER_NAME="orchard.invalid", SERVER_PORT="443",
+                       HTTPS="on", HTTP_ACCEPT="text/html", HTTP_USER_AGENT=ua, SERVER_PROTOCOL="HTTP/1.1",
+                       ORCHARD_WP=str(site), ORCHARD_CASE='normal')
+            start = time.time()
+            out = subprocess.run(["php-cgi"], env=env, stdout=subprocess.PIPE, check=True).stdout
+            results.append((start, time.time(), BytesParser().parsebytes(out.split(b"\r\n\r\n", 1)[0])['X-Orchard-Cache']))
+
+    try:
+        threads = [threading.Thread(target=worker) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        stop.touch()
+        flipper.wait(timeout=30)
+    flips = [(float(t), v == '1') for t, v in (line.split() for line in log.read_text().splitlines())]
+    assert len(flips) > 20, len(flips)
+
+    def public_during(start, end):
+        before = [public for moment, public in flips if moment < start]
+        return (before[-1] if before else True) or any(public for moment, public in flips if start <= moment <= end)
+
+    hits = [r for r in results if r[2] in ('EARLY-HIT', 'HIT')]
+    assert all(public_during(start, end) for start, end, _ in hits), [r for r in hits if not public_during(r[0], r[1])]
+    assert hits and len(results) == 150, (len(hits), len(results))
+    log.unlink()
+    stop.unlink()
+    wp(f"clean_post_cache({page});")
+    probe('drop-in', 'EARLY-HIT', uri=uri)
 
 
 def check_managed_edge(script):

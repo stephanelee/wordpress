@@ -33,23 +33,7 @@ defined( 'ABSPATH' ) || exit;
 	if ( ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_early_path_allowed( $path, $config, $snapshot ) ) {
 		return;
 	}
-	$allowed = array( 'HTTP_HOST', 'HTTP_ACCEPT', 'HTTP_ACCEPT_LANGUAGE', 'HTTP_ACCEPT_ENCODING', 'HTTP_USER_AGENT', 'HTTP_CONNECTION',
-		'HTTP_REFERER', 'HTTP_PRIORITY', 'HTTP_UPGRADE_INSECURE_REQUESTS', 'HTTP_SEC_FETCH_DEST', 'HTTP_SEC_FETCH_MODE',
-		'HTTP_SEC_FETCH_SITE', 'HTTP_SEC_FETCH_USER', 'HTTP_SEC_CH_UA', 'HTTP_SEC_CH_UA_MOBILE', 'HTTP_SEC_CH_UA_PLATFORM',
-		'HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_FORWARDED_PORT', 'HTTP_X_REAL_IP', 'HTTP_TRUE_CLIENT_IP',
-		'HTTP_VIA', 'HTTP_CDN_LOOP', 'HTTP_X_REQUEST_ID', 'HTTP_CF_CONNECTING_IP', 'HTTP_CF_RAY', 'HTTP_CF_VISITOR',
-		'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE', 'HTTP_CACHE_CONTROL', 'HTTP_PRAGMA' );
-	foreach ( $_SERVER as $name => $value ) {
-		// Apache can populate this variable with an empty string for anonymous requests.
-		if ( 'HTTP_AUTHORIZATION' === $name && '' === $value ) {
-			continue;
-		}
-		if ( strpos( $name, 'HTTP_' ) === 0 && ! in_array( $name, $allowed, true ) ) {
-			return;
-		}
-	}
-	$accept = orchard_page_cache_request_value( 'HTTP_ACCEPT', '*/*' );
-	if ( $accept !== '*/*' && ( ! preg_match( '~^text/html(?:,|$)~i', $accept ) || stripos( $accept, 'json' ) !== false ) ) {
+	if ( ! orchard_page_cache_early_headers_ok() ) {
 		return;
 	}
 	$home = $fast ? $snapshot['parsed_home'] : wp_parse_url( get_option( 'home' ) );
@@ -116,30 +100,13 @@ defined( 'ABSPATH' ) || exit;
 	if ( ( $ttl && $remaining <= 0 ) || headers_sent() || http_response_code() !== 200 ) {
 		return;
 	}
-	foreach ( headers_list() as $header ) {
-		if ( stripos( $header, 'X-Powered-By:' ) !== 0 ) {
-			return;
-		}
+	if ( defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP ) {
+		// A lost publish race or a changed object-cache runtime leaves the URL-scoped copy behind. Repair it from this verified entry.
+		Orchard_Page_Store::refresh_alias( $dir, orchard_page_cache_fast_key( $url ), $entry );
 	}
-	foreach ( $entry[3]['headers'] as $name => $values ) {
-		if ( ! in_array( $name, ORCHARD_PAGE_CACHE_REPLAY_HEADERS, true ) || ! is_array( $values ) ) {
-			return;
-		}
-		foreach ( $values as $value ) {
-			if ( ! is_string( $value ) || preg_match( '/[\r\n\x00]/', $value ) ) {
-				return;
-			}
-		}
+	if ( ! orchard_page_cache_send_early( $entry, $config, $edge, $remaining ) ) {
+		return;
 	}
-	foreach ( $entry[3]['headers'] as $name => $values ) {
-		foreach ( $values as $value ) {
-			header( $name . ': ' . $value, false );
-		}
-	}
-	header( 'Content-Type: ' . $entry[1] );
-	orchard_page_cache_browser_headers( (int) ( $config['browser_ttl'] ?? 60 ), $remaining );
-	orchard_page_cache_edge_headers( $edge, $config['edge_ttl'] ?? YEAR_IN_SECONDS, $remaining );
-	header( 'X-Orchard-Cache: EARLY-HIT' );
 	echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
 	exit;
 } )( $orchard_page_cache_snapshot ?? null );

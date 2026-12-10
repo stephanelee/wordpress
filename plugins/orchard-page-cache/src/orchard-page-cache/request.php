@@ -8,6 +8,26 @@ const ORCHARD_CACHE_RELEASE = '1.2.32';
 const ORCHARD_PAGE_CACHE_REPLAY_HEADERS = array( 'link', 'x-frame-options', 'x-content-type-options', 'x-robots-tag', 'content-security-policy',
 	'content-security-policy-report-only', 'referrer-policy', 'strict-transport-security', 'permissions-policy', 'vary', 'content-language' );
 
+const ORCHARD_PAGE_CACHE_EARLY_HEADERS = array( 'HTTP_HOST', 'HTTP_ACCEPT', 'HTTP_ACCEPT_LANGUAGE', 'HTTP_ACCEPT_ENCODING', 'HTTP_USER_AGENT', 'HTTP_CONNECTION',
+	'HTTP_REFERER', 'HTTP_PRIORITY', 'HTTP_UPGRADE_INSECURE_REQUESTS', 'HTTP_SEC_FETCH_DEST', 'HTTP_SEC_FETCH_MODE',
+	'HTTP_SEC_FETCH_SITE', 'HTTP_SEC_FETCH_USER', 'HTTP_SEC_CH_UA', 'HTTP_SEC_CH_UA_MOBILE', 'HTTP_SEC_CH_UA_PLATFORM',
+	'HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_FORWARDED_PORT', 'HTTP_X_REAL_IP', 'HTTP_TRUE_CLIENT_IP',
+	'HTTP_VIA', 'HTTP_CDN_LOOP', 'HTTP_X_REQUEST_ID', 'HTTP_CF_CONNECTING_IP', 'HTTP_CF_RAY', 'HTTP_CF_VISITOR',
+	'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE', 'HTTP_CACHE_CONTROL', 'HTTP_PRAGMA' );
+
+// Reviewed Orchard Object Cache loaders, including the legacy loader retained on upgrades, and the runtime they delegate to.
+const ORCHARD_PAGE_CACHE_OBJECT_LOADERS = array(
+	'f9d17b5449f730b427f0d65d685d94812d12e573a16707042d4b1b4341b1cc33',
+	'a62734cab76329474d53b303f429ed5da8bca31d4b2116bd77dabe77b1de6733',
+);
+const ORCHARD_PAGE_CACHE_OBJECT_RUNTIME = array(
+	'api.php' => '583cc61c8bd550e012747df670df2af1e8e562c828fb5a5620019c006f611ad9',
+	'bootstrap.php' => '306b83300c80df818307e0f7fc7a0787cffcea295d1a57989826a459f257c693',
+	'cache.php' => '5cceeeb92e166367ccfbf2c15e9a397c2f103de20c3a40be6c7db2d7f60999bd',
+	'storage.php' => 'e6474df29aa590b173406752dd7e7a900dd2ba070042739c386ac47bbfdffe11',
+	'connection.php' => 'dc0cf1eac8557d8026dc2e6905ffc10b2c168c25e96ec4106fbadcae8e515fbf',
+);
+
 const ORCHARD_CAMPAIGN_NAMES = array(
 	'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
 	'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic',
@@ -142,6 +162,86 @@ function orchard_page_cache_early_key( $ctx ) {
 	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, $ctx['epoch'], $ctx['url'], $ctx['rev'], orchard_page_cache_early_language() ) ) );
 }
 
+function orchard_page_cache_fast_key( $url ) {
+	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, 'fast', $url, orchard_page_cache_early_language() ) ) );
+}
+
+function orchard_page_cache_early_headers_ok() {
+	foreach ( $_SERVER as $name => $value ) {
+		// Apache can populate this variable with an empty string for anonymous requests.
+		if ( 'HTTP_AUTHORIZATION' === $name && '' === $value ) {
+			continue;
+		}
+		if ( strpos( $name, 'HTTP_' ) === 0 && ! in_array( $name, ORCHARD_PAGE_CACHE_EARLY_HEADERS, true ) ) {
+			return false;
+		}
+	}
+	$accept = orchard_page_cache_request_value( 'HTTP_ACCEPT', '*/*' );
+	return $accept === '*/*' || ( preg_match( '~^text/html(?:,|$)~i', $accept ) && stripos( $accept, 'json' ) === false );
+}
+
+// Returns null without an object cache, the file signatures when every file is a reviewed release, otherwise false.
+// Without $verify, only the signatures are collected for comparison.
+function orchard_page_cache_runtime_state( $verify ) {
+	$object = WP_CONTENT_DIR . '/object-cache.php';
+	if ( ! file_exists( $object ) && ! is_link( $object ) ) {
+		return null;
+	}
+	$runtime = ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins' ) . '/orchard-object-cache/';
+	$files = array( $object => ORCHARD_PAGE_CACHE_OBJECT_LOADERS );
+	foreach ( ORCHARD_PAGE_CACHE_OBJECT_RUNTIME as $name => $digest ) {
+		$files[ $runtime . $name ] = array( $digest );
+	}
+	$state = array();
+	foreach ( $files as $path => $digests ) {
+		// PHP resolves __DIR__ at the symlink target, which could load different siblings.
+		clearstatcache( true, $path );
+		$stat = @lstat( $path );
+		if ( ! $stat || ( $stat['mode'] & 0170000 ) !== 0100000 ) {
+			return false;
+		}
+		if ( $verify ) {
+			// Timestamps have one-second resolution, so a same-size rewrite within that second could keep its signature.
+			if ( max( $stat['mtime'], $stat['ctime'] ) >= time() - 1 || ! in_array( @hash_file( 'sha256', $path ), $digests, true ) ) {
+				return false;
+			}
+		}
+		$state[] = array( $path, $stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime'] );
+	}
+	return $state;
+}
+
+function orchard_page_cache_send_early( $entry, $config, $edge, $remaining ) {
+	if ( headers_sent() || http_response_code() !== 200 ) {
+		return false;
+	}
+	foreach ( headers_list() as $header ) {
+		if ( stripos( $header, 'X-Powered-By:' ) !== 0 ) {
+			return false;
+		}
+	}
+	foreach ( $entry[3]['headers'] as $name => $values ) {
+		if ( ! in_array( $name, ORCHARD_PAGE_CACHE_REPLAY_HEADERS, true ) || ! is_array( $values ) ) {
+			return false;
+		}
+		foreach ( $values as $value ) {
+			if ( ! is_string( $value ) || preg_match( '/[\r\n\x00]/', $value ) ) {
+				return false;
+			}
+		}
+	}
+	foreach ( $entry[3]['headers'] as $name => $values ) {
+		foreach ( $values as $value ) {
+			header( $name . ': ' . $value, false );
+		}
+	}
+	header( 'Content-Type: ' . $entry[1] );
+	orchard_page_cache_browser_headers( (int) ( $config['browser_ttl'] ?? 60 ), $remaining );
+	orchard_page_cache_edge_headers( $edge, $config['edge_ttl'] ?? YEAR_IN_SECONDS, $remaining );
+	header( 'X-Orchard-Cache: EARLY-HIT' );
+	return true;
+}
+
 function orchard_page_cache_lines( $list ) {
 	return array_values( array_unique( array_filter( array_map( 'trim', preg_split( '/\R/', (string) $list ) ), 'strlen' ) ) );
 }
@@ -191,7 +291,7 @@ function orchard_page_cache_early_path_allowed( $path, $config, $snapshot = null
 		return true;
 	}
 	$home = null === $snapshot ? wp_parse_url( get_option( 'home' ) ) : $snapshot['parsed_home'];
-	$root = trailingslashit( $home['path'] ?? '' );
+	$root = rtrim( (string) ( $home['path'] ?? '' ), '/\\' ) . '/';
 	if ( 0 !== strpos( $path, $root ) || '' !== orchard_page_cache_request_value( 'QUERY_STRING' ) || ! orchard_page_cache_credentials() ) {
 		return false;
 	}

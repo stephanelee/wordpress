@@ -112,7 +112,15 @@ function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
 	$dir = orchard_page_cache_prepare_directory();
 	if ( $dir ) {
 		update_option( 'orchard_pc_early_dir', $dir, true );
-		Orchard_Page_Store::write( orchard_page_cache_early_key( $ctx ), $body, $type, $ctx );
+		$aliases = array();
+		if ( defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP ) {
+			// The drop-in reader finds this copy by URL alone and runs only while these object-cache files keep their reviewed signatures.
+			$ctx['runtime'] = orchard_page_cache_runtime_state( true );
+			if ( false !== $ctx['runtime'] ) {
+				$aliases[] = orchard_page_cache_fast_key( $ctx['url'] );
+			}
+		}
+		Orchard_Page_Store::write( orchard_page_cache_early_key( $ctx ), $body, $type, $ctx, $aliases );
 	}
 }
 

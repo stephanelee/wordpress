@@ -188,7 +188,7 @@ final class Orchard_Page_Store {
 		return $meta ? self::read_body( $dir, $meta ) : false;
 	}
 
-	private static function manifest( $dir, $key, $ttl ) {
+	public static function manifest( $dir, $key, $ttl ) {
 		if ( ! self::valid_key( $key ) ) {
 			return false;
 		}
@@ -202,15 +202,37 @@ final class Orchard_Page_Store {
 		return $meta;
 	}
 
-	private static function read_body( $dir, $meta ) {
+	public static function read_body( $dir, $meta ) {
 		$body = self::read_file( $dir . '/' . $meta['hash'] . '.html', self::LIMIT );
 		if ( $body === false || ! hash_equals( $meta['hash'], hash( 'sha256', $body ) ) ) {
 			return false;
 		}
-		return array( $body, $meta['type'], $meta['at'], $meta['context'] ?? array() );
+		return array( $body, $meta['type'], $meta['at'], $meta['context'] ?? array(), $meta['hash'] );
 	}
 
-	public static function write( $key, $body, $type, $context = array() ) {
+	// Publish another name for a verified entry, keeping its original timestamp so the lifetime never extends.
+	public static function refresh_alias( $dir, $key, $entry ) {
+		if ( ! self::valid_key( $key ) || ! isset( $entry[4] ) ) {
+			return false;
+		}
+		$context = $entry[3];
+		$state = orchard_page_cache_runtime_state( false );
+		$current = self::read_file( $dir . '/' . $key . '.json', 24576 );
+		$current = false !== $current ? json_decode( $current, true ) : null;
+		$context['runtime'] = $state;
+		if ( is_array( $current ) && ( $current['at'] ?? null ) === $entry[2] && ( $current['hash'] ?? null ) === $entry[4] &&
+			( $current['type'] ?? null ) === $entry[1] && ( $current['context'] ?? null ) === $context ) {
+			return true;
+		}
+		$context['runtime'] = orchard_page_cache_runtime_state( true );
+		if ( false === $context['runtime'] || $context['runtime'] !== $state ) {
+			return false;
+		}
+		$meta = wp_json_encode( array( 'at' => $entry[2], 'hash' => $entry[4], 'type' => $entry[1], 'context' => $context ) );
+		return is_string( $meta ) && strlen( $meta ) <= 24576 && is_file( $dir . '/' . $entry[4] . '.html' ) && self::publish( $dir, $key . '.json', $meta );
+	}
+
+	public static function write( $key, $body, $type, $context = array(), $aliases = array() ) {
 		if ( ! self::valid_key( $key ) || ! self::valid_type( $type ) || strlen( $body ) > self::LIMIT ) {
 			return false;
 		}
@@ -222,8 +244,15 @@ final class Orchard_Page_Store {
 		$meta = wp_json_encode( array( 'at' => time(), 'hash' => $hash, 'type' => $type, 'context' => $context ) );
 		// Bodies are named by hash, and replacing the manifest commits. A reader holding the old
 		// manifest still finds its body.
-		return is_string( $meta ) && strlen( $meta ) <= 24576 && self::publish( $dir, $hash . '.html', $body ) &&
-			self::publish( $dir, $key . '.json', $meta );
+		if ( ! is_string( $meta ) || strlen( $meta ) > 24576 || ! self::publish( $dir, $hash . '.html', $body ) || ! self::publish( $dir, $key . '.json', $meta ) ) {
+			return false;
+		}
+		foreach ( $aliases as $alias ) {
+			if ( self::valid_key( $alias ) ) {
+				self::publish( $dir, $alias . '.json', $meta );
+			}
+		}
+		return true;
 	}
 
 	private static function clean_files( $dir, $pattern, $all, $cutoff ) {
