@@ -294,7 +294,12 @@ $s=orchard_page_cache_settings();$s['early_paths']="/\\n/fast-fixture/";update_o
         probe('drop-in', 'EARLY-HIT', uri=uri)
         for change in ("['post_status'=>'draft']", "['post_status'=>'PUBLISH']", "['post_password'=>'secret']", "['post_password'=>' ']"):
             wp(f"global $wpdb; $wpdb->update($wpdb->posts,{change},['ID'=>{page}]);")
-            assert probe('normal', 'BYPASS', uri=uri)[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+            # WordPress may redirect or render a password form. Whatever it answers, no cache may replay the page.
+            script.write_text(fast)
+            marker.unlink(missing_ok=True)
+            headers, _ = response(script, 'normal', uri)
+            assert headers['X-Orchard-Cache'] in (None, 'BYPASS') and marker.read_text() == 'normal', (change, headers.items())
+            assert 'no-store' in (headers['Cloudflare-CDN-Cache-Control'] or headers['Cache-Control'] or ''), (change, headers.items())
             wp(f"global $wpdb; $wpdb->update($wpdb->posts,['post_status'=>'publish','post_password'=>''],['ID'=>{page}]); clean_post_cache({page});")
             probe('drop-in', 'EARLY-HIT', uri=uri)
         check_fast_concurrency(script, probe, page, uri)
