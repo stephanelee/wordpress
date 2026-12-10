@@ -210,7 +210,7 @@ final class Orchard_Page_Store {
 		return array( $body, $meta['type'], $meta['at'], $meta['context'] ?? array(), $meta['hash'] );
 	}
 
-	// Publish another name for a verified entry, keeping its original timestamp so the lifetime never extends.
+	// Keep the original timestamp so a repair can never extend the entry's lifetime.
 	public static function refresh_alias( $dir, $key, $entry ) {
 		if ( ! self::valid_key( $key ) || ! isset( $entry[4] ) ) {
 			return false;

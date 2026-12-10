@@ -112,7 +112,6 @@ defined( 'ABSPATH' ) || exit;
 	$db = null;
 	try {
 		$db = mysqli_init(); // phpcs:ignore WordPress.DB.RestrictedFunctions -- wpdb is not loaded yet. This read-only connection closes before WordPress continues.
-		// Short limits keep an unreachable or stalled server from delaying the WordPress fallback by a second full timeout.
 		if ( $db && $db->options( MYSQLI_OPT_CONNECT_TIMEOUT, 2 ) && ( ! defined( 'MYSQLI_OPT_READ_TIMEOUT' ) || $db->options( MYSQLI_OPT_READ_TIMEOUT, 2 ) ) &&
 			( '' === $charset || $db->options( MYSQLI_SET_CHARSET_NAME, 'utf8' === $charset ? 'utf8mb4' : $charset ) ) &&
 			@$db->real_connect( $db_host, DB_USER, DB_PASSWORD, DB_NAME, $port, $socket ) ) {

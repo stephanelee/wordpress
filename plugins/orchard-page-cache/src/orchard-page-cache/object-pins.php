@@ -1,7 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-// Reviewed Orchard Object Cache loaders, including the legacy loader retained on upgrades, and the runtime they delegate to.
 // Returned rather than declared, so a copy of this plugin in another folder can load it without redeclaring anything.
 return array(
 	'loaders' => array(
