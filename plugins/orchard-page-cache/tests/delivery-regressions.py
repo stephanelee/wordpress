@@ -188,6 +188,12 @@ orchard_page_cache_content_changed();
             probe('fast', 'EARLY-HIT')
         finally:
             reader.with_suffix('.off').rename(reader)
+        shared = reader.with_name('verified-early.php')
+        shared.rename(shared.with_suffix('.off'))
+        try:
+            probe('normal', 'HIT')
+        finally:
+            shared.with_suffix('.off').rename(shared)
         db = site / 'wp-content/db.php'
         with db.open('x') as stream:
             stream.write("<?php")

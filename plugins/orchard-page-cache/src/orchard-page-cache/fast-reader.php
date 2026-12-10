@@ -41,7 +41,7 @@ defined( 'ABSPATH' ) || exit;
 		}
 	}
 	if ( ! is_readable( __DIR__ . '/disk-store.php' ) || ! is_readable( __DIR__ . '/orchard-page-cache.php' ) ||
-		! is_readable( __DIR__ . '/early.php' ) ||
+		! is_readable( __DIR__ . '/verified-early.php' ) ||
 		! is_readable( __DIR__ . '/request.php' ) ) {
 		return;
 	}
@@ -153,5 +153,5 @@ defined( 'ABSPATH' ) || exit;
 	$options['edge_ready'] = '0' === (string) $epoch['pending'] &&
 		( $options['orchard_page_cache_edge_wanted'] ?? '' ) === ( $options['orchard_page_cache_edge_done'] ?? '' );
 	$orchard_page_cache_snapshot = $options;
-	require __DIR__ . '/early.php';
+	require __DIR__ . '/verified-early.php';
 } )();
