@@ -118,7 +118,6 @@ defined( 'ABSPATH' ) || exit;
 		! is_int( $context['post_id'] ) || ( $context['url'] ?? null ) !== $url ) {
 		return;
 	}
-	$slots = implode( ',', array_fill( 0, count( $names ), '%s' ) );
 	$args = array();
 	$sql = 'SELECT o.option_name, o.option_value, r.option_value AS revision, ';
 	if ( $context['post_id'] ) {
@@ -140,7 +139,7 @@ defined( 'ABSPATH' ) || exit;
 	}
 	$sql .= " FROM $wpdb->options o LEFT JOIN {$wpdb->prefix}orchard_pc_index r
 		ON o.option_name='orchard_page_cache_epoch' AND r.option_name=%s
-		WHERE o.option_name IN ($slots)";
+		WHERE o.option_name IN (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)";
 	$args[] = $prefix . '_r_' . $suffix;
 	$previous = $wpdb->suppress_errors();
 	try {
