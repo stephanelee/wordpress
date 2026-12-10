@@ -49,11 +49,9 @@ function orchard_page_cache_last_purge_job_id() {
 }
 
 function orchard_page_cache_request_full_purge() {
-	global $wpdb;
 	$wanted = wp_generate_uuid4();
 	update_option( 'orchard_page_cache_edge_wanted', $wanted, false );
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Confirm the stored value, not a cached copy.
-	return $wanted === $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name = %s", 'orchard_page_cache_edge_wanted' ) );
+	return $wanted === orchard_page_cache_option_raw( 'orchard_page_cache_edge_wanted' );
 }
 
 function orchard_page_cache_drop_purge_jobs_through( $last_id ) {

@@ -215,11 +215,12 @@ function orchard_page_cache_early_path_matches( $path, $patterns ) {
 const ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS = array( 'wp-admin', 'wp-login', 'wp-json', 'wp-content', 'wp-includes', 'feed', 'search', 'preview', 'embed',
 	'trackback', 'checkout', 'cart', 'basket', 'my-account', 'account', 'login', 'logout', 'register', 'wc-api', 'edd-api' );
 
+// Contact pages may be cached at the origin but must bypass managed edge caching.
+const ORCHARD_PAGE_CACHE_EDGE_PROTECTED_SEGMENTS = array( ...ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, 'contact' );
+
 function orchard_page_cache_edge_protected_path( $path ) {
-	$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
-	$segments  = array_filter( explode( '/', strtolower( (string) $path ) ), 'strlen' );
-	foreach ( $segments as $segment ) {
-		if ( in_array( $segment, $protected, true ) ) {
+	foreach ( explode( '/', strtolower( (string) $path ) ) as $segment ) {
+		if ( in_array( $segment, ORCHARD_PAGE_CACHE_EDGE_PROTECTED_SEGMENTS, true ) ) {
 			return true;
 		}
 	}
@@ -282,6 +283,7 @@ function orchard_page_cache_cookies_ok( $names, $excluded = '' ) {
 	if ( ! $allow ) {
 		return false;
 	}
+	$patterns = orchard_page_cache_lines( $excluded );
 	$found = array();
 	foreach ( explode( ';', $raw ) as $cookie ) {
 		$pair = explode( '=', trim( $cookie ), 2 );
@@ -290,7 +292,7 @@ function orchard_page_cache_cookies_ok( $names, $excluded = '' ) {
 			isset( $found[ $name ] ) || ! preg_match( '/^[a-zA-Z0-9._%~-]{0,256}$/D', $pair[1] ) ) {
 			return false;
 		}
-		foreach ( orchard_page_cache_lines( $excluded ) as $pattern ) {
+		foreach ( $patterns as $pattern ) {
 			$prefix = substr( $pattern, -1 ) === '*';
 			if ( $prefix ? strpos( $name, substr( $pattern, 0, -1 ) ) === 0 : $name === $pattern ) {
 				return false;

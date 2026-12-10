@@ -245,8 +245,6 @@ function orchard_page_cache_rule_specs( $config ) {
 		if ( '/' !== $root ) {
 			$conditions[] = 'starts_with(http.request.uri.path,' . wp_json_encode( $root, JSON_UNESCAPED_SLASHES ) . ')';
 		}
-		// Contact pages skip the edge even when the origin caches them.
-		$protected = array_merge( ORCHARD_PAGE_CACHE_PROTECTED_SEGMENTS, array( 'contact' ) );
 		$excluded = orchard_page_cache_lines( $config['exclusions'] );
 		$private = array();
 		$exact = array();
@@ -270,7 +268,7 @@ function orchard_page_cache_rule_specs( $config ) {
 			}
 		}
 		if ( ! $exclude_all ) {
-			foreach ( array_unique( array_map( 'strtolower', $protected ) ) as $segment ) {
+			foreach ( ORCHARD_PAGE_CACHE_EDGE_PROTECTED_SEGMENTS as $segment ) {
 				$private[ 'mid:/' . $segment . '/' ] = 'http.request.uri.path wildcard ' . wp_json_encode( '*/' . $segment . '/*', JSON_UNESCAPED_SLASHES );
 				$private[ 'end:/' . $segment ] = 'http.request.uri.path wildcard ' . wp_json_encode( '*/' . $segment, JSON_UNESCAPED_SLASHES );
 			}

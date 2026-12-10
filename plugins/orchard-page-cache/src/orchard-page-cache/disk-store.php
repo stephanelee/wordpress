@@ -199,14 +199,6 @@ return new class {
 		return is_string( $type ) && preg_match( '/^text\/html(?:\s*;\s*charset=[a-z0-9._-]+)?$/iD', $type );
 	}
 
-	public static function read( $key, $ttl ) {
-		$dir = self::valid_key( $key ) ? self::directory( false ) : false;
-		if ( ! $dir ) {
-			return false;
-		}
-		return self::read_at( $dir, $key, $ttl );
-	}
-
 	public static function lookup_variant( $context, $ttl, &$key ) {
 		$dir = self::directory( false );
 		$base = wp_json_encode( array( ORCHARD_CACHE_RELEASE, $context['url'], $context['epoch'], $context['rev'] ) );
@@ -412,12 +404,20 @@ return new class {
 	public static function remove_all() {
 		self::clean_old_default();
 		self::remove_site_files( self::directory( false ) );
+		$old = self::clean_legacy_pages( true, 0 );
+		if ( $old ) {
+			self::remove_directory( $old );
+		}
+	}
+
+	private static function clean_legacy_pages( $all, $cutoff ) {
 		$base = self::base_directory( defined( 'ORCHARD_CACHE_DIR' ) ? ORCHARD_CACHE_DIR : sys_get_temp_dir(), false );
 		$old = $base ? self::child_directory( $base, self::legacy_name(), false ) : false;
 		if ( $old && ( @fileperms( $old ) & 0077 ) === 0 ) {
-			self::clean_files( $old, '/^(?:[0-9a-f]{64}\.page|\.write-[a-zA-Z0-9]+)$/D', true, 0 );
-			self::remove_directory( $old );
+			self::clean_files( $old, '/^(?:[0-9a-f]{64}\.page|\.write-[a-zA-Z0-9]+)$/D', $all, $cutoff );
+			return $old;
 		}
+		return false;
 	}
 
 	public static function collect( $all = false ) {
@@ -462,10 +462,6 @@ return new class {
 			self::clean_files( $dir, '/^\.write-[a-zA-Z0-9]+$/D', false, $cutoff );
 		}
 
-		$base = self::base_directory( defined( 'ORCHARD_CACHE_DIR' ) ? ORCHARD_CACHE_DIR : sys_get_temp_dir(), false );
-		$old = $base ? self::child_directory( $base, self::legacy_name(), false ) : false;
-		if ( $old && ( @fileperms( $old ) & 0077 ) === 0 ) {
-			self::clean_files( $old, '/^(?:[0-9a-f]{64}\.page|\.write-[a-zA-Z0-9]+)$/D', $all, $cutoff );
-		}
+		self::clean_legacy_pages( $all, $cutoff );
 	}
 };
