@@ -682,9 +682,9 @@ with tempfile.TemporaryDirectory() as work:
     assert headers["X-Orchard-Cache"] == "HIT", headers
     headers, body = response(script, "status")
     assert headers["Status"].startswith("503") and body == b"Maintenance window", (headers, body[:180])
-    Path(work, 'template.php').write_text('<html><head>' + media_head + '</head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
+    Path(work, 'template.php').write_text('<html><head>' + media_head + '</head><body><img loading="lazy" src="/existing"><img src="/one"><img src="/two"><img src="/three"></body></html>')
     headers, body = response(script, 'profile')
-    assert b'viewport.js' in body and body.count(b'data-orchard-viewport') == 3, (headers, body[:1000])
+    assert b'viewport.js' in body and body.count(b'data-orchard-viewport') == 4, (headers, body[:1000])
     class ProfileImages(HTMLParser):
         def handle_starttag(self, tag, attrs):
             if tag == 'img':
@@ -692,7 +692,7 @@ with tempfile.TemporaryDirectory() as work:
                 profile_images[image['src']] = image.get('loading')
     profile_images = {}
     ProfileImages().feed(body.decode())
-    assert profile_images == {'/one': None, '/two': None, '/three': 'lazy'}, profile_images
+    assert profile_images == {'/existing': 'lazy', '/one': None, '/two': None, '/three': 'lazy'}, profile_images
     Path(work, 'template.php').write_text(template.replace('<img', '<p>locale:<?php echo esc_html( determine_locale() ); ?></p><img'))
     wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
     for index, language in enumerate(("de", "es", "it", "nl", "pt-BR", "sv")):
