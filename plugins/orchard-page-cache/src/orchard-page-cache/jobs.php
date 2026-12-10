@@ -49,11 +49,9 @@ function orchard_page_cache_last_purge_job_id() {
 }
 
 function orchard_page_cache_request_full_purge() {
-	global $wpdb;
 	$wanted = wp_generate_uuid4();
 	update_option( 'orchard_page_cache_edge_wanted', $wanted, false );
-	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Confirm the stored value, not a cached copy.
-	return $wanted === $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM $wpdb->options WHERE option_name = %s", 'orchard_page_cache_edge_wanted' ) );
+	return $wanted === orchard_page_cache_option_raw( 'orchard_page_cache_edge_wanted' );
 }
 
 function orchard_page_cache_drop_purge_jobs_through( $last_id ) {
@@ -325,24 +323,15 @@ function orchard_page_cache_warm( $manual = false ) {
 			$response = wp_safe_remote_get( $url, array( 'timeout' => 5, 'redirection' => 0, 'user-agent' => ORCHARD_HTTP_AGENT,
 				'headers' => array( 'Accept' => 'text/html' ), 'cookies' => array(), 'limit_response_size' => Orchard_Page_Store::LIMIT + 1 ) );
 			$code = (int) wp_remote_retrieve_response_code( $response );
-			if ( $code === 0 || $code === 429 || $code >= 500 ) {
-				$retried = orchard_page_cache_retry_warm( $row, $job );
-				if ( true === $retried ) {
-					update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url, false );
-					continue;
-				}
-				if ( null === $retried ) {
-					continue;
-				}
-			}
 			$from_edge = orchard_page_cache_served_by_edge( $response );
-			if ( $from_edge ) {
+			$retry_http = $code === 0 || $code === 429 || $code >= 500;
+			if ( $retry_http || $from_edge ) {
 				$retried = orchard_page_cache_retry_warm( $row, $job );
 				if ( true === $retried ) {
-					update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url . ' (served by Cloudflare)', false );
-					continue;
+					$reason = $from_edge && ! $retry_http ? ' (served by Cloudflare)' : '';
+					update_option( 'orchard_page_cache_warm_status', 'Retry pending for ' . $url . $reason, false );
 				}
-				if ( null === $retried ) {
+				if ( false !== $retried ) {
 					continue;
 				}
 			}

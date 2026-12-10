@@ -313,16 +313,11 @@ final class Orchard_Page_Changes {
 		$post = get_post( $id );
 		if ( $before && $post && 'publish' === $post->post_status ) {
 			$dependencies[] = ORCHARD_ADJACENT_POST_DEPENDENCY;
-		}
-		if ( self::comment_link_moved( $id, $before ) ) {
-			$dependencies[] = ORCHARD_COMMENT_LIST_DEPENDENCY;
+			if ( (int) $post->comment_count > 0 && $before['permalink'] !== get_permalink( $post ) ) {
+				$dependencies[] = ORCHARD_COMMENT_LIST_DEPENDENCY;
+			}
 		}
 		orchard_page_cache_invalidate_urls( array_merge( $new, $old ), $new, false, $dependencies );
-	}
-
-	private static function comment_link_moved( $id, $before ) {
-		$post = get_post( $id );
-		return $before && $post && 'publish' === $post->post_status && (int) $post->comment_count > 0 && $before['permalink'] !== get_permalink( $post );
 	}
 
 	public static function term_changed( $id, $tt_id, $taxonomy ) {
@@ -386,20 +381,16 @@ function orchard_page_cache_rotate_meta_serial( $type ) {
 
 function orchard_page_cache_private_meta_key( $type, $key ) {
 	global $wpdb;
-	$keys = array(
-		'term' => array( 'product_count_product_cat', 'product_count_product_tag' ),
-		'user' => array( 'session_tokens', 'dismissed_wp_pointers', 'community-events-location', $wpdb->get_blog_prefix() . 'user-settings',
-			$wpdb->get_blog_prefix() . 'user-settings-time', 'wc_last_active', '_woocommerce_persistent_cart_' . get_current_blog_id() ),
-	);
-	return in_array( strtolower( (string) $key ), array_map( 'strtolower', $keys[ $type ] ?? array() ), true );
-}
-
-function orchard_page_cache_public_meta_object( $type, $id ) {
-	if ( 'comment' !== $type ) {
-		return true;
+	$key = strtolower( (string) $key );
+	if ( 'term' === $type ) {
+		return in_array( $key, array( 'product_count_product_cat', 'product_count_product_tag' ), true );
 	}
-	$comment = get_comment( $id );
-	return $comment && '1' === (string) $comment->comment_approved && is_post_publicly_viewable( $comment->comment_post_ID );
+	if ( 'user' !== $type ) {
+		return false;
+	}
+	$prefix = strtolower( $wpdb->get_blog_prefix() );
+	return in_array( $key, array( 'session_tokens', 'dismissed_wp_pointers', 'community-events-location', $prefix . 'user-settings',
+		$prefix . 'user-settings-time', 'wc_last_active', '_woocommerce_persistent_cart_' . get_current_blog_id() ), true );
 }
 
 function orchard_page_cache_object_meta_changed( $type, $id, $key ) {
@@ -411,30 +402,12 @@ function orchard_page_cache_object_meta_changed( $type, $id, $key ) {
 	}
 	if ( ! $id ) {
 		orchard_page_cache_content_changed();
-	} elseif ( orchard_page_cache_private_meta_key( $type, $key ) || ! orchard_page_cache_public_meta_object( $type, $id ) ) {
-		orchard_page_cache_key_readers_changed( $type, $id, $key );
-	} else {
-		orchard_page_cache_related_meta( $type, $id, $key );
+		return;
 	}
-}
-
-function orchard_page_cache_meta_readers( $type, $id, $key ) {
-	$prefix = orchard_page_cache_meta_prefix( $type );
-	$key = strtolower( $key );
-	return array( $prefix . 'meta/' . $id . '/' . $key, $prefix . 'meta/' . $id . '/',
-		$prefix . 'meta-query/' . $key, $prefix . 'meta-query/' );
-}
-
-function orchard_page_cache_key_readers_changed( $type, $id, $key ) {
-	$serial_type = orchard_page_cache_private_meta_key( $type, $key ) ? $type . '_private' : $type;
-	orchard_page_cache_rotate_meta_serial( $serial_type );
-	orchard_page_cache_invalidate_urls( array(), array(), false, orchard_page_cache_meta_readers( $type, $id, $key ), false );
-}
-
-function orchard_page_cache_related_meta( $type, $id, $key ) {
+	$private = orchard_page_cache_private_meta_key( $type, $key );
 	$readers = orchard_page_cache_meta_readers( $type, $id, $key );
 	$urls = array();
-	if ( 'term' === $type ) {
+	if ( ! $private && 'term' === $type ) {
 		$term = get_term( $id );
 		if ( $term && ! is_wp_error( $term ) ) {
 			$readers[] = 'term-list/' . $term->taxonomy;
@@ -445,10 +418,20 @@ function orchard_page_cache_related_meta( $type, $id, $key ) {
 			}
 		}
 	} elseif ( 'comment' === $type ) {
-		$urls[] = get_permalink( get_comment( $id )->comment_post_ID );
+		$comment = get_comment( $id );
+		if ( $comment && '1' === (string) $comment->comment_approved && is_post_publicly_viewable( $comment->comment_post_ID ) ) {
+			$urls[] = get_permalink( $comment->comment_post_ID );
+		}
 	}
-	orchard_page_cache_rotate_meta_serial( $type );
+	orchard_page_cache_rotate_meta_serial( $private ? $type . '_private' : $type );
 	orchard_page_cache_invalidate_urls( $urls, $urls, false, $readers, false );
+}
+
+function orchard_page_cache_meta_readers( $type, $id, $key ) {
+	$prefix = orchard_page_cache_meta_prefix( $type );
+	$key = strtolower( $key );
+	return array( $prefix . 'meta/' . $id . '/' . $key, $prefix . 'meta/' . $id . '/',
+		$prefix . 'meta-query/' . $key, $prefix . 'meta-query/' );
 }
 
 function orchard_page_cache_term_created( $id, $tt_id, $taxonomy ) {

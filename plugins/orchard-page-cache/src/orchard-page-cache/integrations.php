@@ -133,12 +133,10 @@ function orchard_page_cache_previous_static_directories() {
 }
 
 function orchard_page_cache_remove_static_rules() {
-	$paths = array();
-	foreach ( array_unique( array_merge( orchard_page_cache_previous_static_directories(), orchard_page_cache_static_directories() ) ) as $dir ) {
-		$paths[ $dir . '/.htaccess' ] = 'orchard_pc_static_' . hash( 'sha256', $dir );
-	}
 	$failed = array();
-	foreach ( $paths as $path => $option ) {
+	foreach ( array_unique( array_merge( orchard_page_cache_previous_static_directories(), orchard_page_cache_static_directories() ) ) as $dir ) {
+		$path = $dir . '/.htaccess';
+		$option = 'orchard_pc_static_' . hash( 'sha256', $dir );
 		orchard_page_cache_managed_file( $path, '', false, $option );
 		if ( get_option( $option ) ) {
 			$failed[ $path ] = $option;
