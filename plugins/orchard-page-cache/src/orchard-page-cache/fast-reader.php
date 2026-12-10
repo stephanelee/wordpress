@@ -40,12 +40,18 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
+	// The drop-in loads this copy before the database names the active one. Another copy would later redeclare these functions.
+	$plugins = defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins';
+	$copies = glob( $plugins . '/*/orchard-page-cache.php', GLOB_NOSORT );
+	if ( array( $plugins . '/orchard-page-cache/orchard-page-cache.php' ) !== $copies || ! is_readable( $copies[0] ) ) {
+		return;
+	}
 	require_once __DIR__ . '/request.php';
 	require_once __DIR__ . '/storage.php';
 	$host = orchard_page_cache_request_value( 'HTTP_HOST' );
 	$path = orchard_page_cache_request_value( 'REQUEST_URI' );
 	// Leave ports, subdirectories and noncanonical hosts to WordPress. The database must confirm this origin below.
-	if ( ! preg_match( '/^[a-z0-9.-]+$/D', $host ) || ! orchard_page_cache_public_path( $path, '' ) || ! orchard_page_cache_reload_headers_ok() ||
+	if ( ! preg_match( '/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/D', $host ) || ! orchard_page_cache_public_path( $path, '' ) || ! orchard_page_cache_reload_headers_ok() ||
 		! orchard_page_cache_early_headers_ok() ) {
 		return;
 	}
@@ -64,7 +70,7 @@ defined( 'ABSPATH' ) || exit;
 	}
 	$context = $meta['context'];
 	if ( ! isset( $context['headers'], $context['post_id'], $context['url'], $context['rev'], $context['epoch'] ) || ! array_key_exists( 'runtime', $context ) ||
-		! is_array( $context['headers'] ) || ! is_int( $context['post_id'] ) || $context['post_id'] < 0 || $context['url'] !== $url ||
+		( null !== $context['runtime'] && ! is_string( $context['runtime'] ) ) || ! is_array( $context['headers'] ) || ! is_int( $context['post_id'] ) || $context['post_id'] < 0 || $context['url'] !== $url ||
 		( $context['release'] ?? '' ) !== ORCHARD_CACHE_RELEASE || ! is_string( $context['epoch'] ) || ! is_string( $context['rev'] ) ||
 		! preg_match( '/^[0-9a-f-]{36}$/D', $context['epoch'] ) || ! preg_match( '/^(?:[0-9a-f-]{36})?$/D', $context['rev'] ) ) {
 		return;
@@ -94,13 +100,15 @@ defined( 'ABSPATH' ) || exit;
 		'orchard_pc_rules_status', 'orchard_pc_remote_rules', 'orchard_pc_release', 'orchard_page_cache_edge_wanted', 'orchard_page_cache_edge_done' );
 	$driver = new mysqli_driver();
 	$mode = $driver->report_mode;
-	mysqli_report( MYSQLI_REPORT_OFF );
+	$driver->report_mode = MYSQLI_REPORT_OFF;
 	$rows = array();
 	$entry = false;
 	$db = null;
 	try {
-		$db = mysqli_init();
-		if ( $db && ( '' === $charset || $db->options( MYSQLI_SET_CHARSET_NAME, 'utf8' === $charset ? 'utf8mb4' : $charset ) ) &&
+		$db = mysqli_init(); // phpcs:ignore WordPress.DB.RestrictedFunctions -- wpdb is not loaded yet. This read-only connection closes before WordPress continues.
+		// A short limit keeps an unreachable server from delaying the WordPress fallback by a second full connection timeout.
+		if ( $db && $db->options( MYSQLI_OPT_CONNECT_TIMEOUT, 2 ) &&
+			( '' === $charset || $db->options( MYSQLI_SET_CHARSET_NAME, 'utf8' === $charset ? 'utf8mb4' : $charset ) ) &&
 			@$db->real_connect( $db_host, DB_USER, DB_PASSWORD, DB_NAME, $port, $socket ) ) {
 			$revision = $db->real_escape_string( orchard_page_cache_revision_name( $context['epoch'], $url ) );
 			$purge = $db->real_escape_string( orchard_page_cache_job_name( 'purge', $url ) );
@@ -120,7 +128,9 @@ defined( 'ABSPATH' ) || exit;
 			if ( $async ) {
 				$result = $db->reap_async_query();
 			}
-			$rows = $result ? $result->fetch_all() : array();
+			while ( $result && ( $row = $result->fetch_row() ) ) {
+				$rows[] = $row;
+			}
 		}
 	} catch ( Throwable $error ) {
 		$rows = array();
@@ -128,7 +138,7 @@ defined( 'ABSPATH' ) || exit;
 		if ( $db ) {
 			@$db->close();
 		}
-		mysqli_report( $mode );
+		$driver->report_mode = $mode;
 	}
 	if ( ! $entry || ! $rows ) {
 		return;

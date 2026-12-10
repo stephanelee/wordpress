@@ -52,13 +52,13 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	if ( file_exists( $object ) ) {
-		require_once __DIR__ . '/request.php';
-		if ( ! is_file( $object ) || ! in_array( @hash_file( 'sha256', $object ), ORCHARD_PAGE_CACHE_OBJECT_LOADERS, true ) ) {
+		$pins = require __DIR__ . '/object-pins.php';
+		if ( ! is_file( $object ) || ! in_array( @hash_file( 'sha256', $object ), $pins['loaders'], true ) ) {
 			return;
 		}
 		// The loader delegates to these files before WordPress reaches the usual reader.
 		$runtime = ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins' ) . '/orchard-object-cache/';
-		foreach ( ORCHARD_PAGE_CACHE_OBJECT_RUNTIME as $file => $digest ) {
+		foreach ( $pins['runtime'] as $file => $digest ) {
 			// PHP resolves __DIR__ at the symlink target, which could load different siblings.
 			$path = $runtime . $file;
 			if ( is_link( $path ) || ! is_file( $path ) || $digest !== @hash_file( 'sha256', $path ) ) {

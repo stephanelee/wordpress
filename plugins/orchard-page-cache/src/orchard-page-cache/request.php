@@ -15,19 +15,6 @@ const ORCHARD_PAGE_CACHE_EARLY_HEADERS = array( 'HTTP_HOST', 'HTTP_ACCEPT', 'HTT
 	'HTTP_VIA', 'HTTP_CDN_LOOP', 'HTTP_X_REQUEST_ID', 'HTTP_CF_CONNECTING_IP', 'HTTP_CF_RAY', 'HTTP_CF_VISITOR',
 	'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE', 'HTTP_CACHE_CONTROL', 'HTTP_PRAGMA' );
 
-// Reviewed Orchard Object Cache loaders, including the legacy loader retained on upgrades, and the runtime they delegate to.
-const ORCHARD_PAGE_CACHE_OBJECT_LOADERS = array(
-	'f9d17b5449f730b427f0d65d685d94812d12e573a16707042d4b1b4341b1cc33',
-	'a62734cab76329474d53b303f429ed5da8bca31d4b2116bd77dabe77b1de6733',
-);
-const ORCHARD_PAGE_CACHE_OBJECT_RUNTIME = array(
-	'api.php' => '583cc61c8bd550e012747df670df2af1e8e562c828fb5a5620019c006f611ad9',
-	'bootstrap.php' => '306b83300c80df818307e0f7fc7a0787cffcea295d1a57989826a459f257c693',
-	'cache.php' => '5cceeeb92e166367ccfbf2c15e9a397c2f103de20c3a40be6c7db2d7f60999bd',
-	'storage.php' => 'e6474df29aa590b173406752dd7e7a900dd2ba070042739c386ac47bbfdffe11',
-	'connection.php' => 'dc0cf1eac8557d8026dc2e6905ffc10b2c168c25e96ec4106fbadcae8e515fbf',
-);
-
 const ORCHARD_CAMPAIGN_NAMES = array(
 	'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'utm_id',
 	'utm_source_platform', 'utm_creative_format', 'utm_marketing_tactic',
@@ -180,16 +167,18 @@ function orchard_page_cache_early_headers_ok() {
 	return $accept === '*/*' || ( preg_match( '~^text/html(?:,|$)~i', $accept ) && stripos( $accept, 'json' ) === false );
 }
 
-// Returns null without an object cache, the file signatures when every file is a reviewed release, otherwise false.
+// Returns null without an object cache, a digest of the file signatures when every file is a reviewed release, otherwise false.
 // Without $verify, only the signatures are collected for comparison.
 function orchard_page_cache_runtime_state( $verify ) {
+	static $pins = null;
 	$object = WP_CONTENT_DIR . '/object-cache.php';
 	if ( ! file_exists( $object ) && ! is_link( $object ) ) {
 		return null;
 	}
+	$pins = $pins ?? require __DIR__ . '/object-pins.php';
 	$runtime = ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins' ) . '/orchard-object-cache/';
-	$files = array( $object => ORCHARD_PAGE_CACHE_OBJECT_LOADERS );
-	foreach ( ORCHARD_PAGE_CACHE_OBJECT_RUNTIME as $name => $digest ) {
+	$files = array( $object => $pins['loaders'] );
+	foreach ( $pins['runtime'] as $name => $digest ) {
 		$files[ $runtime . $name ] = array( $digest );
 	}
 	$state = array();
@@ -200,15 +189,23 @@ function orchard_page_cache_runtime_state( $verify ) {
 		if ( ! $stat || ( $stat['mode'] & 0170000 ) !== 0100000 ) {
 			return false;
 		}
+		$signature = array( $path, $stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime'] );
 		if ( $verify ) {
 			// Timestamps have one-second resolution, so a same-size rewrite within that second could keep its signature.
+			// The file is checked again after hashing, so a replacement during the hash cannot pair new bytes with the old signature.
 			if ( max( $stat['mtime'], $stat['ctime'] ) >= time() - 1 || ! in_array( @hash_file( 'sha256', $path ), $digests, true ) ) {
 				return false;
 			}
+			clearstatcache( true, $path );
+			$after = @lstat( $path );
+			if ( ! $after || array( $path, $after['dev'], $after['ino'], $after['size'], $after['mtime'], $after['ctime'] ) !== $signature ||
+				( $after['mode'] & 0170000 ) !== 0100000 ) {
+				return false;
+			}
 		}
-		$state[] = array( $path, $stat['dev'], $stat['ino'], $stat['size'], $stat['mtime'], $stat['ctime'] );
+		$state[] = $signature;
 	}
-	return $state;
+	return hash( 'sha256', serialize( $state ) );
 }
 
 function orchard_page_cache_send_early( $entry, $config, $edge, $remaining ) {

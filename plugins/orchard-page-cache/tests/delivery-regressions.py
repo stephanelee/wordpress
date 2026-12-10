@@ -79,7 +79,8 @@ def response(script, case, uri="/", extra=None):
                SCRIPT_NAME="/index.php", SCRIPT_FILENAME=str(script), DOCUMENT_ROOT=str(site),
                HTTP_HOST="orchard.invalid", SERVER_NAME="orchard.invalid", SERVER_PORT="443",
                HTTPS="on", HTTP_ACCEPT="text/html", HTTP_USER_AGENT=ua, SERVER_PROTOCOL="HTTP/1.1",
-               ORCHARD_WP=str(site), ORCHARD_CASE=case, **(extra or {}))
+               ORCHARD_WP=str(site), ORCHARD_CASE=case)
+    env.update(extra or {})
     result = subprocess.run(["php-cgi"], env=env, stdout=subprocess.PIPE, check=True)
     headers, body = result.stdout.split(b"\r\n\r\n", 1)
     return BytesParser().parsebytes(headers), body
@@ -100,7 +101,7 @@ define('ORCHARD_CF_ZONE_ID', str_repeat('0', 32));
 define('ORCHARD_CF_API_TOKEN', 'offline-fixture');
 require_once getenv('ORCHARD_WP') . '/wp-includes/plugin.php';
 register_shutdown_function(static function () {
-    file_put_contents(__DIR__.'/stage', ! class_exists('wpdb', false) ? 'drop-in' : (function_exists('wp_cache_init') ? 'normal' : 'fast'));
+    file_put_contents(getenv('ORCHARD_STAGE') ?: __DIR__.'/stage', ! class_exists('wpdb', false) ? 'drop-in' : (function_exists('wp_cache_init') ? 'normal' : 'fast'));
 });
 require getenv('ORCHARD_WP') . '/wp-blog-header.php';
 """
@@ -152,6 +153,15 @@ orchard_page_cache_content_changed();
         probe('normal', 'BYPASS', {'HTTP_X_ORIGINAL_URL': '/other/'})
         probe('fast', 'EARLY-HIT', hook="define('MYSQL_CLIENT_FLAGS', MYSQLI_CLIENT_FOUND_ROWS);")
         probe('fast', 'EARLY-HIT', hook="add_action('init', '__return_true');")
+        # Another copy of the plugin could be the active one, and loading this copy first would redeclare its functions.
+        copy = site / 'wp-content/plugins/orchard-page-cache-copy'
+        copy.mkdir()
+        (copy / 'orchard-page-cache.php').write_text("<?php")
+        try:
+            probe('fast', 'EARLY-HIT')
+        finally:
+            (copy / 'orchard-page-cache.php').unlink()
+            copy.rmdir()
         db = site / 'wp-content/db.php'
         with db.open('x') as stream:
             stream.write("<?php")
@@ -263,12 +273,13 @@ orchard_page_cache_content_changed();
         # A failed write never leaves an earlier revision reachable.
         leaf = Path(wp("echo Orchard_Page_Store::directory(false);"))
         wp(offline + "orchard_page_cache_invalidate_urls([home_url('/')]);" + ack)
-        leaf.chmod(0o500)
-        try:
-            probe('normal', 'BYPASS')
-            probe('normal', 'BYPASS')
-        finally:
-            leaf.chmod(0o700)
+        if os.geteuid() != 0:
+            leaf.chmod(0o500)
+            try:
+                probe('normal', 'BYPASS')
+                probe('normal', 'BYPASS')
+            finally:
+                leaf.chmod(0o700)
         probe('normal', 'MISS')
         probe('drop-in', 'EARLY-HIT')
         wp(offline + "$s=orchard_page_cache_settings();$s['edge']=0;update_option('orchard_page_cache_settings',$s);")
@@ -287,7 +298,7 @@ $s=orchard_page_cache_settings();$s['early_paths']="/\\n/fast-fixture/";update_o
             wp(f"global $wpdb; $wpdb->update($wpdb->posts,['post_status'=>'publish','post_password'=>''],['ID'=>{page}]); clean_post_cache({page});")
             probe('drop-in', 'EARLY-HIT', uri=uri)
         check_fast_concurrency(script, probe, page, uri)
-        # Deny the final freshness query in the database stage. The normal variant is still warm.
+        # Deny the final freshness query, which disables the drop-in and database stages and fails the must-use stage. The normal variant is still warm.
         deny = """add_filter('query', static function ($sql) {
             return strpos($sql, 'SELECT e.option_value AS epoch, r.option_value AS revision') === 0 ? $sql.' AND 1=0' : $sql;
         });"""
@@ -303,37 +314,39 @@ $s=orchard_page_cache_settings();$s['early_paths']="/\\n/fast-fixture/";update_o
 
 
 def check_fast_concurrency(script, probe, page, uri):
-    # Flip visibility directly in the database while concurrent requests read. Every early hit must overlap a public moment.
-    import json
+    # Flip visibility directly in the database while requests run concurrently. Each state lasts longer than a request,
+    # so a hit that starts and ends while the page is certainly private shows a visibility check was skipped.
     import threading
     import time
     log = script.parent / 'flips'
     stop = script.parent / 'stop-flips'
-    stop.unlink(missing_ok=True)
+    for leftover in (log, stop):
+        leftover.unlink(missing_ok=True)
     flipper = subprocess.Popen(['php', '-r', """require getenv('ORCHARD_WP') . '/wp-load.php'; global $wpdb; $public = true;
 while (!file_exists(getenv('ORCHARD_STOP'))) {
+    usleep(random_int(300000, 600000));
     $public = !$public;
+    $before = microtime(true);
     $wpdb->update($wpdb->posts, ['post_status' => $public ? 'publish' : 'private'], ['ID' => (int) getenv('ORCHARD_PAGE')]);
-    file_put_contents(getenv('ORCHARD_LOG'), sprintf("%.6f %d\\n", microtime(true), $public), FILE_APPEND);
-    usleep(random_int(2000, 20000));
+    file_put_contents(getenv('ORCHARD_LOG'), sprintf("%.6f %.6f %d\\n", $before, microtime(true), $public), FILE_APPEND);
 }
 $wpdb->update($wpdb->posts, ['post_status' => 'publish'], ['ID' => (int) getenv('ORCHARD_PAGE')]);"""],
                                env=dict(os.environ, ORCHARD_WP=str(site), ORCHARD_STOP=str(stop), ORCHARD_LOG=str(log), ORCHARD_PAGE=page))
     results = []
+    deadline = time.time() + 20
 
-    def worker():
-        for _ in range(25):
-            env = dict(os.environ, REDIRECT_STATUS="200", REQUEST_METHOD="GET", REQUEST_URI=uri, QUERY_STRING="",
-                       SCRIPT_NAME="/index.php", SCRIPT_FILENAME=str(script), DOCUMENT_ROOT=str(site),
-                       HTTP_HOST="orchard.invalid", SERVER_NAME="orchard.invalid", SERVER_PORT="443",
-                       HTTPS="on", HTTP_ACCEPT="text/html", HTTP_USER_AGENT=ua, SERVER_PROTOCOL="HTTP/1.1",
-                       ORCHARD_WP=str(site), ORCHARD_CASE='normal')
+    def worker(number):
+        marker = script.parent / f'stage-{number}'
+        while time.time() < deadline:
+            marker.unlink(missing_ok=True)
             start = time.time()
-            out = subprocess.run(["php-cgi"], env=env, stdout=subprocess.PIPE, check=True).stdout
-            results.append((start, time.time(), BytesParser().parsebytes(out.split(b"\r\n\r\n", 1)[0])['X-Orchard-Cache']))
+            headers, _ = response(script, 'normal', uri, extra={'ORCHARD_STAGE': str(marker)})
+            end = time.time()
+            results.append((start, end, headers['X-Orchard-Cache'], marker.read_text() if marker.exists() else ''))
+        marker.unlink(missing_ok=True)
 
     try:
-        threads = [threading.Thread(target=worker) for _ in range(6)]
+        threads = [threading.Thread(target=worker, args=(number,)) for number in range(4)]
         for thread in threads:
             thread.start()
         for thread in threads:
@@ -341,21 +354,19 @@ $wpdb->update($wpdb->posts, ['post_status' => 'publish'], ['ID' => (int) getenv(
     finally:
         stop.touch()
         flipper.wait(timeout=30)
-    flips = [(float(t), v == '1') for t, v in (line.split() for line in log.read_text().splitlines())]
-    assert len(flips) > 20, len(flips)
-
-    def public_during(start, end):
-        before = [public for moment, public in flips if moment < start]
-        return (before[-1] if before else True) or any(public for moment, public in flips if start <= moment <= end)
-
-    hits = [r for r in results if r[2] in ('EARLY-HIT', 'HIT')]
-    assert all(public_during(start, end) for start, end, _ in hits), [r for r in hits if not public_during(r[0], r[1])]
-    assert hits and len(results) == 150, (len(hits), len(results))
-    log.unlink()
-    stop.unlink()
+        flips = [(float(before), float(after), state == '1') for before, after, state in
+                 (line.split() for line in log.read_text().splitlines())] if log.exists() else []
+        log.unlink(missing_ok=True)
+        stop.unlink(missing_ok=True)
+    assert len(flips) >= 20, len(flips)
+    # The page is certainly private from the end of a private update until the start of the next public one.
+    private = [(flips[i][1], flips[i + 1][0]) for i in range(len(flips) - 1) if not flips[i][2]]
+    inside = [r for r in results if any(low <= r[0] and r[1] <= high for low, high in private)]
+    leaked = [r for r in inside if r[2] in ('EARLY-HIT', 'HIT')]
+    fast = [r for r in results if r[2] == 'EARLY-HIT' and r[3] == 'drop-in']
+    assert not leaked and len(inside) >= 10 and len(fast) >= 10, (leaked, len(inside), len(fast), len(results))
     wp(f"clean_post_cache({page});")
     probe('drop-in', 'EARLY-HIT', uri=uri)
-
 
 def check_managed_edge(script):
     # Use the installed drop-in and real database markers. All HTTP calls are blocked by the fixture.
