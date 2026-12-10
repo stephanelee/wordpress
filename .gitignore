@@ -1,5 +1,6 @@
-/tests/
 /plugins/*/tests/__pycache__/
 /plugins/*/tests/*.pyc
-
 /vendor/
+.env
+.env*
+.env.local
