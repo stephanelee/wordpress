@@ -1,4 +1,5 @@
 """Run with ORCHARD_TEST_SITE=disposable python3 delivery-regressions.py /path/to/test-wordpress."""
+from html.parser import HTMLParser
 import os
 import shutil
 import time
@@ -73,7 +74,7 @@ require getenv( 'ORCHARD_WP' ) . '/wp-blog-header.php';
 # Exercise the enqueue action and print only the tested assets in the minimal fixture.
 media_head = ("<?php do_action('wp_enqueue_scripts'); "
              "wp_print_styles(array('orchard-page-cache-media')); "
-             "wp_print_scripts(array('orchard-page-cache-media')); ?>")
+             "wp_print_scripts(array('orchard-page-cache-media', 'orchard-page-cache-viewport')); ?>")
 template = '<html><head>' + media_head + '<title>Fixture</title></head><body><img src="/apple.png"></html>'
 
 
@@ -681,9 +682,17 @@ with tempfile.TemporaryDirectory() as work:
     assert headers["X-Orchard-Cache"] == "HIT", headers
     headers, body = response(script, "status")
     assert headers["Status"].startswith("503") and body == b"Maintenance window", (headers, body[:180])
-    Path(work, 'template.php').write_text('<html><head>' + media_head + '</head><body><img src="/one"><img src="/two"><img src="/three"></body></html>')
+    Path(work, 'template.php').write_text('<html><head>' + media_head + '</head><body><img loading="lazy" src="/existing"><img src="/one"><img src="/two"><img src="/three"></body></html>')
     headers, body = response(script, 'profile')
-    assert b'data-orchard-src="/three"' in body and b'data-orchard-src="/one"' not in body and b'data-orchard-src="/two"' not in body, (headers, body[:600])
+    assert b'viewport.js' in body and body.count(b'data-orchard-viewport') == 4, (headers, body[:1000])
+    class ProfileImages(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag == 'img':
+                image = dict(attrs)
+                profile_images[image['src']] = image.get('loading')
+    profile_images = {}
+    ProfileImages().feed(body.decode())
+    assert profile_images == {'/existing': 'lazy', '/one': None, '/two': None, '/three': 'lazy'}, profile_images
     Path(work, 'template.php').write_text(template.replace('<img', '<p>locale:<?php echo esc_html( determine_locale() ); ?></p><img'))
     wp('orchard_page_cache_invalidate_urls(array("https://orchard.invalid/"));')
     for index, language in enumerate(("de", "es", "it", "nl", "pt-BR", "sv")):

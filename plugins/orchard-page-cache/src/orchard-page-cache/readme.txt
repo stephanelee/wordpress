@@ -14,6 +14,8 @@ Cache public HTML on disk, refresh affected pages after edits, and optionally se
 
 Orchard Page Cache stores HTML for eligible public requests on single-site WordPress installations. WordPress resolves the request before a standard cache hit skips theme rendering. An optional early reader serves administrator-selected uniform paths. Content edits invalidate affected pages and archives.
 
+Automatic viewport detection prioritizes eligible images visible on the first screen. Sites without a saved image loading method use this default, including existing installations. Orchard keeps the first eligible unmarked images discoverable before layout.
+
 Cache warming requests public pages on your own site. The recent-visit feature stores public page URLs locally to help choose which pages to warm. Administrators can disable it in Settings > Orchard Page Cache.
 
 = External services =

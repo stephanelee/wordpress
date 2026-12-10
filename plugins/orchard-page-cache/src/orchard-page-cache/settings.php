@@ -162,7 +162,13 @@ function orchard_page_cache_screen() {
 		<tr><th scope="row"><label for="orchard-<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $spec[0] ); ?></label></th>
 		<td><input required type="number" id="orchard-<?php echo esc_attr( $key ); ?>" name="<?php echo esc_attr( $key ); ?>" min="<?php echo esc_attr( $spec[1] ); ?>" max="<?php echo esc_attr( $spec[2] ); ?>" value="<?php echo esc_attr( $config[ $key ] ); ?>"></td></tr>
 		<?php endforeach; ?>
-		<tr><th scope="row"><label for="orchard-image-mode"><?php esc_html_e( 'Image loading method', 'orchard-page-cache' ); ?></label></th><td><select name="image_mode" id="orchard-image-mode"><option value="native" <?php selected( $config['image_mode'], 'native' ); ?>><?php esc_html_e( 'Native browser loading', 'orchard-page-cache' ); ?></option><option value="observer" <?php selected( $config['image_mode'], 'observer' ); ?>><?php esc_html_e( 'JavaScript source deferral with noscript fallback', 'orchard-page-cache' ); ?></option></select></td></tr>
+		<tr><th scope="row"><label for="orchard-image-mode"><?php esc_html_e( 'Image loading method', 'orchard-page-cache' ); ?></label></th><td>
+			<select name="image_mode" id="orchard-image-mode">
+				<option value="native" <?php selected( $config['image_mode'], 'native' ); ?>><?php esc_html_e( 'Native browser loading', 'orchard-page-cache' ); ?></option>
+				<option value="viewport" <?php selected( $config['image_mode'], 'viewport' ); ?>><?php esc_html_e( 'Automatic viewport detection', 'orchard-page-cache' ); ?></option>
+				<option value="observer" <?php selected( $config['image_mode'], 'observer' ); ?>><?php esc_html_e( 'JavaScript source deferral with noscript fallback', 'orchard-page-cache' ); ?></option>
+			</select>
+		</td></tr>
 		<?php foreach ( orchard_page_cache_flags() as $key => $label ) : ?>
 		<tr><td colspan="2"><label><input type="checkbox" name="<?php echo esc_attr( $key ); ?>" value="1" <?php checked( $config[ $key ] ); ?>> <?php echo esc_html( $label ); ?></label></td></tr>
 		<?php endforeach; ?>
@@ -183,7 +189,7 @@ function orchard_page_cache_screen() {
 	<?php orchard_page_cache_admin_form( 'orchard_page_cache_clear', __( 'Clear all cached pages', 'orchard-page-cache' ) ); ?>
 	<?php orchard_page_cache_admin_form( 'orchard_page_cache_warm_now', __( 'Warm public pages now', 'orchard-page-cache' ) ); ?>
 	<?php orchard_page_cache_admin_form( 'orchard_page_cache_sync', __( 'Reconcile configured integrations', 'orchard-page-cache' ) ); ?>
-	<p><?php esc_html_e( 'The recommended cache profile sets page lifetimes, targeted warming and image source deferral. It preserves exclusions, credentials and infrastructure opt-ins.', 'orchard-page-cache' ); ?></p>
+	<p><?php esc_html_e( 'The recommended cache profile sets page lifetimes, targeted warming and automatic viewport detection for images. It preserves exclusions, credentials and infrastructure opt-ins.', 'orchard-page-cache' ); ?></p>
 	<?php orchard_page_cache_admin_form( 'orchard_page_cache_profile', __( 'Apply recommended cache profile', 'orchard-page-cache' ) ); ?>
 	<h2><?php esc_html_e( 'Status', 'orchard-page-cache' ); ?></h2>
 	<?php $count = orchard_page_cache_job_count( 'warm' ); ?>
@@ -266,8 +272,10 @@ function orchard_page_cache_save() {
 		}
 		$config[ $key ] = implode( "\n", $lines );
 	}
-	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only the literal observer selects the non-default mode.
-	$config['image_mode'] = isset( $_POST['image_mode'] ) && is_string( $_POST['image_mode'] ) && 'observer' === wp_unslash( $_POST['image_mode'] ) ? 'observer' : 'native';
+	$image_mode = isset( $_POST['image_mode'] ) && is_string( $_POST['image_mode'] ) ? sanitize_key( wp_unslash( $_POST['image_mode'] ) ) : '';
+	if ( in_array( $image_mode, array( 'viewport', 'native', 'observer' ), true ) ) {
+		$config['image_mode'] = $image_mode;
+	}
 	if ( $config['edge'] && ! orchard_page_cache_credentials() ) {
 		wp_die( esc_html__( 'Set the Cloudflare zone and API token constants before enabling this integration.', 'orchard-page-cache' ), '', array( 'response' => 400 ) );
 	}
@@ -299,7 +307,7 @@ function orchard_page_cache_sync() {
 function orchard_page_cache_apply_profile() {
 	$config = array_replace( orchard_page_cache_settings(), array(
 		'ttl' => DAY_IN_SECONDS, 'browser_ttl' => 60, 'edge_ttl' => 31536000, 'static_ttl' => 2592000, 'media_ttl' => 31536000,
-		'campaigns' => 1, 'preload' => 1, 'recent_warm' => 1, 'media' => 1, 'lazy_images' => 1, 'image_mode' => 'observer',
+		'campaigns' => 1, 'preload' => 1, 'recent_warm' => 1, 'media' => 1, 'lazy_images' => 1, 'image_mode' => 'viewport',
 		'fixed_skip' => 1, 'eager_images' => 2, 'lazy_videos' => 0, 'lazy_iframes' => 0, 'backgrounds' => 0, 'nonce_actions' => '',
 	) );
 	$protected = array( 'comment_*', 'woocommerce_*', 'wordpress*', 'xf_*', 'edd_*', 'jetpack*', 'yith_wcwl_session_*',
