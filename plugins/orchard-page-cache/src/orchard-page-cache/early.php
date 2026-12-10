@@ -17,6 +17,9 @@ defined( 'ABSPATH' ) || exit;
 		}
 	}
 	$fast = null !== $snapshot;
+	if ( ! isset( $snapshot['entry'] ) ) {
+		require_once __DIR__ . '/metadata.php';
+	}
 	if ( ! $fast && ! in_array( plugin_basename( __DIR__ . '/orchard-page-cache.php' ), (array) get_option( 'active_plugins' ), true ) ) {
 		return;
 	}
@@ -25,7 +28,6 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	require_once __DIR__ . '/request.php';
-	require_once __DIR__ . '/storage.php';
 	if ( $fast && ( $snapshot['orchard_pc_release'] ?? '' ) !== ORCHARD_CACHE_RELEASE ) {
 		return;
 	}
@@ -33,23 +35,7 @@ defined( 'ABSPATH' ) || exit;
 	if ( ! orchard_page_cache_reload_headers_ok() || ! orchard_page_cache_early_path_allowed( $path, $config, $snapshot ) ) {
 		return;
 	}
-	$allowed = array( 'HTTP_HOST', 'HTTP_ACCEPT', 'HTTP_ACCEPT_LANGUAGE', 'HTTP_ACCEPT_ENCODING', 'HTTP_USER_AGENT', 'HTTP_CONNECTION',
-		'HTTP_REFERER', 'HTTP_PRIORITY', 'HTTP_UPGRADE_INSECURE_REQUESTS', 'HTTP_SEC_FETCH_DEST', 'HTTP_SEC_FETCH_MODE',
-		'HTTP_SEC_FETCH_SITE', 'HTTP_SEC_FETCH_USER', 'HTTP_SEC_CH_UA', 'HTTP_SEC_CH_UA_MOBILE', 'HTTP_SEC_CH_UA_PLATFORM',
-		'HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_PROTO', 'HTTP_X_FORWARDED_PORT', 'HTTP_X_REAL_IP', 'HTTP_TRUE_CLIENT_IP',
-		'HTTP_VIA', 'HTTP_CDN_LOOP', 'HTTP_X_REQUEST_ID', 'HTTP_CF_CONNECTING_IP', 'HTTP_CF_RAY', 'HTTP_CF_VISITOR',
-		'HTTP_SEC_PURPOSE', 'HTTP_PURPOSE', 'HTTP_CACHE_CONTROL', 'HTTP_PRAGMA' );
-	foreach ( $_SERVER as $name => $value ) {
-		// Apache can populate this variable with an empty string for anonymous requests.
-		if ( 'HTTP_AUTHORIZATION' === $name && '' === $value ) {
-			continue;
-		}
-		if ( strpos( $name, 'HTTP_' ) === 0 && ! in_array( $name, $allowed, true ) ) {
-			return;
-		}
-	}
-	$accept = orchard_page_cache_request_value( 'HTTP_ACCEPT', '*/*' );
-	if ( $accept !== '*/*' && ( ! preg_match( '~^text/html(?:,|$)~i', $accept ) || stripos( $accept, 'json' ) !== false ) ) {
+	if ( ! orchard_page_cache_early_headers_ok() ) {
 		return;
 	}
 	$home = $fast ? $snapshot['parsed_home'] : wp_parse_url( get_option( 'home' ) );
@@ -78,13 +64,18 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
-	$key = orchard_page_cache_early_key( array( 'epoch' => $epoch, 'url' => $url, 'rev' => $rev ) );
-	$dir = $fast ? ( $snapshot['orchard_pc_early_dir'] ?? '' ) : get_option( 'orchard_pc_early_dir', '' );
-	if ( ! orchard_page_cache_early_dir_valid( $dir, $home ) ) {
-		return;
-	}
 	$ttl = max( 0, min( DAY_IN_SECONDS, (int) ( $config['ttl'] ?? DAY_IN_SECONDS ) ) );
-	$entry = Orchard_Page_Store::read_at( $dir, $key, $ttl );
+	if ( isset( $snapshot['entry'] ) ) {
+		$entry = $snapshot['entry'];
+	} else {
+		require_once __DIR__ . '/storage.php';
+		$key = orchard_page_cache_early_key( array( 'epoch' => $epoch, 'url' => $url, 'rev' => $rev ) );
+		$dir = $fast ? ( $snapshot['orchard_pc_early_dir'] ?? '' ) : get_option( 'orchard_pc_early_dir', '' );
+		if ( ! orchard_page_cache_early_dir_valid( $dir, $home ) ) {
+			return;
+		}
+		$entry = Orchard_Page_Store::read_at( $dir, $key, $ttl );
+	}
 	if ( ! $entry || ! isset( $entry[3]['headers'], $entry[3]['post_id'], $entry[3]['url'], $entry[3]['rev'], $entry[3]['epoch'] ) ||
 		! is_array( $entry[3]['headers'] ) || ! is_int( $entry[3]['post_id'] ) || ( $entry[3]['release'] ?? '' ) !== ORCHARD_CACHE_RELEASE ||
 		$entry[3]['url'] !== $url || $entry[3]['rev'] !== $rev || $entry[3]['epoch'] !== $epoch ) {
@@ -104,8 +95,10 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
-	$verify = $edge || ( defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP );
-	if ( $verify && ! orchard_page_cache_context_current( $entry[3], $edge ) ) {
+	if ( isset( $snapshot['entry'] ) && $edge && ! $snapshot['edge_ready'] ) {
+		return;
+	}
+	if ( ! isset( $snapshot['entry'] ) && ! orchard_page_cache_context_current( $entry[3], $edge ) ) {
 		// Only an edge-only denial (such as a pending purge) may fall back to a normal cache hit.
 		if ( ! $edge || ! orchard_page_cache_context_current( $entry[3] ) ) {
 			add_filter( 'orchard_page_cache_bypass', '__return_true', PHP_INT_MAX );
@@ -113,33 +106,22 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	$remaining = $ttl ? $entry[2] + $ttl - time() : 0;
-	if ( ( $ttl && $remaining <= 0 ) || headers_sent() || http_response_code() !== 200 ) {
+	if ( ( $ttl && $remaining <= 0 ) || ! orchard_page_cache_send_early( $entry, $config, $edge, $remaining ) ) {
 		return;
 	}
-	foreach ( headers_list() as $header ) {
-		if ( stripos( $header, 'X-Powered-By:' ) !== 0 ) {
-			return;
-		}
-	}
-	foreach ( $entry[3]['headers'] as $name => $values ) {
-		if ( ! in_array( $name, ORCHARD_PAGE_CACHE_REPLAY_HEADERS, true ) || ! is_array( $values ) ) {
-			return;
-		}
-		foreach ( $values as $value ) {
-			if ( ! is_string( $value ) || preg_match( '/[\r\n\x00]/', $value ) ) {
-				return;
+	echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
+	if ( ! isset( $snapshot['entry'] ) && defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP ) {
+		// A lost publish race or a changed object-cache runtime leaves the URL-scoped copy behind. Repair it only from an entry this reader
+		// replayed, after the response body, so a failure cannot alter the page.
+		if ( ob_start() ) {
+			try {
+				Orchard_Page_Store::refresh_alias( $dir, orchard_page_cache_fast_key( $url ), $entry );
+			} catch ( Throwable $error ) {
+				unset( $error );
+			} finally {
+				ob_end_clean();
 			}
 		}
 	}
-	foreach ( $entry[3]['headers'] as $name => $values ) {
-		foreach ( $values as $value ) {
-			header( $name . ': ' . $value, false );
-		}
-	}
-	header( 'Content-Type: ' . $entry[1] );
-	orchard_page_cache_browser_headers( (int) ( $config['browser_ttl'] ?? 60 ), $remaining );
-	orchard_page_cache_edge_headers( $edge, $config['edge_ttl'] ?? YEAR_IN_SECONDS, $remaining );
-	header( 'X-Orchard-Cache: EARLY-HIT' );
-	echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
 	exit;
 } )( $orchard_page_cache_snapshot ?? null );

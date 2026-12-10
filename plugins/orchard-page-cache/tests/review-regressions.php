@@ -50,6 +50,21 @@ foreach ( array( 'wp_block', 'wp_template', 'wp_template_part', 'wp_navigation',
 	orchard_test_expect( $epoch_at_delete && orchard_test_epoch() !== $epoch_at_delete, "$type deletion missed the purge after core cache cleanup" );
 }
 
+// Simulate a failed revision write without breaking the options table used for full invalidation.
+$epoch = orchard_test_epoch();
+$url = home_url( '/failed-revision/' );
+$revision_name = orchard_page_cache_revision_name( $epoch, $url );
+$fail_revision = static function ( $sql ) use ( $revision_name ) {
+	return 0 === strpos( $sql, 'REPLACE INTO' ) && false !== strpos( $sql, $revision_name ) ? '' : $sql;
+};
+add_filter( 'query', $fail_revision );
+try {
+	orchard_page_cache_invalidate_urls( array( $url ) );
+} finally {
+	remove_filter( 'query', $fail_revision );
+}
+orchard_test_expect( orchard_test_epoch() !== $epoch, 'A failed URL revision left the old epoch active' );
+
 $parent = orchard_test_post( 'page' );
 $child = orchard_test_post( 'page', 'publish', $parent );
 $other = orchard_test_post( 'page' );

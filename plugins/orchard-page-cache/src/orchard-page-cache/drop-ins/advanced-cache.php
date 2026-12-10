@@ -20,10 +20,14 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 
+	$plugins = defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins';
+	if ( is_readable( $plugins . '/orchard-page-cache/fast-reader.php' ) ) {
+		require $plugins . '/orchard-page-cache/fast-reader.php';
+	}
+
 	// wpdb is initialized at this point. Never change WordPress's object-cache decision.
-	$read = static function ( $enabled ) use ( $late, &$read ) {
+	$read = static function ( $enabled ) use ( $late, $plugins, &$read ) {
 		remove_filter( 'enable_loading_object_cache_dropin', $read, PHP_INT_MAX );
-		$plugins = defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins';
 		$file = $plugins . '/orchard-page-cache/bootstrap-reader.php';
 		if ( $enabled && ! has_filter( 'enable_loading_object_cache_dropin' ) && ! has_action( 'muplugins_loaded' ) && is_readable( $file ) ) {
 			require $file;

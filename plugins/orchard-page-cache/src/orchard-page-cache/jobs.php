@@ -249,7 +249,10 @@ function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_
 		return;
 	}
 	foreach ( $affected as $url ) {
-		orchard_page_cache_index_set( orchard_page_cache_revision_name( $epoch, $url ), wp_generate_uuid4() );
+		if ( ! orchard_page_cache_index_set( orchard_page_cache_revision_name( $epoch, $url ), wp_generate_uuid4() ) ) {
+			orchard_page_cache_invalidate();
+			return;
+		}
 		if ( $settings['edge'] ) {
 			orchard_page_cache_queue( 'purge', $url );
 		}

@@ -104,7 +104,6 @@ function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
 		$ctx['edge_locale'] = determine_locale();
 	}
 	$ctx['headers'] = $replay;
-	$ctx['post_id'] = is_singular() ? get_queried_object_id() : 0;
 	$ctx['release'] = ORCHARD_CACHE_RELEASE;
 	if ( ! orchard_page_cache_claim_early_language( $ctx ) ) {
 		return;
@@ -112,7 +111,14 @@ function orchard_page_cache_publish_early( $body, $type, $ctx, $headers ) {
 	$dir = orchard_page_cache_prepare_directory();
 	if ( $dir ) {
 		update_option( 'orchard_pc_early_dir', $dir, true );
-		Orchard_Page_Store::write( orchard_page_cache_early_key( $ctx ), $body, $type, $ctx );
+		$alias = null;
+		if ( defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP ) {
+			$ctx['runtime'] = Orchard_Page_Store::runtime_state( true );
+			if ( false !== $ctx['runtime'] ) {
+				$alias = orchard_page_cache_fast_key( $ctx['url'] );
+			}
+		}
+		Orchard_Page_Store::write( orchard_page_cache_early_key( $ctx ), $body, $type, $ctx, $alias );
 	}
 }
 

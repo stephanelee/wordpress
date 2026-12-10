@@ -52,23 +52,16 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	if ( file_exists( $object ) ) {
-		// Pin reviewed Orchard Object Cache loaders, including the legacy loader retained on upgrades.
-		if ( ! is_file( $object ) || ! in_array( @hash_file( 'sha256', $object ), array(
-			'f9d17b5449f730b427f0d65d685d94812d12e573a16707042d4b1b4341b1cc33',
-			'a62734cab76329474d53b303f429ed5da8bca31d4b2116bd77dabe77b1de6733',
-		), true ) ) {
+		$pins = is_readable( __DIR__ . '/object-pins.php' ) ? require __DIR__ . '/object-pins.php' : null;
+		if ( ! is_array( $pins ) ) {
+			return;
+		}
+		if ( ! is_file( $object ) || ! in_array( @hash_file( 'sha256', $object ), $pins['loaders'], true ) ) {
 			return;
 		}
 		// The loader delegates to these files before WordPress reaches the usual reader.
 		$runtime = ( defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins' ) . '/orchard-object-cache/';
-		$verified = array(
-			'api.php' => '583cc61c8bd550e012747df670df2af1e8e562c828fb5a5620019c006f611ad9',
-			'bootstrap.php' => '306b83300c80df818307e0f7fc7a0787cffcea295d1a57989826a459f257c693',
-			'cache.php' => '5cceeeb92e166367ccfbf2c15e9a397c2f103de20c3a40be6c7db2d7f60999bd',
-			'storage.php' => 'e6474df29aa590b173406752dd7e7a900dd2ba070042739c386ac47bbfdffe11',
-			'connection.php' => 'dc0cf1eac8557d8026dc2e6905ffc10b2c168c25e96ec4106fbadcae8e515fbf',
-		);
-		foreach ( $verified as $file => $digest ) {
+		foreach ( $pins['runtime'] as $file => $digest ) {
 			// PHP resolves __DIR__ at the symlink target, which could load different siblings.
 			$path = $runtime . $file;
 			if ( is_link( $path ) || ! is_file( $path ) || $digest !== @hash_file( 'sha256', $path ) ) {
@@ -98,9 +91,24 @@ defined( 'ABSPATH' ) || exit;
 		$wpdb->suppress_errors( $previous );
 	}
 	if ( $wpdb->last_error || ! $rows ) {
+		add_filter( 'orchard_page_cache_bypass', '__return_true', PHP_INT_MAX );
 		return;
 	}
 	$options = array_column( $rows, 'option_value', 'option_name' );
+	// A fallback must not resurrect a policy rejected here through stale alloptions.
+	// Compare only after the object cache starts, before the drop-in's late reader.
+	add_action( 'muplugins_loaded', static function () use ( $options, $names ) {
+		foreach ( $names as $name ) {
+			$expected = $options[ $name ] ?? null;
+			if ( null !== $expected && ( 'home' === $name || 'siteurl' === $name ) ) {
+				$expected = untrailingslashit( $expected );
+			}
+			if ( maybe_serialize( get_option( $name, null ) ) !== $expected ) {
+				add_filter( 'orchard_page_cache_bypass', '__return_true', PHP_INT_MAX );
+				return;
+			}
+		}
+	}, PHP_INT_MAX );
 	// wp_parse_url() is not loaded yet. Leave ports, subdirectories and noncanonical hosts to WordPress.
 	if ( ! preg_match( '/^[a-zA-Z0-9.-]+$/D', $host ) ||
 		! in_array( $options['home'] ?? '', array( $origin, $origin . '/' ), true ) ) {
