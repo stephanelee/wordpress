@@ -1,8 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-require_once __DIR__ . '/metadata.php';
-
 const ORCHARD_CACHE_RELEASE = '1.2.32';
 
 const ORCHARD_PAGE_CACHE_REPLAY_HEADERS = array( 'link', 'x-frame-options', 'x-content-type-options', 'x-robots-tag', 'content-security-policy',

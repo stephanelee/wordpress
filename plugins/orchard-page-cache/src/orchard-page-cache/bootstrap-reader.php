@@ -46,6 +46,36 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
+	// The request URL is only a lookup hint. The reader checks it against the canonical site URL.
+	if ( ! isset( $_SERVER['HTTP_HOST'], $_SERVER['REQUEST_URI'] ) || ! is_string( $_SERVER['HTTP_HOST'] ) || ! is_string( $_SERVER['REQUEST_URI'] ) ) {
+		return;
+	}
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Hash the exact request bytes before WordPress adds slashes.
+	$host = $_SERVER['HTTP_HOST'];
+	$origin = ( is_ssl() ? 'https://' : 'http://' ) . $host;
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Compare the raw URI to the verified request path below.
+	$url = $origin . $_SERVER['REQUEST_URI'];
+	if ( defined( 'ORCHARD_CACHE_DIR' ) || ! preg_match( '/^[a-zA-Z0-9.-]+$/D', $host ) ) {
+		return;
+	}
+	if ( ! is_readable( __DIR__ . '/disk-store.php' ) || ( isset( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) && ! is_string( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) ) ) {
+		return;
+	}
+	$store = require __DIR__ . '/disk-store.php';
+	$home = array( 'scheme' => is_ssl() ? 'https' : 'http', 'host' => $host );
+	$dir = $store::directory( false, $home );
+	if ( ! $dir || realpath( $dir ) !== $dir ) {
+		return;
+	}
+	// Read before the authoritative snapshot. The reader enforces the live TTL before replay.
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Hash the same raw language bytes as the writer.
+	$key = $store::early_key( $url, $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '' );
+	$entry = $store::read_at( $dir, $key, 0 );
+	$context = $entry[3] ?? null;
+	if ( ! isset( $context['epoch'], $context['post_id'] ) || ! is_string( $context['epoch'] ) ||
+		! is_int( $context['post_id'] ) || ( $context['url'] ?? null ) !== $url ) {
+		return;
+	}
 	// A custom object cache can register access checks or change option values.
 	$object = WP_CONTENT_DIR . '/object-cache.php';
 	if ( is_link( $object ) ) {
@@ -88,45 +118,12 @@ defined( 'ABSPATH' ) || exit;
 			}
 		}
 	}
-	// The request URL is only a lookup hint. The reader checks it against the canonical site URL.
-	if ( ! isset( $_SERVER['HTTP_HOST'], $_SERVER['REQUEST_URI'] ) || ! is_string( $_SERVER['HTTP_HOST'] ) || ! is_string( $_SERVER['REQUEST_URI'] ) ) {
-		return;
-	}
-	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Hash the exact request bytes before WordPress adds slashes.
-	$host = $_SERVER['HTTP_HOST'];
-	$origin = ( is_ssl() ? 'https://' : 'http://' ) . $host;
-	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Compare the raw URI to the verified request path below.
-	$url = $origin . $_SERVER['REQUEST_URI'];
-	if ( defined( 'ORCHARD_CACHE_DIR' ) || ! preg_match( '/^[a-zA-Z0-9.-]+$/D', $host ) ) {
-		return;
-	}
-	if ( ! is_readable( __DIR__ . '/disk-store.php' ) || ( isset( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) && ! is_string( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) ) ) {
-		return;
-	}
-	$store = require __DIR__ . '/disk-store.php';
-	$home = array( 'scheme' => is_ssl() ? 'https' : 'http', 'host' => $host );
-	$dir = $store::directory( false, $home );
-	if ( ! $dir || realpath( $dir ) !== $dir ) {
-		return;
-	}
-	// Read before the authoritative snapshot. The reader enforces the live TTL before replay.
-	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Hash the same raw language bytes as the writer.
-	$key = $store::early_key( $url, $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '' );
-	$entry = $store::read_at( $dir, $key, 0 );
-	$context = $entry[3] ?? null;
-	if ( ! isset( $context['epoch'], $context['post_id'] ) || ! is_string( $context['epoch'] ) ||
-		! is_int( $context['post_id'] ) || ( $context['url'] ?? null ) !== $url ) {
-		return;
-	}
 	$suffix = hash( 'sha256', $url );
 	$prefix = 'orchard_pc_v2_' . $context['epoch'];
-	$args = array(
-		$context['post_id'], $context['post_id'], (int) isset( $context['edge_locale'] ),
-		'orchard_pc_purge_' . $suffix, $prefix . '_l_' . $suffix, $prefix . '_r_' . $suffix,
-	);
 	$previous = $wpdb->suppress_errors();
 	try {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Six context values plus eleven option names in one array.
+		// Keep the static option list in sync with the option filters checked above.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Read live policy and content state together.
 		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT o.option_name, o.option_value, r.option_value AS revision,
 			CASE WHEN %d=0 THEN 1 ELSE EXISTS (SELECT 1 FROM $wpdb->posts
 				WHERE ID=%d AND HEX(post_status)=HEX('publish') AND LENGTH(post_password)=0) END AS visible,
@@ -137,7 +134,10 @@ defined( 'ABSPATH' ) || exit;
 			) END AS edge_ready
 			FROM $wpdb->options o LEFT JOIN {$wpdb->prefix}orchard_pc_index r
 			ON o.option_name='orchard_page_cache_epoch' AND r.option_name=%s
-			WHERE o.option_name IN (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", array_merge( $args, $names ) ) );
+			WHERE o.option_name IN ('home','siteurl','active_plugins','WPLANG','orchard_page_cache_settings','orchard_page_cache_epoch',
+				'orchard_pc_index_version','orchard_pc_early_dir','orchard_pc_rules_status','orchard_pc_remote_rules','orchard_pc_release')",
+			$context['post_id'], $context['post_id'], (int) isset( $context['edge_locale'] ),
+			'orchard_pc_purge_' . $suffix, $prefix . '_l_' . $suffix, $prefix . '_r_' . $suffix ) );
 	} finally {
 		$wpdb->suppress_errors( $previous );
 	}

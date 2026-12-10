@@ -142,10 +142,10 @@ register_shutdown_function(static function () {
     foreach ($wpdb->queries as $query) {
         if (strpos($query[0], 'orchard_pc_index') !== false) ++$count;
     }
-    file_put_contents(__DIR__.'/queries', (string)$count);
+    file_put_contents(__DIR__.'/queries', json_encode([$count, class_exists('Orchard_Page_Store', false), function_exists('orchard_page_cache_context_current')]));
 });"""
         probe('fast', 'EARLY-HIT', hook=audit)
-        assert (script.parent / 'queries').read_text() == '1'
+        assert json.loads((script.parent / 'queries').read_text()) == [1, False, False]
         # Change visibility after the verified disk read without installing a query filter,
         # which would itself disable the fast reader. Leave the normal variant warm.
         manifest = Path(wp("echo get_option('orchard_pc_early_dir').'/'.orchard_page_cache_early_key(['url'=>home_url('/')]).'.json';"))

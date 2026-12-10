@@ -25,7 +25,6 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	require_once __DIR__ . '/request.php';
-	require_once __DIR__ . '/storage.php';
 	if ( $fast && ( $snapshot['orchard_pc_release'] ?? '' ) !== ORCHARD_CACHE_RELEASE ) {
 		return;
 	}
@@ -73,6 +72,7 @@ defined( 'ABSPATH' ) || exit;
 		$rev = $snapshot['revision'];
 	} else {
 		global $wpdb;
+		require_once __DIR__ . '/metadata.php';
 		$rev = (string) orchard_page_cache_index_get( orchard_page_cache_revision_name( $epoch, $url ) );
 		if ( $wpdb->last_error ) {
 			return;
@@ -82,6 +82,7 @@ defined( 'ABSPATH' ) || exit;
 	if ( $fast ) {
 		$entry = $snapshot['entry'];
 	} else {
+		require_once __DIR__ . '/storage.php';
 		$dir = get_option( 'orchard_pc_early_dir', '' );
 		if ( ! orchard_page_cache_early_dir_valid( $dir, $home ) ) {
 			return;
