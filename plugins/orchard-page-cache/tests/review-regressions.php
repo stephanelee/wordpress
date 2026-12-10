@@ -873,7 +873,7 @@ orchard_test_expect( strpos( $guides['settings'], 'page=orchard-page-cache-guide
 $saved_settings = get_option( 'orchard_page_cache_settings', false );
 delete_option( 'orchard_page_cache_settings' );
 orchard_test_expect( DAY_IN_SECONDS === orchard_page_cache_settings()['ttl'], 'Fresh installs keep pages without a lifetime' );
-orchard_test_expect( 'viewport' === orchard_page_cache_settings()['image_mode'], 'New installations require manual viewport configuration' );
+orchard_test_expect( 'viewport' === orchard_page_cache_settings()['image_mode'], 'New installations do not default to viewport detection' );
 update_option( 'orchard_page_cache_settings', array( 'ttl' => 0, 'image_mode' => 'native' ), true );
 orchard_test_expect( 'native' === orchard_page_cache_settings()['image_mode'], 'Viewport default overwrote a saved loading method' );
 orchard_page_cache_apply_profile();
@@ -968,7 +968,6 @@ orchard_test_expect( false !== strpos( $optimized, '<script>var x = "</head>";</
 $template_only = '<html><head></head><body><template><img src="/only-template.jpg"></template></body></html>';
 orchard_test_expect( false === strpos( $optimize->invoke( null, $template_only ), 'video.js' ), 'Template-only image triggered video.js injection' );
 
-// Viewport detection keeps real responsive URLs discoverable before its script runs.
 $delivery_state( 'settings', array(
 	'lazy_images' => 1, 'fixed_skip' => 1, 'eager_images' => 20, 'image_mode' => 'viewport',
 	'lazy_videos' => 0, 'lazy_iframes' => 0, 'backgrounds' => 0,

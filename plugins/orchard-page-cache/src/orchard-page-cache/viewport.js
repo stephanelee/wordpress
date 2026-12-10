@@ -3,7 +3,6 @@
 
 	if (!('IntersectionObserver' in window)) return;
 
-	// Native auto sizes depend on lazy loading, including sizes on picture sources.
 	function usesAutoSizes(element) {
 		return /^\s*auto\s*(?:,|$)/i.test(element.getAttribute('sizes') || '');
 	}
@@ -19,7 +18,6 @@
 		return true;
 	}
 
-	// The initial observations include clipping by scroll containers and responsive layout.
 	const observer = new IntersectionObserver((entries) => {
 		observer.disconnect();
 		const visible = [];

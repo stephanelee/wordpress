@@ -552,7 +552,7 @@ REGEX;
 	public static function enqueue_media() {
 		$observer = self::$settings['lazy_images'] && 'observer' === self::$settings['image_mode'];
 		if ( self::$settings['lazy_images'] && 'viewport' === self::$settings['image_mode'] ) {
-			wp_enqueue_script( 'orchard-page-cache-viewport', plugins_url( 'viewport.js', __FILE__ ), array(), ORCHARD_CACHE_RELEASE . '-r2', array( 'strategy' => 'defer' ) );
+			wp_enqueue_script( 'orchard-page-cache-viewport', plugins_url( 'viewport.js', __FILE__ ), array(), substr( hash_file( 'sha256', __DIR__ . '/viewport.js' ), 0, 8 ), array( 'strategy' => 'defer' ) );
 		}
 		if ( $observer || self::$settings['lazy_videos'] ) {
 			wp_enqueue_script( 'orchard-page-cache-media', plugins_url( 'video.js', __FILE__ ), array(), ORCHARD_CACHE_RELEASE, array( 'strategy' => 'defer' ) );
@@ -796,12 +796,16 @@ REGEX;
 				if ( self::$settings['lazy_images'] && $eligible_loading && $tags->get_attribute( 'data-orchard-keep' ) === null &&
 					strtolower( (string) $tags->get_attribute( 'fetchpriority' ) ) !== 'high' &&
 					! preg_match( '/hero|logo|banner|above-fold|skip-lazy/i', (string) $tags->get_attribute( 'class' ) ) ) {
+					if ( $viewport ) {
+						$tags->set_attribute( 'data-orchard-viewport', '' );
+						if ( null !== $loading ) {
+							continue;
+						}
+					}
 					++$images;
-					if ( $viewport || $images > ( self::$settings['fixed_skip'] ? (int) self::$settings['eager_images'] : 0 ) ) {
+					if ( $images > ( self::$settings['fixed_skip'] ? (int) self::$settings['eager_images'] : 0 ) ) {
 						$tags->set_attribute( 'loading', 'lazy' );
-						if ( $viewport ) {
-							$tags->set_attribute( 'data-orchard-viewport', '' );
-						} elseif ( $observer ) {
+						if ( $observer ) {
 							$tags->set_attribute( 'data-orchard-image', '' );
 						}
 					}

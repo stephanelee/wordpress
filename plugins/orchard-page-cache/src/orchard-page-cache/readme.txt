@@ -51,7 +51,7 @@ In WordPress, open Settings > Orchard Page Cache. Enable **Enable Cloudflare HTM
 == Changelog ==
 
 = 1.2.35 =
-* Detect visible images automatically on new installations and when applying the recommended profile. Respect existing priority hints and responsive auto sizes.
+* Detect visible images automatically on sites without a saved image loading method and when applying the recommended profile. Keep the first eligible images discoverable before layout. Respect existing priority hints and responsive auto sizes.
 
 = 1.2.34 =
 Process deferred pictures in one pass. Reduce duplicate work during cache invalidation, mobile detection, cache warming, and Cloudflare status checks.
