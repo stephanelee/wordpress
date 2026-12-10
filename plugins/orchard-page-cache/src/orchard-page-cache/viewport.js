@@ -8,6 +8,17 @@
 		return /^\s*auto\s*(?:,|$)/i.test(element.getAttribute('sizes') || '');
 	}
 
+	function isVisible(image) {
+		if (image.checkVisibility) {
+			return image.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
+		}
+		for (let node = image; node; node = node.parentElement) {
+			const style = getComputedStyle(node);
+			if (style.opacity === '0' || (node === image && style.visibility !== 'visible')) return false;
+		}
+		return true;
+	}
+
 	// The initial observations include clipping by scroll containers and responsive layout.
 	const observer = new IntersectionObserver((entries) => {
 		observer.disconnect();
@@ -18,10 +29,7 @@
 			const image = entry.target;
 			const {width, height} = entry.intersectionRect;
 			if (!entry.isIntersecting || width <= 0 || height <= 0) continue;
-			const isVisible = image.checkVisibility
-				? image.checkVisibility({opacityProperty: true, visibilityProperty: true})
-				: getComputedStyle(image).visibility === 'visible';
-			if (!isVisible) continue;
+			if (!isVisible(image)) continue;
 
 			visible.push(image);
 			const area = width * height;

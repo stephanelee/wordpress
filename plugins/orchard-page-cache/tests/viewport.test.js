@@ -31,7 +31,7 @@ function detect(entries, existingHighPriority = false) {
 			querySelectorAll: () => targets,
 			querySelector: () => existingHighPriority ? {} : null,
 		},
-		getComputedStyle: () => ({ visibility: 'visible' }),
+		getComputedStyle: node => ({ visibility: 'visible', opacity: '1', ...node.style }),
 	});
 	assert.deepEqual(observed, targets);
 	onIntersection(entries.map(([target, width]) => ({
@@ -75,4 +75,22 @@ test('automatic sizes on the image or picture source retain native lazy sizing',
 	assert.equal(responsive.fetchPriority, 'high');
 	assert.equal(fallback.loading, 'lazy');
 	assert.equal(fixed.loading, 'eager');
+});
+
+test('visibility fallback skips zero opacity on images and their ancestors', () => {
+	const slide = image();
+	slide.parentElement = { parentElement: { style: { opacity: '0' } } };
+	const transparent = image();
+	transparent.style = { opacity: '0' };
+	const visible = image();
+	visible.parentElement = { style: { opacity: '0.5' } };
+
+	detect([[slide, 360], [transparent, 320], [visible, 240]]);
+
+	for (const hidden of [slide, transparent]) {
+		assert.equal(hidden.loading, 'lazy');
+		assert.equal(hidden.fetchPriority, 'auto');
+	}
+	assert.equal(visible.loading, 'eager');
+	assert.equal(visible.fetchPriority, 'high');
 });

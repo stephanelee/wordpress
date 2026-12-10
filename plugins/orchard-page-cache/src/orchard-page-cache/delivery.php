@@ -552,7 +552,7 @@ REGEX;
 	public static function enqueue_media() {
 		$observer = self::$settings['lazy_images'] && 'observer' === self::$settings['image_mode'];
 		if ( self::$settings['lazy_images'] && 'viewport' === self::$settings['image_mode'] ) {
-			wp_enqueue_script( 'orchard-page-cache-viewport', plugins_url( 'viewport.js', __FILE__ ), array(), ORCHARD_CACHE_RELEASE, array( 'strategy' => 'defer' ) );
+			wp_enqueue_script( 'orchard-page-cache-viewport', plugins_url( 'viewport.js', __FILE__ ), array(), ORCHARD_CACHE_RELEASE . '-r2', array( 'strategy' => 'defer' ) );
 		}
 		if ( $observer || self::$settings['lazy_videos'] ) {
 			wp_enqueue_script( 'orchard-page-cache-media', plugins_url( 'video.js', __FILE__ ), array(), ORCHARD_CACHE_RELEASE, array( 'strategy' => 'defer' ) );
