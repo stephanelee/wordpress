@@ -551,6 +551,9 @@ REGEX;
 
 	public static function enqueue_media() {
 		$observer = self::$settings['lazy_images'] && 'observer' === self::$settings['image_mode'];
+		if ( self::$settings['lazy_images'] && 'viewport' === self::$settings['image_mode'] ) {
+			wp_enqueue_script( 'orchard-page-cache-viewport', plugins_url( 'viewport.js', __FILE__ ), array(), substr( hash_file( 'sha256', __DIR__ . '/viewport.js' ), 0, 8 ), array( 'strategy' => 'defer' ) );
+		}
 		if ( $observer || self::$settings['lazy_videos'] ) {
 			wp_enqueue_script( 'orchard-page-cache-media', plugins_url( 'video.js', __FILE__ ), array(), ORCHARD_CACHE_RELEASE, array( 'strategy' => 'defer' ) );
 		}
@@ -769,6 +772,7 @@ REGEX;
 		$media_script = wp_script_is( 'orchard-page-cache-media', 'done' );
 		$media_style = wp_style_is( 'orchard-page-cache-media', 'done' );
 		$observer = $media_script && $media_style && 'observer' === self::$settings['image_mode'];
+		$viewport = 'viewport' === self::$settings['image_mode'] && wp_script_is( 'orchard-page-cache-viewport', 'done' );
 		$template_depth = 0;
 		while ( $tags->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
 			$name = $tags->get_tag();
@@ -788,10 +792,16 @@ REGEX;
 			}
 			if ( $name === 'IMG' ) {
 				$loading = $tags->get_attribute( 'loading' );
-				$eligible_loading = $loading === null || ( $observer && strtolower( (string) $loading ) === 'lazy' );
+				$eligible_loading = $loading === null || ( ( $observer || $viewport ) && strtolower( (string) $loading ) === 'lazy' );
 				if ( self::$settings['lazy_images'] && $eligible_loading && $tags->get_attribute( 'data-orchard-keep' ) === null &&
 					strtolower( (string) $tags->get_attribute( 'fetchpriority' ) ) !== 'high' &&
 					! preg_match( '/hero|logo|banner|above-fold|skip-lazy/i', (string) $tags->get_attribute( 'class' ) ) ) {
+					if ( $viewport ) {
+						$tags->set_attribute( 'data-orchard-viewport', '' );
+						if ( null !== $loading ) {
+							continue;
+						}
+					}
 					++$images;
 					if ( $images > ( self::$settings['fixed_skip'] ? (int) self::$settings['eager_images'] : 0 ) ) {
 						$tags->set_attribute( 'loading', 'lazy' );

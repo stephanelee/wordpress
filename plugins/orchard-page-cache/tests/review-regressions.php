@@ -873,7 +873,9 @@ orchard_test_expect( strpos( $guides['settings'], 'page=orchard-page-cache-guide
 $saved_settings = get_option( 'orchard_page_cache_settings', false );
 delete_option( 'orchard_page_cache_settings' );
 orchard_test_expect( DAY_IN_SECONDS === orchard_page_cache_settings()['ttl'], 'Fresh installs keep pages without a lifetime' );
-update_option( 'orchard_page_cache_settings', array( 'ttl' => 0 ), true );
+orchard_test_expect( 'viewport' === orchard_page_cache_settings()['image_mode'], 'New installations do not default to viewport detection' );
+update_option( 'orchard_page_cache_settings', array( 'ttl' => 0, 'image_mode' => 'native' ), true );
+orchard_test_expect( 'native' === orchard_page_cache_settings()['image_mode'], 'Viewport default overwrote a saved loading method' );
 orchard_page_cache_apply_profile();
 orchard_test_expect( DAY_IN_SECONDS === orchard_page_cache_settings()['ttl'], 'The recommended profile keeps pages without a lifetime' );
 false === $saved_settings ? delete_option( 'orchard_page_cache_settings' ) : update_option( 'orchard_page_cache_settings', $saved_settings, true );
@@ -965,6 +967,24 @@ orchard_test_expect( false === strpos( $optimized, 'data-orchard-src="/quoted.jp
 orchard_test_expect( false !== strpos( $optimized, '<script>var x = "</head>";</script>' ), 'Script containing </head> was corrupted by head injection' );
 $template_only = '<html><head></head><body><template><img src="/only-template.jpg"></template></body></html>';
 orchard_test_expect( false === strpos( $optimize->invoke( null, $template_only ), 'video.js' ), 'Template-only image triggered video.js injection' );
+
+$delivery_state( 'settings', array(
+	'lazy_images' => 1, 'fixed_skip' => 1, 'eager_images' => 20, 'image_mode' => 'viewport',
+	'lazy_videos' => 0, 'lazy_iframes' => 0, 'backgrounds' => 0,
+) );
+$responsive = '<picture><source srcset="/wide.webp"><img loading="lazy" src="/small.jpg"></picture>';
+orchard_test_expect( false === strpos( $optimize->invoke( null, $responsive ), 'data-orchard-viewport' ), 'Viewport images marked without the script' );
+Orchard_Page_Delivery::enqueue_media();
+ob_start();
+wp_print_scripts( array( 'orchard-page-cache-viewport' ) );
+$assets = ob_get_clean();
+orchard_test_expect( false !== strpos( $assets, 'viewport.js' ), 'Viewport script missing' );
+$protected = '<img loading="eager" src="/top.jpg"><img fetchpriority="high" src="/hero.jpg"><img data-orchard-keep src="/keep.jpg">';
+$optimized = $optimize->invoke( null, $responsive . $protected );
+orchard_test_expect( 1 === substr_count( $optimized, 'data-orchard-viewport' ) && false !== strpos( $optimized, $protected ),
+	'Viewport detection missed an eligible image or changed a protected image' );
+orchard_test_expect( false !== strpos( $optimized, 'srcset="/wide.webp"' ) && false !== strpos( $optimized, 'src="/small.jpg"' ),
+	'Viewport detection hid a responsive source' );
 
 // Ordinary wp_update_post() must also invalidate an intervening cache fill written during save_post_{post_type}.
 $shared_block = orchard_test_post( 'wp_block', 'publish' );
