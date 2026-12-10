@@ -204,16 +204,12 @@ return new class {
 		return $meta;
 	}
 
-	private static function body_digest( $body ) {
-		return function_exists( 'openssl_digest' ) ? openssl_digest( $body, 'sha256' ) : hash( 'sha256', $body );
-	}
-
 	private static function read_body( $dir, $meta ) {
 		$body = self::read_file( $dir . '/' . $meta['hash'] . '.html', self::LIMIT );
 		if ( false === $body ) {
 			return false;
 		}
-		$digest = self::body_digest( $body );
+		$digest = function_exists( 'openssl_digest' ) ? openssl_digest( $body, 'sha256' ) : hash( 'sha256', $body );
 		if ( false === $digest || ! hash_equals( $meta['hash'], $digest ) ) {
 			return false;
 		}
@@ -228,7 +224,7 @@ return new class {
 		if ( ! $dir ) {
 			return false;
 		}
-		$hash = self::body_digest( $body );
+		$hash = function_exists( 'openssl_digest' ) ? openssl_digest( $body, 'sha256' ) : hash( 'sha256', $body );
 		if ( false === $hash ) {
 			return false;
 		}
