@@ -78,16 +78,24 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
-	$key = orchard_page_cache_early_key( array( 'epoch' => $epoch, 'url' => $url, 'rev' => $rev ) );
-	$dir = $fast ? ( $snapshot['orchard_pc_early_dir'] ?? '' ) : get_option( 'orchard_pc_early_dir', '' );
-	if ( ! orchard_page_cache_early_dir_valid( $dir, $home ) ) {
-		return;
-	}
 	$ttl = max( 0, min( DAY_IN_SECONDS, (int) ( $config['ttl'] ?? DAY_IN_SECONDS ) ) );
-	$entry = Orchard_Page_Store::read_at( $dir, $key, $ttl );
+	if ( $fast ) {
+		$entry = $snapshot['entry'];
+	} else {
+		$dir = get_option( 'orchard_pc_early_dir', '' );
+		if ( ! orchard_page_cache_early_dir_valid( $dir, $home ) ) {
+			return;
+		}
+		$entry = Orchard_Page_Store::read_at( $dir, orchard_page_cache_early_key( array( 'url' => $url ) ), $ttl );
+	}
 	if ( ! $entry || ! isset( $entry[3]['headers'], $entry[3]['post_id'], $entry[3]['url'], $entry[3]['rev'], $entry[3]['epoch'] ) ||
 		! is_array( $entry[3]['headers'] ) || ! is_int( $entry[3]['post_id'] ) || ( $entry[3]['release'] ?? '' ) !== ORCHARD_CACHE_RELEASE ||
 		$entry[3]['url'] !== $url || $entry[3]['rev'] !== $rev || $entry[3]['epoch'] !== $epoch ) {
+		return;
+	}
+	// An obsolete manifest may point at a deleted predecessor of a reused URL.
+	if ( $fast && ! $snapshot['visible'] ) {
+		add_filter( 'orchard_page_cache_bypass', '__return_true', PHP_INT_MAX );
 		return;
 	}
 	if ( ! $fast && ! empty( $entry[3]['post_id'] ) ) {
@@ -104,8 +112,10 @@ defined( 'ABSPATH' ) || exit;
 			return;
 		}
 	}
-	$verify = $edge || ( defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP );
-	if ( $verify && ! orchard_page_cache_context_current( $entry[3], $edge ) ) {
+	if ( $fast && $edge && ! $snapshot['edge_ready'] ) {
+		return;
+	}
+	if ( ! $fast && ! orchard_page_cache_context_current( $entry[3], $edge ) ) {
 		// Only an edge-only denial (such as a pending purge) may fall back to a normal cache hit.
 		if ( ! $edge || ! orchard_page_cache_context_current( $entry[3] ) ) {
 			add_filter( 'orchard_page_cache_bypass', '__return_true', PHP_INT_MAX );

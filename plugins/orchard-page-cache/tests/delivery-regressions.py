@@ -1,5 +1,7 @@
 """Run with ORCHARD_TEST_SITE=disposable python3 delivery-regressions.py /path/to/test-wordpress."""
+import json
 import os
+import shutil
 from email.parser import BytesParser
 from pathlib import Path
 import subprocess
@@ -132,6 +134,55 @@ orchard_page_cache_content_changed();
         _, original = probe('normal', 'MISS')
         headers, replay = probe('fast', 'EARLY-HIT')
         assert original == replay and b'/apple.png' in replay and headers['Cloudflare-CDN-Cache-Control'] == 'public, max-age=120'
+        # Count Orchard queries only, excluding any WordPress database setup.
+        audit = """define('SAVEQUERIES', true);
+register_shutdown_function(static function () {
+    global $wpdb;
+    $count = 0;
+    foreach ($wpdb->queries as $query) {
+        if (strpos($query[0], 'orchard_pc_index') !== false) ++$count;
+    }
+    file_put_contents(__DIR__.'/queries', (string)$count);
+});"""
+        probe('fast', 'EARLY-HIT', hook=audit)
+        assert (script.parent / 'queries').read_text() == '1'
+        # Change visibility after the verified disk read without installing a query filter,
+        # which would itself disable the fast reader. Leave the normal variant warm.
+        manifest = Path(wp("echo get_option('orchard_pc_early_dir').'/'.orchard_page_cache_early_key(['url'=>home_url('/')]).'.json';"))
+        saved_manifest = manifest.read_bytes()
+        post_id = int(wp("global $wpdb; echo $wpdb->get_var(\"SELECT ID FROM $wpdb->posts WHERE post_status='publish' AND post_password='' LIMIT 1\");"))
+        assert post_id > 0
+        try:
+            meta = json.loads(saved_manifest)
+            meta['context']['post_id'] = post_id
+            manifest.write_text(json.dumps(meta))
+            probe('fast', 'EARLY-HIT')
+            with tempfile.TemporaryDirectory(dir=script.parent) as fixture:
+                plugin = Path(fixture) / 'orchard-page-cache'
+                shutil.copytree(site / 'wp-content/plugins/orchard-page-cache', plugin)
+                reader = plugin / 'bootstrap-reader.php'
+                before = "$context = $entry[3] ?? null;"
+                assert before in reader.read_text()
+                reader.write_text(reader.read_text().replace(before, before + """
+    $wpdb->update($wpdb->posts, ['post_status'=>'private'], ['ID'=>$context['post_id']]);
+    file_put_contents(__DIR__.'/changed', 'yes');"""))
+                denied, _ = probe('normal', 'BYPASS', hook=f"define('WP_PLUGIN_DIR', '{fixture}');")
+                assert (plugin / 'changed').is_file() and denied['Cloudflare-CDN-Cache-Control'] == 'no-store'
+                # The old post must not block a replacement in a new generation.
+                wp(offline + "orchard_page_cache_content_changed();" + ack)
+                probe('normal', 'MISS')
+                probe('fast', 'EARLY-HIT')
+                saved_manifest = manifest.read_bytes()
+                # Simulate stale alloptions on fallback after the database reader starts.
+                source = (site / 'wp-content/plugins/orchard-page-cache/bootstrap-reader.php').read_text()
+                reader.write_text(source.replace(before, before + """
+    add_filter('pre_option_orchard_pc_rules_status', static function () { return 'Stale'; });
+    $entry[3]['release'] = 'obsolete';"""))
+                probe('normal', 'BYPASS', hook=f"define('WP_PLUGIN_DIR', '{fixture}');")
+        finally:
+            manifest.write_bytes(saved_manifest)
+            wp(f"global $wpdb; $wpdb->update($wpdb->posts, ['post_status'=>'publish'], ['ID'=>{post_id}]); clean_post_cache({post_id});")
+        probe('fast', 'EARLY-HIT')
         for extra in ({'HTTP_COOKIE': 'session=1'}, {'HTTP_AUTHORIZATION': 'Bearer token'}, {'HTTP_DNT': '1'},
                       {'HTTP_X_FORWARDED_PROTO': 'http'}, {'HTTP_RANGE': 'bytes=0-10'}):
             assert probe('normal', 'BYPASS', extra)[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
@@ -205,6 +256,10 @@ orchard_page_cache_content_changed();
             return strpos($sql, 'SELECT e.option_value AS epoch, r.option_value AS revision') === 0 ? $sql.' AND 1=0' : $sql;
         });"""
         assert probe('normal', 'BYPASS', hook=deny)[0]['Cloudflare-CDN-Cache-Control'] == 'no-store'
+        # Disabling early replay leaves the normal warm variant subject to the same denial.
+        normal = "add_filter('pre_option_orchard_page_cache_settings', static function () { return ['early'=>0,'edge'=>0,'preload'=>0,'recent_warm'=>0]; });"
+        probe('normal', 'HIT', hook=normal)
+        probe('normal', 'BYPASS', hook=normal + deny)
         probe('fast', 'EARLY-HIT')
     finally:
         wp(offline + "$saved=json_decode(base64_decode('" + saved + "'),true);"

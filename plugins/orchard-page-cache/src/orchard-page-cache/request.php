@@ -138,8 +138,9 @@ function orchard_page_cache_early_language() {
 	return strtolower( (string) preg_replace( '/\s+/', '', orchard_page_cache_request_value( 'HTTP_ACCEPT_LANGUAGE' ) ) );
 }
 
+// The filename locates a candidate only. Every reader compares its generation with live state.
 function orchard_page_cache_early_key( $ctx ) {
-	return hash( 'sha256', serialize( array( ORCHARD_CACHE_RELEASE, $ctx['epoch'], $ctx['url'], $ctx['rev'], orchard_page_cache_early_language() ) ) );
+	return Orchard_Page_Store::early_key( $ctx['url'], orchard_page_cache_request_value( 'HTTP_ACCEPT_LANGUAGE' ) );
 }
 
 function orchard_page_cache_lines( $list ) {

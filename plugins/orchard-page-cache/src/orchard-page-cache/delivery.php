@@ -501,7 +501,7 @@ REGEX;
 		global $wpdb;
 		$url = orchard_page_cache_request_url( $path );
 		list( $revision, $sampled_at ) = orchard_page_cache_request_state( $url, $epoch, self::$settings['recent_warm'] );
-		self::$context = array( 'url' => $url, 'epoch' => $epoch, 'rev' => $revision );
+		self::$context = array( 'url' => $url, 'epoch' => $epoch, 'rev' => $revision, 'post_id' => is_singular() ? get_queried_object_id() : 0 );
 		if ( $wpdb->last_error ) {
 			self::private_response();
 			return;
@@ -515,10 +515,21 @@ REGEX;
 			self::private_response();
 			return;
 		}
-		if ( false !== $entry ) {
-			header( 'Content-Type: ' . $entry[1] );
+		if ( false !== $entry && ( $entry[3]['post_id'] ?? null ) === self::$context['post_id'] ) {
 			orchard_page_cache_recent( $url, $sampled_at );
-			self::public_response( 'HIT', $ttl ? max( 1, $entry[2] + $ttl - time() ) : 0 );
+			// A pending purge can block edge caching while the origin entry remains current.
+			$edge = self::edge_current();
+			if ( ! $edge && ! orchard_page_cache_context_current( self::$context ) ) {
+				self::private_response();
+				return;
+			}
+			$remaining = $ttl ? $entry[2] + $ttl - time() : 0;
+			if ( $ttl && $remaining <= 0 ) {
+				self::private_response();
+				return;
+			}
+			header( 'Content-Type: ' . $entry[1] );
+			self::public_response( 'HIT', $remaining, $edge );
 			echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
 			exit;
 		}
@@ -630,10 +641,13 @@ REGEX;
 		}
 	}
 
-	private static function public_response( $state, $ttl ) {
+	private static function edge_current() {
+		return ( orchard_page_cache_request_value( 'QUERY_STRING' ) ) === '' && self::$settings['edge'] && self::$uniform_locale && orchard_page_cache_credentials() && orchard_page_cache_context_current( self::$context, true );
+	}
+
+	private static function public_response( $state, $ttl, $edge ) {
 		header( 'X-Orchard-Cache: ' . $state );
 		orchard_page_cache_browser_headers( (int) self::$settings['browser_ttl'], $ttl );
-		$edge = ( orchard_page_cache_request_value( 'QUERY_STRING' ) ) === '' && self::$settings['edge'] && self::$uniform_locale && orchard_page_cache_credentials() && orchard_page_cache_context_current( self::$context, true );
 		orchard_page_cache_edge_headers( $edge, self::$settings['edge_ttl'], $ttl );
 	}
 
@@ -688,7 +702,7 @@ REGEX;
 				if ( self::$uniform_locale ) {
 					orchard_page_cache_publish_early( $body, self::type( $headers ), self::$context, $headers );
 				}
-				self::public_response( 'MISS', max( 0, min( DAY_IN_SECONDS, (int) self::$settings['ttl'] ) ) );
+				self::public_response( 'MISS', max( 0, min( DAY_IN_SECONDS, (int) self::$settings['ttl'] ) ), self::edge_current() );
 			} else {
 				self::private_response();
 			}

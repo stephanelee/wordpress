@@ -52,8 +52,20 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	if ( file_exists( $object ) ) {
+		// Use OpenSSL's accelerated SHA-256 where available. Bound allocations even if a dependency is replaced.
+		$file_digest = static function ( $path ) {
+			$stat = @lstat( $path );
+			if ( ! $stat || ( $stat['mode'] & 0170000 ) !== 0100000 || $stat['size'] < 0 || $stat['size'] > 65536 ) {
+				return false;
+			}
+			if ( ! function_exists( 'openssl_digest' ) ) {
+				return @hash_file( 'sha256', $path );
+			}
+			$data = @file_get_contents( $path, false, null, 0, $stat['size'] + 1 );
+			return false !== $data && strlen( $data ) === $stat['size'] ? openssl_digest( $data, 'sha256' ) : false;
+		};
 		// Pin reviewed Orchard Object Cache loaders, including the legacy loader retained on upgrades.
-		if ( ! is_file( $object ) || ! in_array( @hash_file( 'sha256', $object ), array(
+		if ( ! in_array( $file_digest( $object ), array(
 			'f9d17b5449f730b427f0d65d685d94812d12e573a16707042d4b1b4341b1cc33',
 			'a62734cab76329474d53b303f429ed5da8bca31d4b2116bd77dabe77b1de6733',
 		), true ) ) {
@@ -71,7 +83,7 @@ defined( 'ABSPATH' ) || exit;
 		foreach ( $verified as $file => $digest ) {
 			// PHP resolves __DIR__ at the symlink target, which could load different siblings.
 			$path = $runtime . $file;
-			if ( is_link( $path ) || ! is_file( $path ) || $digest !== @hash_file( 'sha256', $path ) ) {
+			if ( $digest !== $file_digest( $path ) ) {
 				return;
 			}
 		}
@@ -85,28 +97,78 @@ defined( 'ABSPATH' ) || exit;
 	$origin = ( is_ssl() ? 'https://' : 'http://' ) . $host;
 	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Compare the raw URI to the verified request path below.
 	$url = $origin . $_SERVER['REQUEST_URI'];
-	// Join only the epoch row to its URL revision. The final check repeats both after reading the body.
+	if ( defined( 'ORCHARD_CACHE_DIR' ) || ! preg_match( '/^[a-zA-Z0-9.-]+$/D', $host ) ) {
+		return;
+	}
+	if ( ! is_readable( __DIR__ . '/disk-store.php' ) || ( isset( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) && ! is_string( $_SERVER['HTTP_ACCEPT_LANGUAGE'] ) ) ) {
+		return;
+	}
+	$store = require __DIR__ . '/disk-store.php';
+	$home = array( 'scheme' => is_ssl() ? 'https' : 'http', 'host' => $host );
+	$dir = $store::directory( false, $home );
+	if ( ! $dir || realpath( $dir ) !== $dir ) {
+		return;
+	}
+	// Read before the authoritative snapshot. The reader enforces the live TTL before replay.
+	// phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Hash the same raw language bytes as the writer.
+	$key = $store::early_key( $url, $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '' );
+	$entry = $store::read_at( $dir, $key, 0 );
+	$context = $entry[3] ?? null;
+	if ( ! isset( $context['epoch'], $context['post_id'] ) || ! is_string( $context['epoch'] ) ||
+		! is_int( $context['post_id'] ) || ( $context['url'] ?? null ) !== $url ) {
+		return;
+	}
 	$slots = implode( ',', array_fill( 0, count( $names ), '%s' ) );
+	$args = array();
+	$visible = '1';
+	if ( $context['post_id'] ) {
+		$visible = "EXISTS (SELECT 1 FROM $wpdb->posts WHERE ID=%d AND HEX(post_status)=HEX('publish') AND LENGTH(post_password)=0)";
+		$args[] = $context['post_id'];
+	}
+	$suffix = hash( 'sha256', $url );
+	$prefix = 'orchard_pc_v2_' . $context['epoch'];
+	$ready = '0';
+	if ( isset( $context['edge_locale'] ) ) {
+		$ready = "NOT EXISTS (SELECT 1 FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (%s,%s))
+			AND COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_wanted'),'')
+			= COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_done'),'')";
+		$args[] = 'orchard_pc_purge_' . $suffix;
+		$args[] = $prefix . '_l_' . $suffix;
+	}
+	$args[] = $prefix . '_r_' . $suffix;
 	$previous = $wpdb->suppress_errors();
 	try {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Fixed placeholders above.
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT o.option_name, o.option_value, r.option_value AS revision FROM $wpdb->options o
-			LEFT JOIN {$wpdb->prefix}orchard_pc_index r ON o.option_name='orchard_page_cache_epoch'
-			AND r.option_name=CONCAT('orchard_pc_v2_',o.option_value,'_r_',%s)
-			WHERE o.option_name IN ($slots)", array_merge( array( hash( 'sha256', $url ) ), $names ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Fixed placeholders above.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Only fixed clauses and placeholder lists.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT o.option_name, o.option_value, r.option_value AS revision, ($visible) AS visible, ($ready) AS edge_ready
+			FROM $wpdb->options o LEFT JOIN {$wpdb->prefix}orchard_pc_index r
+			ON o.option_name='orchard_page_cache_epoch' AND r.option_name=%s
+			WHERE o.option_name IN ($slots)", array_merge( $args, $names ) ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Fixed placeholders above.
 	} finally {
 		$wpdb->suppress_errors( $previous );
 	}
 	if ( $wpdb->last_error || ! $rows ) {
+		add_filter( 'orchard_page_cache_bypass', '__return_true', PHP_INT_MAX );
 		return;
 	}
 	$options = array_column( $rows, 'option_value', 'option_name' );
+	// A fallback must not resurrect a policy rejected here through stale alloptions.
+	// Compare only after the object cache starts, before the drop-in's late reader.
+	add_action( 'muplugins_loaded', static function () use ( $options, $names ) {
+		foreach ( $names as $name ) {
+			if ( maybe_serialize( get_option( $name, null ) ) !== ( $options[ $name ] ?? null ) ) {
+				add_filter( 'orchard_page_cache_bypass', '__return_true', PHP_INT_MAX );
+				return;
+			}
+		}
+	}, PHP_INT_MAX );
 	// wp_parse_url() is not loaded yet. Leave ports, subdirectories and noncanonical hosts to WordPress.
-	if ( ! preg_match( '/^[a-zA-Z0-9.-]+$/D', $host ) ||
-		! in_array( $options['home'] ?? '', array( $origin, $origin . '/' ), true ) ) {
+	if ( ( $options['orchard_pc_early_dir'] ?? '' ) !== $dir || ! in_array( $options['home'] ?? '', array( $origin, $origin . '/' ), true ) ) {
 		return;
 	}
-	$options['parsed_home'] = array( 'scheme' => is_ssl() ? 'https' : 'http', 'host' => $host );
+	$options['parsed_home'] = $home;
+	$options['entry'] = $entry;
+	$options['visible'] = '1' === (string) ( $rows[0]->visible ?? '' );
+	$options['edge_ready'] = '1' === (string) ( $rows[0]->edge_ready ?? '' );
 	$options['request_url'] = $url;
 	$options['revision'] = (string) ( array_column( $rows, 'revision', 'option_name' )['orchard_page_cache_epoch'] ?? '' );
 	if ( empty( $options['siteurl'] ) || empty( $options['home'] ) || '1' !== ( $options['orchard_pc_index_version'] ?? '' ) ) {
