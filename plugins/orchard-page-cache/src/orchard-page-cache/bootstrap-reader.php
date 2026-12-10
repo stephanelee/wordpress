@@ -118,33 +118,26 @@ defined( 'ABSPATH' ) || exit;
 		! is_int( $context['post_id'] ) || ( $context['url'] ?? null ) !== $url ) {
 		return;
 	}
-	$args = array();
-	$sql = 'SELECT o.option_name, o.option_value, r.option_value AS revision, ';
-	if ( $context['post_id'] ) {
-		$sql .= "EXISTS (SELECT 1 FROM $wpdb->posts WHERE ID=%d AND HEX(post_status)=HEX('publish') AND LENGTH(post_password)=0) AS visible, ";
-		$args[] = $context['post_id'];
-	} else {
-		$sql .= '1 AS visible, ';
-	}
 	$suffix = hash( 'sha256', $url );
 	$prefix = 'orchard_pc_v2_' . $context['epoch'];
-	if ( isset( $context['edge_locale'] ) ) {
-		$sql .= "(NOT EXISTS (SELECT 1 FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (%s,%s))
-			AND COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_wanted'),'')
-			= COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_done'),'')) AS edge_ready";
-		$args[] = 'orchard_pc_purge_' . $suffix;
-		$args[] = $prefix . '_l_' . $suffix;
-	} else {
-		$sql .= '0 AS edge_ready';
-	}
-	$sql .= " FROM $wpdb->options o LEFT JOIN {$wpdb->prefix}orchard_pc_index r
-		ON o.option_name='orchard_page_cache_epoch' AND r.option_name=%s
-		WHERE o.option_name IN (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)";
-	$args[] = $prefix . '_r_' . $suffix;
+	$args = array(
+		$context['post_id'], $context['post_id'], (int) isset( $context['edge_locale'] ),
+		'orchard_pc_purge_' . $suffix, $prefix . '_l_' . $suffix, $prefix . '_r_' . $suffix,
+	);
 	$previous = $wpdb->suppress_errors();
 	try {
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- Only fixed clauses and placeholders above.
-		$rows = $wpdb->get_results( $wpdb->prepare( $sql, array_merge( $args, $names ) ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Six context values plus eleven option names in one array.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT o.option_name, o.option_value, r.option_value AS revision,
+			CASE WHEN %d=0 THEN 1 ELSE EXISTS (SELECT 1 FROM $wpdb->posts
+				WHERE ID=%d AND HEX(post_status)=HEX('publish') AND LENGTH(post_password)=0) END AS visible,
+			CASE WHEN %d=0 THEN 0 ELSE (
+				NOT EXISTS (SELECT 1 FROM {$wpdb->prefix}orchard_pc_index WHERE option_name IN (%s,%s))
+				AND COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_wanted'),'')
+				= COALESCE((SELECT option_value FROM $wpdb->options WHERE option_name='orchard_page_cache_edge_done'),'')
+			) END AS edge_ready
+			FROM $wpdb->options o LEFT JOIN {$wpdb->prefix}orchard_pc_index r
+			ON o.option_name='orchard_page_cache_epoch' AND r.option_name=%s
+			WHERE o.option_name IN (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", array_merge( $args, $names ) ) );
 	} finally {
 		$wpdb->suppress_errors( $previous );
 	}
