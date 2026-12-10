@@ -12,25 +12,19 @@ function orchard_page_cache_defer_images( $html ) {
 			stripos( $original, '</noscript' ) !== false ) {
 			return $original;
 		}
-		$test = new WP_HTML_Tag_Processor( $original );
-		$count = 0;
-		while ( $test->next_tag() ) {
-			if ( ! in_array( $test->get_tag(), array( 'PICTURE', 'SOURCE', 'IMG' ), true ) ) {
+		$tags = new WP_HTML_Tag_Processor( $original );
+		$images = 0;
+		while ( $tags->next_tag() ) {
+			$name = $tags->get_tag();
+			if ( ! in_array( $name, array( 'PICTURE', 'SOURCE', 'IMG' ), true ) ) {
 				return $original;
 			}
-			if ( $test->get_tag() === 'IMG' ) {
-				++$count;
-				if ( $test->get_attribute( 'data-orchard-image' ) === null || ! is_string( $test->get_attribute( 'src' ) ) ) {
+			if ( $name === 'IMG' ) {
+				++$images;
+				if ( $images > 1 || $tags->get_attribute( 'data-orchard-image' ) === null || ! is_string( $tags->get_attribute( 'src' ) ) ) {
 					return $original;
 				}
 			}
-		}
-		if ( $count !== 1 ) {
-			return $original;
-		}
-		$tags = new WP_HTML_Tag_Processor( $original );
-		while ( $tags->next_tag() ) {
-			$name = $tags->get_tag();
 			if ( $name === 'PICTURE' || $name === 'IMG' ) {
 				$tags->set_attribute( 'data-orchard-delayed', '' );
 			}
@@ -46,6 +40,9 @@ function orchard_page_cache_defer_images( $html ) {
 			if ( $name === 'IMG' ) {
 				$tags->set_attribute( 'src', 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=' );
 			}
+		}
+		if ( 0 === $images ) {
+			return $original;
 		}
 		return $tags->get_updated_html() . '<noscript>' . $original . '</noscript>';
 	}, $html );

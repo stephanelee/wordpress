@@ -193,18 +193,15 @@ function orchard_page_cache_option_change( $name, $old = null, $new = null ) {
 		orchard_page_cache_invalidate( ! empty( $old['edge'] ) || ! empty( $new['edge'] ) );
 		$old = (array) $old;
 		$new = (array) $new;
-		foreach ( array( 'early' => array( 'early' ),
-			'rules' => array( 'edge', 'manage_rules', 'all_public_routes', 'edge_paths', 'exclusions', 'campaigns', 'excluded_campaign_tags' ) ) as $integration => $keys ) {
-			$changed = false;
-			foreach ( $keys as $key ) {
+		if ( ( ! empty( $old['early'] ) || ! empty( $new['early'] ) ) && ( $old['early'] ?? null ) !== ( $new['early'] ?? null ) ) {
+			orchard_page_cache_sync_early();
+		}
+		if ( ! empty( $old['manage_rules'] ) || ! empty( $new['manage_rules'] ) ) {
+			foreach ( array( 'edge', 'manage_rules', 'all_public_routes', 'edge_paths', 'exclusions', 'campaigns', 'excluded_campaign_tags' ) as $key ) {
 				if ( ( $old[ $key ] ?? null ) !== ( $new[ $key ] ?? null ) ) {
-					$changed = true;
+					orchard_page_cache_sync_rules();
+					break;
 				}
-			}
-			if ( $changed && $integration === 'early' && ( ! empty( $old['early'] ) || ! empty( $new['early'] ) ) ) {
-				orchard_page_cache_sync_early();
-			} elseif ( $changed && $integration === 'rules' && ( ! empty( $old['manage_rules'] ) || ! empty( $new['manage_rules'] ) ) ) {
-				orchard_page_cache_sync_rules();
 			}
 		}
 		return;
