@@ -31,7 +31,7 @@ function orchard_page_cache_settings() {
 		'ttl' => DAY_IN_SECONDS, 'edge_ttl' => 31536000, 'browser_ttl' => 60, 'media' => 1, 'edge' => 0, 'exclusions' => '',
 		'campaigns' => 1, 'excluded_campaign_tags' => '', 'preload' => 1, 'warm_batch' => 3, 'recent_warm' => 1, 'early' => 0, 'early_paths' => '',
 		'manage_rules' => (int) $fresh, 'all_public_routes' => (int) $fresh, 'edge_paths' => '', 'cookie_names' => '', 'cookie_exclusions' => '',
-		'nonce_actions' => '', 'eager_images' => 2, 'fixed_skip' => 1, 'image_mode' => 'native', 'lazy_images' => 1, 'lazy_videos' => 1,
+		'nonce_actions' => '', 'eager_images' => 2, 'fixed_skip' => 1, 'image_mode' => 'viewport', 'lazy_images' => 1, 'lazy_videos' => 1,
 		'lazy_iframes' => 0, 'backgrounds' => 0, 'static_headers' => 0, 'static_ttl' => 2592000, 'media_ttl' => 31536000,
 	) );
 }

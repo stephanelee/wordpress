@@ -440,6 +440,10 @@ msgstr ""
 msgid "Native browser loading"
 msgstr ""
 
+#: settings.php
+msgid "Automatic viewport detection"
+msgstr ""
+
 #: settings.php:165
 msgid "JavaScript source deferral with noscript fallback"
 msgstr ""
@@ -473,7 +477,7 @@ msgid "Reconcile configured integrations"
 msgstr ""
 
 #: settings.php:180
-msgid "The recommended cache profile sets page lifetimes, targeted warming and image source deferral. It preserves exclusions, credentials and infrastructure opt-ins."
+msgid "The recommended cache profile sets page lifetimes, targeted warming and automatic viewport detection for images. It preserves exclusions, credentials and infrastructure opt-ins."
 msgstr ""
 
 #: settings.php:181

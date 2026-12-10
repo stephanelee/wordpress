@@ -442,6 +442,10 @@ msgstr "Méthode de chargement des images"
 msgid "Native browser loading"
 msgstr "Chargement natif du navigateur"
 
+#: settings.php
+msgid "Automatic viewport detection"
+msgstr "Détection automatique de la zone visible"
+
 #: settings.php:165
 msgid "JavaScript source deferral with noscript fallback"
 msgstr "Chargement différé des sources par JavaScript avec solution de repli noscript"
@@ -475,8 +479,8 @@ msgid "Reconcile configured integrations"
 msgstr "Resynchroniser les intégrations configurées"
 
 #: settings.php:180
-msgid "The recommended cache profile sets page lifetimes, targeted warming and image source deferral. It preserves exclusions, credentials and infrastructure opt-ins."
-msgstr "Le profil de cache recommandé définit les durées de conservation des pages, le préchargement ciblé et le chargement différé des images. Il conserve vos exclusions, vos identifiants et vos choix d’intégration."
+msgid "The recommended cache profile sets page lifetimes, targeted warming and automatic viewport detection for images. It preserves exclusions, credentials and infrastructure opt-ins."
+msgstr "Le profil de cache recommandé définit les durées de conservation des pages, le préchargement ciblé et la détection automatique des images dans la zone visible. Il conserve vos exclusions, vos identifiants et vos choix d’intégration."
 
 #: settings.php:181
 msgid "Apply recommended cache profile"

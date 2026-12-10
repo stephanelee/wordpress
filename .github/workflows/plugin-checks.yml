@@ -44,6 +44,8 @@ jobs:
           sha256sum "$asset" >> "$GITHUB_STEP_SUMMARY"
       - name: Test Redis size measurement and the documented ACL
         run: node --test plugins/orchard-object-cache/tests/cache-size.test.js plugins/orchard-object-cache/tests/acl-docs.test.js
+      - name: Test viewport image selection
+        run: node --test plugins/orchard-page-cache/tests/viewport.test.js
       - name: Test the Redis Lua script
         working-directory: plugins/orchard-object-cache
         run: |

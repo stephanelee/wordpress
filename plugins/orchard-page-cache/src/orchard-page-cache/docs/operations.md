@@ -103,7 +103,7 @@ In **Settings → Orchard Page Cache**, click **Apply recommended cache profile*
 | Cloudflare HTML / browser HTML | 31,536,000 / 60 seconds |
 | Public CSS and JS / media | 2,592,000 / 31,536,000 seconds |
 | Warming | Affected pages and recent public URLs |
-| Images | Keep the first two images in the markup and defer eligible images after them. |
+| Images | Use automatic viewport detection on eligible images. |
 | Video, iframe and background deferral | Off |
 | Guest token refresh | Off |
 | Stale-while-revalidate and minification | Off. Orchard serves fresh entries and preserves the source markup outside its media/form features. |
@@ -150,7 +150,9 @@ Reviewed paths outside the managed rule, including paths with a `contact` segmen
 
 ## Media
 
-Choose **Native browser loading** or **JavaScript source deferral**. Source deferral moves the real image URLs and responsive picture sources into data attributes, preserves sizes and dimensions, and restores sources near the viewport. The original image or picture is included for browsers with scripting disabled. Browsers without IntersectionObserver restore image sources immediately. Native mode keeps image URLs in place. Optional fixed-skip holds back the first N images from deferral. Explicit eager/high-priority images, common hero/logo/banner classes and `data-orchard-keep` are respected.
+**Automatic viewport detection** keeps responsive image URLs in the HTML and uses native lazy loading. Once the browser lays out the page, Orchard promotes eligible images intersecting the first viewport to eager loading. Images and pictures using responsive auto sizes keep native lazy loading so the browser can select the correct source. Orchard requests high priority for the largest visible eligible image with automatic priority when the page has no image with explicit high priority. Detection runs once per visit, ignores the fixed-skip count and uses no stored visitor measurements. With JavaScript unavailable the browser handles loading. Orchard applies this mode on activation when no image loading method has been saved. It respects existing image priorities supplied by WordPress or the theme.
+
+The other image loading methods are **Native browser loading** and **JavaScript source deferral**. Source deferral moves the real image URLs and responsive picture sources into data attributes, preserves sizes and dimensions, and restores sources near the viewport. The original image or picture is included for browsers with scripting disabled. Browsers without IntersectionObserver restore image sources immediately. Native mode keeps image URLs in place. Optional fixed-skip holds back the first N images from deferral. Explicit eager/high-priority images, common hero/logo/banner classes and `data-orchard-keep` are respected.
 
 Video optimization changes the default preload or `preload="metadata"` to `none` until the video is near the viewport. URLs, native controls and tracks remain available for playback with JavaScript disabled. Autoplay, explicit eager, high-priority and explicit auto/none preloads are preserved. The iframe option adds native lazy loading to unmarked iframes.
 
