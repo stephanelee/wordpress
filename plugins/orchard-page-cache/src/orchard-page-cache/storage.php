@@ -217,6 +217,9 @@ final class Orchard_Page_Store {
 		}
 		$context = $entry[3];
 		$state = orchard_page_cache_runtime_state( false );
+		if ( false === $state ) {
+			return false;
+		}
 		$current = self::read_file( $dir . '/' . $key . '.json', 24576 );
 		$current = false !== $current ? json_decode( $current, true ) : null;
 		$context['runtime'] = $state;

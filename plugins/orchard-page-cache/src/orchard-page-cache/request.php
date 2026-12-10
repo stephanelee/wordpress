@@ -167,8 +167,6 @@ function orchard_page_cache_early_headers_ok() {
 	return $accept === '*/*' || ( preg_match( '~^text/html(?:,|$)~i', $accept ) && stripos( $accept, 'json' ) === false );
 }
 
-// Returns null without an object cache, a digest of the file signatures when every file is a reviewed release, otherwise false.
-// Without $verify, only the signatures are collected for comparison.
 function orchard_page_cache_runtime_state( $verify ) {
 	static $pins = null;
 	$object = WP_CONTENT_DIR . '/object-cache.php';

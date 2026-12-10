@@ -103,10 +103,18 @@ defined( 'ABSPATH' ) || exit;
 	if ( ! orchard_page_cache_send_early( $entry, $config, $edge, $remaining ) ) {
 		return;
 	}
-	if ( defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP ) {
-		// A lost publish race or a changed object-cache runtime leaves the URL-scoped copy behind. Repair it only from an entry this reader replays.
-		Orchard_Page_Store::refresh_alias( $dir, orchard_page_cache_fast_key( $url ), $entry );
-	}
 	echo $entry[0]; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Replay the verified public HTML response byte for byte.
+	if ( defined( 'ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP' ) && true === ORCHARD_PAGE_CACHE_FAST_BOOTSTRAP ) {
+		// A lost publish race or a changed object-cache runtime leaves the URL-scoped copy behind. Repair it only from an entry this reader
+		// replayed, after the response body, so a failure cannot alter the page.
+		try {
+			ob_start();
+			Orchard_Page_Store::refresh_alias( $dir, orchard_page_cache_fast_key( $url ), $entry );
+		} catch ( Throwable $error ) {
+			unset( $error );
+		} finally {
+			ob_end_clean();
+		}
+	}
 	exit;
 } )( $orchard_page_cache_snapshot ?? null );

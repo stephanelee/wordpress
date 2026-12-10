@@ -162,6 +162,13 @@ orchard_page_cache_content_changed();
         finally:
             (copy / 'orchard-page-cache.php').unlink()
             copy.rmdir()
+        # A newer drop-in next to an older plugin folder without the reader keeps the database stage.
+        reader = site / 'wp-content/plugins/orchard-page-cache/fast-reader.php'
+        reader.rename(reader.with_suffix('.off'))
+        try:
+            probe('fast', 'EARLY-HIT')
+        finally:
+            reader.with_suffix('.off').rename(reader)
         db = site / 'wp-content/db.php'
         with db.open('x') as stream:
             stream.write("<?php")
@@ -329,8 +336,8 @@ def check_fast_concurrency(script, probe, page, uri):
         leftover.unlink(missing_ok=True)
     flipper = subprocess.Popen(['php', '-r', """require getenv('ORCHARD_WP') . '/wp-load.php'; global $wpdb; $public = true;
 while (!file_exists(getenv('ORCHARD_STOP'))) {
-    usleep(random_int(300000, 600000));
     $public = !$public;
+    usleep($public ? random_int(1500000, 2500000) : random_int(300000, 600000));
     $before = microtime(true);
     $wpdb->update($wpdb->posts, ['post_status' => $public ? 'publish' : 'private'], ['ID' => (int) getenv('ORCHARD_PAGE')]);
     file_put_contents(getenv('ORCHARD_LOG'), sprintf("%.6f %.6f %d\\n", $before, microtime(true), $public), FILE_APPEND);
@@ -338,17 +345,24 @@ while (!file_exists(getenv('ORCHARD_STOP'))) {
 $wpdb->update($wpdb->posts, ['post_status' => 'publish'], ['ID' => (int) getenv('ORCHARD_PAGE')]);"""],
                                env=dict(os.environ, ORCHARD_WP=str(site), ORCHARD_STOP=str(stop), ORCHARD_LOG=str(log), ORCHARD_PAGE=page))
     results = []
-    deadline = time.time() + 20
+    deadline = time.time() + 30
+    errors = []
 
     def worker(number):
         marker = script.parent / f'stage-{number}'
+        try:
+            work(marker)
+        except Exception as error:
+            errors.append(error)
+        marker.unlink(missing_ok=True)
+
+    def work(marker):
         while time.time() < deadline:
             marker.unlink(missing_ok=True)
             start = time.time()
             headers, _ = response(script, 'normal', uri, extra={'ORCHARD_STAGE': str(marker)})
             end = time.time()
             results.append((start, end, headers['X-Orchard-Cache'], marker.read_text() if marker.exists() else ''))
-        marker.unlink(missing_ok=True)
 
     try:
         threads = [threading.Thread(target=worker, args=(number,)) for number in range(4)]
@@ -363,7 +377,7 @@ $wpdb->update($wpdb->posts, ['post_status' => 'publish'], ['ID' => (int) getenv(
                  (line.split() for line in log.read_text().splitlines())] if log.exists() else []
         log.unlink(missing_ok=True)
         stop.unlink(missing_ok=True)
-    assert len(flips) >= 20, len(flips)
+    assert not errors and len(flips) >= 10, (errors, len(flips))
     # The page is certainly private from the end of a private update until the start of the next public one.
     private = [(flips[i][1], flips[i + 1][0]) for i in range(len(flips) - 1) if not flips[i][2]]
     inside = [r for r in results if any(low <= r[0] and r[1] <= high for low, high in private)]

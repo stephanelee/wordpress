@@ -52,7 +52,10 @@ defined( 'ABSPATH' ) || exit;
 		return;
 	}
 	if ( file_exists( $object ) ) {
-		$pins = require __DIR__ . '/object-pins.php';
+		$pins = is_readable( __DIR__ . '/object-pins.php' ) ? require __DIR__ . '/object-pins.php' : null;
+		if ( ! is_array( $pins ) ) {
+			return;
+		}
 		if ( ! is_file( $object ) || ! in_array( @hash_file( 'sha256', $object ), $pins['loaders'], true ) ) {
 			return;
 		}

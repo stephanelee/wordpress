@@ -1,7 +1,6 @@
 <?php
 defined( 'ABSPATH' ) || exit;
 
-// Runs from the advanced-cache drop-in, before WordPress loads its database class, so only PHP and early core functions exist.
 ( static function () {
 	global $table_prefix;
 	if ( ! defined( 'WP_CACHE' ) || ! WP_CACHE || ! defined( 'WP_USE_THEMES' ) || ! WP_USE_THEMES || defined( 'ORCHARD_CACHE_DIR' ) ||
@@ -46,8 +45,16 @@ defined( 'ABSPATH' ) || exit;
 	if ( array( $plugins . '/orchard-page-cache/orchard-page-cache.php' ) !== $copies || ! is_readable( $copies[0] ) ) {
 		return;
 	}
+	// A partially copied or mixed plugin folder must not reach code that is missing here.
+	if ( ! is_readable( __DIR__ . '/request.php' ) || ! is_readable( __DIR__ . '/storage.php' ) ) {
+		return;
+	}
 	require_once __DIR__ . '/request.php';
 	require_once __DIR__ . '/storage.php';
+	if ( ! function_exists( 'orchard_page_cache_fast_key' ) || ! function_exists( 'orchard_page_cache_send_early' ) ||
+		! function_exists( 'orchard_page_cache_runtime_state' ) || ! is_callable( array( 'Orchard_Page_Store', 'read_body' ) ) ) {
+		return;
+	}
 	$host = orchard_page_cache_request_value( 'HTTP_HOST' );
 	$path = orchard_page_cache_request_value( 'REQUEST_URI' );
 	// Leave ports, subdirectories and noncanonical hosts to WordPress. The database must confirm this origin below.
@@ -75,7 +82,6 @@ defined( 'ABSPATH' ) || exit;
 		! preg_match( '/^[0-9a-f-]{36}$/D', $context['epoch'] ) || ! preg_match( '/^(?:[0-9a-f-]{36})?$/D', $context['rev'] ) ) {
 		return;
 	}
-	// Mirror wpdb::parse_db_host() for the forms it accepts without IPv6 brackets.
 	$db_host = DB_HOST;
 	$port = null;
 	$socket = null;
@@ -106,20 +112,20 @@ defined( 'ABSPATH' ) || exit;
 	$db = null;
 	try {
 		$db = mysqli_init(); // phpcs:ignore WordPress.DB.RestrictedFunctions -- wpdb is not loaded yet. This read-only connection closes before WordPress continues.
-		// A short limit keeps an unreachable server from delaying the WordPress fallback by a second full connection timeout.
-		if ( $db && $db->options( MYSQLI_OPT_CONNECT_TIMEOUT, 2 ) &&
+		// Short limits keep an unreachable or stalled server from delaying the WordPress fallback by a second full timeout.
+		if ( $db && $db->options( MYSQLI_OPT_CONNECT_TIMEOUT, 2 ) && ( ! defined( 'MYSQLI_OPT_READ_TIMEOUT' ) || $db->options( MYSQLI_OPT_READ_TIMEOUT, 2 ) ) &&
 			( '' === $charset || $db->options( MYSQLI_SET_CHARSET_NAME, 'utf8' === $charset ? 'utf8mb4' : $charset ) ) &&
 			@$db->real_connect( $db_host, DB_USER, DB_PASSWORD, DB_NAME, $port, $socket ) ) {
 			$revision = $db->real_escape_string( orchard_page_cache_revision_name( $context['epoch'], $url ) );
 			$purge = $db->real_escape_string( orchard_page_cache_job_name( 'purge', $url ) );
 			$locale = $db->real_escape_string( orchard_page_cache_locale_name( $context ) );
-			// The constant lookups join to each option row. Match get_post() strictly even on case-insensitive, space-padding collations.
+			// Match get_post() strictly even on case-insensitive, space-padding collations.
 			$tail = $context['post_id'] ? "v.ID IS NOT NULL FROM {$p}options o LEFT JOIN {$p}posts v ON v.ID={$context['post_id']} AND HEX(v.post_status)=HEX('publish') AND LENGTH(v.post_password)=0" : "1 FROM {$p}options o";
 			$sql = "SELECT o.option_name, o.option_value, r.option_value, q.option_name IS NOT NULL, $tail
 				LEFT JOIN {$p}orchard_pc_index r ON r.option_name='$revision'
 				LEFT JOIN {$p}orchard_pc_index q ON q.option_name IN ('$purge','$locale')
 				WHERE o.option_name IN ('" . implode( "','", $names ) . "')";
-			// The manifest already fixes the epoch, revision, post and body digest, so one snapshot taken after reading it covers the body as well.
+			// The manifest fixes the epoch, revision, post and body digest, so one snapshot taken after reading it covers the body.
 			$async = defined( 'MYSQLI_ASYNC' ) && $db->query( $sql, MYSQLI_ASYNC );
 			$result = $async ? true : $db->query( $sql );
 			$runtime = orchard_page_cache_runtime_state( false );
