@@ -310,6 +310,9 @@ $s=orchard_page_cache_settings();$s['early_paths']="/\\n/fast-fixture/";update_o
             wp(f"global $wpdb; $wpdb->update($wpdb->posts,['post_status'=>'publish','post_password'=>''],['ID'=>{page}]); clean_post_cache({page});")
             probe('drop-in', 'EARLY-HIT', uri=uri)
         check_fast_concurrency(script, probe, page, uri)
+        # Cleaning the fixture's post cache invalidates the home page, so render it again first.
+        probe('normal', 'MISS')
+        probe('drop-in', 'EARLY-HIT')
         # Deny the final freshness query, which disables the drop-in and database stages and fails the must-use stage. The normal variant is still warm.
         deny = """add_filter('query', static function ($sql) {
             return strpos($sql, 'SELECT e.option_value AS epoch, r.option_value AS revision') === 0 ? $sql.' AND 1=0' : $sql;
