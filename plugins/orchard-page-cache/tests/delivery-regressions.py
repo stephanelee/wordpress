@@ -134,7 +134,7 @@ global $wpdb; $wpdb->delete($wpdb->prefix.'orchard_pc_index',['option_name'=>orc
 $p=get_option('active_plugins'); $p[]='orchard-fixture.php'; update_option('active_plugins',$p);
 $s=orchard_page_cache_settings();
 $s=array_replace($s,['early'=>1,'early_paths'=>'/','edge'=>1,'manage_rules'=>1,'all_public_routes'=>1,
-    'preload'=>0,'recent_warm'=>0,'edge_ttl'=>120,'ttl'=>300,'exclusions'=>'']);
+    'preload'=>0,'recent_warm'=>0,'edge_ttl'=>120,'ttl'=>3600,'exclusions'=>'']);
 update_option('orchard_page_cache_settings',$s);
 update_option('orchard_pc_remote_rules',1);
 update_option('orchard_pc_rules_status','Synchronized.');
@@ -262,9 +262,9 @@ orchard_page_cache_content_changed();
            "$wpdb->update($wpdb->options,['option_value'=>serialize($p)],['option_name'=>'active_plugins']); wp_cache_flush();")
         probe('drop-in', 'EARLY-HIT')
         # A copy past its lifetime is never served. Repair keeps the original render time, so the lifetime cannot grow.
-        stale = wp("$f=" + alias % "'/'" + "; $m=json_decode(file_get_contents($f),true); $m['at']-=400; file_put_contents($f,wp_json_encode($m)); echo $m['at'];")
+        stale = wp("$f=" + alias % "'/'" + "; $m=json_decode(file_get_contents($f),true); $m['at']-=4000; file_put_contents($f,wp_json_encode($m)); echo $m['at'];")
         probe('fast', 'EARLY-HIT')
-        assert wp("echo json_decode(file_get_contents(" + alias % "'/'" + "),true)['at'];") == str(int(stale) + 400)
+        assert wp("echo json_decode(file_get_contents(" + alias % "'/'" + "),true)['at'];") == str(int(stale) + 4000)
         probe('drop-in', 'EARLY-HIT')
         # An older render that wins the publish race leaves a stale URL-scoped copy. The database stage repairs it.
         older = wp("echo base64_encode(file_get_contents(" + alias % "'/'" + "));")
