@@ -204,12 +204,16 @@ return new class {
 		return $meta;
 	}
 
+	private static function body_digest( $body ) {
+		return function_exists( 'openssl_digest' ) ? openssl_digest( $body, 'sha256' ) : hash( 'sha256', $body );
+	}
+
 	private static function read_body( $dir, $meta ) {
 		$body = self::read_file( $dir . '/' . $meta['hash'] . '.html', self::LIMIT );
 		if ( false === $body ) {
 			return false;
 		}
-		$digest = function_exists( 'openssl_digest' ) ? openssl_digest( $body, 'sha256' ) : hash( 'sha256', $body );
+		$digest = self::body_digest( $body );
 		if ( false === $digest || ! hash_equals( $meta['hash'], $digest ) ) {
 			return false;
 		}
@@ -224,7 +228,10 @@ return new class {
 		if ( ! $dir ) {
 			return false;
 		}
-		$hash = hash( 'sha256', $body );
+		$hash = self::body_digest( $body );
+		if ( false === $hash ) {
+			return false;
+		}
 		$meta = wp_json_encode( array( 'at' => time(), 'hash' => $hash, 'type' => $type, 'context' => $context ) );
 		// Bodies are named by hash, and replacing the manifest commits. A reader holding the old
 		// manifest still finds its body.
