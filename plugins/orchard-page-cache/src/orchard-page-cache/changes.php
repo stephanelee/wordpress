@@ -577,6 +577,13 @@ function orchard_page_cache_register_changes() {
 	add_action( 'add_term_relationship', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
 	add_action( 'delete_term_relationships', array( 'Orchard_Page_Changes', 'removing_terms' ), 10, 3 );
 	add_action( 'deleted_term_relationships', array( 'Orchard_Page_Changes', 'changed_terms' ), 10, 3 );
+	// Core cleans the affected terms after updating their counts, including deferred recounts.
+	add_action( 'clean_term_cache', static function ( $ids, $taxonomy, $clean_taxonomy ) {
+		if ( ! $clean_taxonomy && $ids ) {
+			orchard_page_cache_rotate_meta_serial( 'term' );
+			orchard_page_cache_invalidate_urls( array(), array(), false, array( 'term-list/' . $taxonomy, 'term-list/' ), false );
+		}
+	}, 10, 3 );
 	add_action( 'created_term', 'orchard_page_cache_term_created', 10, 3 );
 	add_action( 'edited_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
 	add_action( 'delete_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
