@@ -27,19 +27,24 @@ local function queue_sweep(entry)
     redis.call('EXPIRE', root .. ':pending-sweeps', 86400)
 end
 
-if op == 'flush' then
-    if ARGV[4] then
-        local tail = redis.call('LRANGE', root .. ':pending-sweeps', -1, -1)[1]
-        local unstarted_full_scan = tail and tail:sub(1, 1) == '|' and not redis.call('HGET', root .. ':sweep-progress', tail)
-        if unstarted_full_scan then
-            redis.call('EXPIRE', root .. ':pending-sweeps', 86400)
-            return {redis.call('UNLINK', root)}
-        end
-        local scratch = root .. ':cleanup:' .. ARGV[4]
+-- An unstarted inventory covers every retirement through this script.
+-- Once collection starts, later flushes must queue their own work.
+local function queue_inventory(job, generation)
+    local tail = redis.call('LRANGE', root .. ':pending-sweeps', -1, -1)[1]
+    if tail and tail:sub(1, 1) == '|' and not redis.call('HGET', root .. ':sweep-progress', tail) then
+        redis.call('EXPIRE', root .. ':pending-sweeps', 86400)
+    elseif generation and (not tail or tail:sub(1, 1) == '|') then
+        queue_sweep(generation .. '|')
+    else
+        local scratch = root .. ':cleanup:' .. job
         redis.call('HSET', scratch, 'pending', '1')
         redis.call('EXPIRE', scratch, 86400)
-        queue_sweep('|' .. ARGV[4])
+        queue_sweep('|' .. job)
     end
+end
+
+if op == 'flush' then
+    if ARGV[4] then queue_inventory(ARGV[4]) end
     return {redis.call('UNLINK', root)}
 end
 
@@ -225,7 +230,8 @@ if op == 'flush_group' then
     end
     if generation and not hash then
         redis.call('UNLINK', root .. ':sample:' .. generation)
-        queue_sweep(generation .. '|')
+        if ARGV[4] then queue_inventory(ARGV[4], generation)
+        else queue_sweep(generation .. '|') end
     end
     return {generation and not hash and generation or false}
 end

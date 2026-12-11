@@ -23,7 +23,7 @@ final class Orchard_Object_Store {
 	private $signing_key;
 	private $dispatched = false;
 	// Must equal sha1 of cache.lua. The release test checks it.
-	private const SCRIPT_SHA = '2e736ab07800accb55ad9cd52cac5c468c29679a';
+	private const SCRIPT_SHA = 'ee1644cd8e2669408bca5207097e2c7e51ee834e';
 	private $generations = array();
 	private $bootstrap_markers;
 	private $identity;
@@ -389,7 +389,7 @@ final class Orchard_Object_Store {
 	}
 
 	public function flush( string $scope = '' ): bool {
-		$retired = '' === $scope ? $this->run( 'flush', '', array( bin2hex( random_bytes( 16 ) ) ) ) : $this->run( 'flush_group', $scope );
+		$retired = $this->run( '' === $scope ? 'flush' : 'flush_group', $scope, array( bin2hex( random_bytes( 16 ) ) ) );
 		if ( $retired === null ) {
 			$this->mark_unconfirmed();
 			return false;
@@ -481,6 +481,17 @@ final class Orchard_Object_Store {
 		return 'Redis command failed. Check endpoint, ACLs and memory.';
 	}
 
+	private function read_pipeline( $pipe ): array {
+		// A failed GET can look like a nil reply even if the generation check succeeds.
+		$this->redis->clearLastError();
+		$batch = $pipe->exec();
+		$error = $this->redis->getLastError();
+		if ( $error || ! is_array( $batch ) || 2 !== count( $batch ) ) {
+			throw new Orchard_Object_Store_Failure( 'Redis command failed. Check endpoint, ACLs and memory.' );
+		}
+		return $batch;
+	}
+
 	private function script_call( string $method, ...$args ): array {
 		try {
 			$reply = $this->redis->$method( ...$args );
@@ -543,7 +554,8 @@ final class Orchard_Object_Store {
 						}
 						$pipe->mGet( $keys );
 					}
-					$batch = $pipe->hGet( $root, $scope )->exec();
+					$pipe->hGet( $root, $scope );
+					$batch = $this->read_pipeline( $pipe );
 				}
 				if ( \is_array( $batch ) && $batch[1] === $hint ) {
 					$this->micros += (int) ( ( \hrtime( true ) - $start ) / 1000 );
@@ -555,7 +567,7 @@ final class Orchard_Object_Store {
 				$pipe->rawCommand( 'HMGET', $root . ':' . $hint, ...$args );
 				$pipe->hGet( $root, $scope );
 				++$this->calls;
-				$batch = $pipe->exec();
+				$batch = $this->read_pipeline( $pipe );
 				if ( \is_array( $batch ) && $batch[1] === $hint && \is_array( $batch[0] ) ) {
 					$this->micros += (int) ( ( \hrtime( true ) - $start ) / 1000 );
 					return $batch[0];
