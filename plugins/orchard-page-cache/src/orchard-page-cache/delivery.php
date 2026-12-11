@@ -484,7 +484,7 @@ REGEX;
 			return;
 		}
 		$epoch = get_option( 'orchard_page_cache_epoch' );
-		if ( ! $epoch || $epoch !== self::$initial_epoch || ! get_option( 'orchard_pc_index_version' ) ) {
+		if ( ! $epoch || ! get_option( 'orchard_pc_index_version' ) ) {
 			return;
 		}
 		global $wpdb;
@@ -688,7 +688,7 @@ REGEX;
 				self::dependency( $dependency, false, self::$context['rev'] );
 				self::$meta_serials['page_content'] = self::$page_content_serial;
 			}
-			if ( ! self::$dependencies_registered || ! self::register_metadata() || ! orchard_page_cache_context_current( self::$context ) ) {
+			if ( self::$context['epoch'] !== self::$initial_epoch || ! self::$dependencies_registered || ! self::register_metadata() || ! orchard_page_cache_context_current( self::$context ) ) {
 				self::private_response();
 				return;
 			}
