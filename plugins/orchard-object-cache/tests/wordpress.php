@@ -795,6 +795,12 @@ try {
     }
     $check(1, $marker_writes);
     $check(100, $marker_reads);
+    $first->set_multiple(array_fill(0, 1000, 'fallback'), 'outage');
+    $check(101, $marker_reads);
+    $check('fallback', $first->get(999, 'outage'));
+    $first->delete_multiple(range(0, 999), 'outage');
+    $check(102, $marker_reads);
+    $check(false, $first->get(999, 'outage'));
     $check($option_value($marker), $marker_value());
     $check(true, is_string($option_value($marker)));
     $delete_markers($marker);
@@ -1169,6 +1175,43 @@ foreach ([true, false] as $ascending) {
     $check(2, count($plans));
     if (null !== $last_plans) { $check($last_plans, $plans); }
     $last_plans = $plans;
+}
+// A sibling rewrite cannot renew a plan that expired while sharing the slot.
+$expired_id = hash('sha256', $paths[0]);
+$active_id = hash('sha256', $paths[1]);
+$plans[$expired_id]['saved'] = time() - 86401;
+$plans[$active_id]['saved'] = time() - 4000;
+$learner = $client($prefix . '-plan-bucket');
+$learner->set(hexdec($slot), $plans, 'orchard-url-plans', 86400);
+$learner->start_route($paths[1]);
+foreach (['a','b','c'] as $key) { $learner->get($key, 'posts'); }
+$learner->finish_route();
+$check([$active_id], array_keys($learner->get(hexdec($slot), 'orchard-url-plans', true)));
+
+// A nil reply with an error differs from a genuine miss, even with a valid generation.
+foreach ([false, true] as $fail_get) {
+    $pipeline_store = new Store($config, $prefix);
+    $pipeline_client = new Cache($pipeline_store, true, 1);
+    $pipeline_client->set_multiple(['key' => 'local'] + array_fill(0, 130, 'seed'), 'pipeline', 600);
+    $scope = \Closure::bind(fn() => $this->scope('pipeline'), $pipeline_client, $pipeline_client)();
+    \Closure::bind(function () use ($scope, $fail_get) {
+        $this->redis = new class($this->generations[$scope], $fail_get) {
+            private $error = 'prior error';
+            public function __construct(private $generation, private $fail) {}
+            public function clearLastError() { $this->error = null; }
+            public function getLastError() { return $this->error; }
+            public function multi($mode) { return $this; }
+            public function get($key) { return $this; }
+            public function hGet($key, $field) { return $this; }
+            public function exec() {
+                if ($this->fail) { $this->error = 'GET failed'; }
+                return [false, $this->generation];
+            }
+        };
+    }, $pipeline_store, $pipeline_store)();
+    $check($fail_get ? 'local' : false, $pipeline_client->get('key', 'pipeline', true, $found));
+    $check($fail_get, $found);
+    $check($fail_get, $pipeline_store->error !== '');
 }
 $version = $redis->info('server')['redis_version'];
 // Modern hashes must switch before a batch can exceed 128 fields (128 + 256 and crossing below 128) while preserving field TTLs.

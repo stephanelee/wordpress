@@ -135,6 +135,20 @@ local function queued_entry()
 end
 run("set",60,"grouped","v"); local retired_generation = run("flush_group")[1]
 equal(retired_generation .. "|",queued_entry())
+run("set",60,"a","v")
+local first_group = run("flush_group","unused")[1]
+equal(first_group .. "|",queued_entry())
+pending_tail = queued_entry()
+run("set",60,"b","v"); run("flush_group","batch")
+equal("|batch",queued_entry())
+pending_tail = queued_entry()
+run("set",60,"c","v"); run("flush_group","coalesced")
+equal("|batch",queued_entry())
+db["namespace:sweep-progress"] = {["|batch"]="0|42"}
+run("set",60,"d","v")
+local late_group = run("flush_group","late")[1]
+equal(late_group .. "|",queued_entry())
+pending_tail, db["namespace:sweep-progress"] = nil, nil
 run("set",60,"one","fresh"); run("flush"); equal(false,run("get","one")[1])
 run("record","requests",1); run("record","requests",2)
 equal("EXPIRE",commands[#commands][1]); equal(90000,commands[#commands][3])

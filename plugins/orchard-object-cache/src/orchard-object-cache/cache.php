@@ -62,9 +62,13 @@ final class Orchard_Object_Cache {
 
 	private static function plans_by_id( $plans ): array {
 		if ( isset( $plans['id'] ) ) {
-			return array( $plans['id'] => $plans );
+			$plans = array( $plans['id'] => $plans );
 		}
-		return is_array( $plans ) ? $plans : array();
+		$now = time();
+		return array_filter( is_array( $plans ) ? $plans : array(), static function ( $plan ) use ( $now ) {
+			$saved = $plan['saved'] ?? null;
+			return is_int( $saved ) && $saved <= $now && $saved > $now - 86400;
+		} );
 	}
 
 	private function scope( $group ): string {
@@ -419,12 +423,17 @@ final class Orchard_Object_Cache {
 				ksort( $group, SORT_STRING );
 				return array_values( $group );
 			}, $this->learned );
-			$plans = $route['plans'];
+			$plans = self::plans_by_id( $route['plans'] );
 			$previous = $plans[ $route['id'] ] ?? null;
 			if ( ! $previous || $previous['keys'] !== $keys || time() - $previous['saved'] > 3600 ) {
 				unset( $plans[ $route['id'] ] );
 				$plans[ $route['id'] ] = array( 'id' => $route['id'], 'keys' => $keys, 'saved' => time() );
-				$this->set( $route['slot'], array_slice( $plans, -4, null, true ), 'orchard-url-plans', 86400 );
+				// A busy path must never extend the retention of a quieter sibling.
+				$plans = array_slice( $plans, -4, null, true );
+				$ttl = min( array_column( $plans, 'saved' ) ) + 86400 - (int) ceil( microtime( true ) );
+				if ( $ttl > 0 ) {
+					$this->set( $route['slot'], $plans, 'orchard-url-plans', $ttl );
+				}
 			}
 		}
 		$this->learned = array();
@@ -461,7 +470,9 @@ final class Orchard_Object_Cache {
 		if ( $op === 'add' && wp_suspend_cache_addition() ) {
 			return $result;
 		}
-		$batches = \count( $data ) <= 256 ? array( $data ) : array_chunk( $data, 256, true );
+		// With the circuit open there is no Redis payload to bound. Check the
+		// recovery marker once per bulk operation, never across separate calls.
+		$batches = $this->store->error !== '' || \count( $data ) <= 256 ? array( $data ) : array_chunk( $data, 256, true );
 		foreach ( $batches as $batch ) {
 			$args       = array( $this->redis_expiry( $until ) );
 			$entries    = array();
@@ -618,8 +629,8 @@ final class Orchard_Object_Cache {
 				$result[ $key ] = false;
 			}
 		}
-		if ( ! isset( $this->volatile[ $group ] ) ) {
-			foreach ( array_chunk( $pending, 256 ) as $batch ) {
+		if ( $pending && ! isset( $this->volatile[ $group ] ) ) {
+			foreach ( $this->store->error !== '' ? array( $pending ) : array_chunk( $pending, 256 ) as $batch ) {
 				$reply = $this->store->run( 'delete', $scope, $batch );
 				if ( null === $reply ) {
 					$this->store->mark_unconfirmed();
