@@ -376,7 +376,7 @@ function orchard_page_cache_meta_serial_name( $type ) {
 }
 
 function orchard_page_cache_rotate_meta_serial( $type ) {
-	update_option( orchard_page_cache_meta_serial_name( $type ), wp_generate_uuid4(), false );
+	return update_option( orchard_page_cache_meta_serial_name( $type ), wp_generate_uuid4(), false );
 }
 
 function orchard_page_cache_private_meta_key( $type, $key ) {
@@ -580,7 +580,10 @@ function orchard_page_cache_register_changes() {
 	// Core cleans the affected terms after updating their counts, including deferred recounts.
 	add_action( 'clean_term_cache', static function ( $ids, $taxonomy, $clean_taxonomy ) {
 		if ( ! $clean_taxonomy && $ids ) {
-			orchard_page_cache_rotate_meta_serial( 'term' );
+			if ( ! orchard_page_cache_rotate_meta_serial( 'term' ) ) {
+				orchard_page_cache_invalidate();
+				return;
+			}
 			orchard_page_cache_invalidate_urls( array(), array(), false, array( 'term-list/' . $taxonomy, 'term-list/' ), false );
 		}
 	}, 10, 3 );

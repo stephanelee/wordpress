@@ -364,6 +364,22 @@ orchard_test_expect( array() === $observed->getValue() && array() === $observed_
 Orchard_Page_Delivery::observe_term_listing( (object) array( 'query_vars' => array( 'taxonomy' => array( 'category' ), 'hide_empty' => false ) ) );
 orchard_test_expect( array( 'term-list/category', 'term-list-all/category' ) === array_keys( $observed->getValue() ) && array( 'term' ) === array_keys( $observed_serials->getValue() ),
 	'A listing of empty terms missed its dependencies' );
+
+// This first render has observed the listing but has no dependency row yet.
+$context = array( 'url' => home_url( '/new-counts-' . wp_generate_uuid4() . '/' ), 'epoch' => orchard_test_epoch(), 'rev' => '' );
+orchard_test_expect( orchard_page_cache_context_current( $context ), 'New listing should start current' );
+$fail_term_serial = static function ( $sql ) {
+	return 0 === strpos( $sql, 'UPDATE ' ) && false !== strpos( $sql, 'orchard_pc_meta_serial_term' ) ? '' : $sql;
+};
+add_filter( 'query', $fail_term_serial );
+try {
+	wp_update_term_count_now( array( $cat['term_taxonomy_id'] ), 'category' );
+} finally {
+	remove_filter( 'query', $fail_term_serial );
+}
+orchard_test_expect( $current->invoke( null ), 'Failed recount write unexpectedly changed the term serial' );
+orchard_test_expect( orchard_test_epoch() !== $context['epoch'] && ! orchard_page_cache_context_current( $context ),
+	'A failed term serial write left an in-flight listing publishable' );
 $observed->setValue( null, array() );
 $observed_serials->setValue( null, array() );
 
