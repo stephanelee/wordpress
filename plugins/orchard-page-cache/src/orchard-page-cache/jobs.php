@@ -27,9 +27,9 @@ function orchard_page_cache_queue( $kind, $url ) {
 	if ( $kind === 'purge' && ! orchard_page_cache_index_get( $name ) &&
 		orchard_page_cache_job_count( 'purge' ) >= max( 30, (int) apply_filters( 'orchard_page_cache_purge_limit', 500 ) ) &&
 		orchard_page_cache_purge_everything() ) {
-		return;
+		return true;
 	}
-	orchard_page_cache_index_set( $name, wp_json_encode( array( 'url' => $url, 'token' => wp_generate_uuid4() ) ) );
+	return orchard_page_cache_index_set( $name, wp_json_encode( array( 'url' => $url, 'token' => wp_generate_uuid4() ) ) );
 }
 
 function orchard_page_cache_purge_everything() {
@@ -195,14 +195,16 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 	global $wpdb;
 	$epoch = $epoch ?? get_option( 'orchard_page_cache_epoch' );
 	$all = array();
+	$parents = array();
 	foreach ( array_unique( array_filter( $urls, 'is_string' ) ) as $original ) {
+		// An excluded source can still supply content to a cacheable reader.
 		$url = orchard_page_cache_url( $original );
+		$parents[] = $url ?: $original;
 		if ( ! $url ) {
 			continue;
 		}
 		$all[ $url ] = true;
 	}
-	$parents = array_keys( $all );
 	if ( is_array( $dependencies ) ) {
 		$parents = array_merge( $parents, $dependencies );
 	} elseif ( $urls ) {
@@ -211,17 +213,20 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 	if ( $page_list_changed ) {
 		$parents[] = ORCHARD_PAGE_LIST_DEPENDENCY;
 	}
-	foreach ( $parents as $parent ) {
+	foreach ( array_unique( $parents ) as $parent ) {
 		$prefix = orchard_page_cache_child_prefix( $epoch, $parent );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read indexed dependencies by prefix at invalidation time.
-		$children = $wpdb->get_results( $wpdb->prepare(
+		$result = $wpdb->query( $wpdb->prepare(
 			"SELECT child.option_value AS child, revision.option_value AS reader_revision
 			FROM {$wpdb->prefix}orchard_pc_index AS child
 			LEFT JOIN {$wpdb->prefix}orchard_pc_index AS revision ON SUBSTR(child.option_value,1,1)='['
 				AND revision.option_name=CONCAT(%s,SUBSTR(child.option_name,-64))
 			WHERE child.option_name LIKE %s", 'orchard_pc_v2_' . $epoch . '_r_', $wpdb->esc_like( $prefix ) . '%'
 		) );
-		foreach ( $children as $row ) {
+		if ( false === $result || $wpdb->last_error ) {
+			return false;
+		}
+		foreach ( $wpdb->last_result as $row ) {
 			$child = $row->child;
 			if ( '[' === substr( $child, 0, 1 ) ) {
 				$reader = json_decode( $child, true );
@@ -241,7 +246,16 @@ function orchard_page_cache_related_pages( $urls, $epoch = null, $page_list_chan
 function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_changed = false, $dependencies = null, $recent = true ) {
 	$settings = orchard_page_cache_settings();
 	$epoch = get_option( 'orchard_page_cache_epoch' );
+	// Fence renders already holding old query results, before enumerating their readers.
+	if ( ( $recent || $page_list_changed ) && ! update_option( orchard_page_cache_meta_serial_name( 'render' ), wp_generate_uuid4(), true ) ) {
+		orchard_page_cache_invalidate();
+		return;
+	}
 	$affected = orchard_page_cache_related_pages( $urls, $epoch, $page_list_changed, $dependencies );
+	if ( false === $affected ) {
+		orchard_page_cache_invalidate();
+		return;
+	}
 	$no_page_read_the_change = ! $affected && ! $recent && $urls === $warm;
 	if ( $no_page_read_the_change ) {
 		return;
@@ -251,8 +265,9 @@ function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_
 			orchard_page_cache_invalidate();
 			return;
 		}
-		if ( $settings['edge'] ) {
-			orchard_page_cache_queue( 'purge', $url );
+		if ( $settings['edge'] && ! orchard_page_cache_queue( 'purge', $url ) ) {
+			orchard_page_cache_invalidate( true );
+			return;
 		}
 	}
 	if ( $settings['edge'] ) {
@@ -260,7 +275,7 @@ function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_
 	}
 	if ( $settings['preload'] ) {
 		$warm_urls = $urls === $warm && ! $page_list_changed ? $affected : orchard_page_cache_related_pages( $warm, $epoch, false, $dependencies );
-		foreach ( $warm_urls as $url ) {
+		foreach ( $warm_urls ?: array() as $url ) {
 			orchard_page_cache_queue( 'warm', $url );
 		}
 		if ( $recent ) {

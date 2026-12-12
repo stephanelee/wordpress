@@ -50,6 +50,40 @@ foreach ( array( 'wp_block', 'wp_template', 'wp_template_part', 'wp_navigation',
 	orchard_test_expect( $epoch_at_delete && orchard_test_epoch() !== $epoch_at_delete, "$type deletion missed the purge after core cache cleanup" );
 }
 
+$source = orchard_test_post( 'page' );
+$source_url = get_permalink( $source );
+$reader = home_url( '/excerpt-reader/' );
+$exclude_source = static function ( $settings ) use ( $source_url ) {
+	$settings['exclusions'] = wp_parse_url( $source_url, PHP_URL_PATH );
+	return $settings;
+};
+add_filter( 'option_orchard_page_cache_settings', $exclude_source );
+orchard_test_expect( ! orchard_page_cache_url( $source_url ), 'Source should be excluded' );
+orchard_page_cache_register_dependency( orchard_test_epoch(), $source_url, $reader, orchard_page_cache_revision( $reader ) );
+wp_update_post( array( 'ID' => $source, 'post_excerpt' => 'Changed excerpt' ) );
+remove_filter( 'option_orchard_page_cache_settings', $exclude_source );
+orchard_test_expect( '' !== orchard_page_cache_revision( $reader ), 'Excluded source missed its reader' );
+
+$serial = new ReflectionMethod( 'Orchard_Page_Delivery', 'observe_meta_serial' );
+$current = new ReflectionMethod( 'Orchard_Page_Delivery', 'meta_serials_unchanged' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$serial->setAccessible( true );
+	$current->setAccessible( true );
+}
+$serial->invoke( null, 'render' );
+orchard_test_expect( $current->invoke( null ), 'New render should be current' );
+orchard_test_post( 'post' );
+orchard_test_expect( ! $current->invoke( null ), 'A render started before publication remained current' );
+
+$epoch = orchard_test_epoch();
+$fail_lookup = static function ( $sql ) {
+	return false !== strpos( $sql, 'SELECT child.option_value' ) ? '' : $sql;
+};
+add_filter( 'query', $fail_lookup );
+orchard_page_cache_invalidate_urls( array( $reader ) );
+remove_filter( 'query', $fail_lookup );
+orchard_test_expect( $epoch !== orchard_test_epoch(), 'A failed dependency lookup left old readers active' );
+
 // Simulate a failed revision write without breaking the options table used for full invalidation.
 $epoch = orchard_test_epoch();
 $url = home_url( '/failed-revision/' );
@@ -231,6 +265,14 @@ $wanted = get_option( 'orchard_page_cache_edge_wanted' );
 add_filter( 'option_orchard_page_cache_settings', $enable_edge );
 update_post_meta( $article, '_price', '3.50' );
 orchard_test_expect( $before === orchard_page_cache_index_get( $row ) && orchard_page_cache_index_get( orchard_page_cache_job_name( 'purge', $url ) ), 'Post meta caused an unrelated front-page purge or missed its post' );
+$count_reader = home_url( '/category-counts/' );
+$any_reader = home_url( '/all-counts/' );
+orchard_page_cache_register_dependency( $epoch, 'term-list/category', $count_reader );
+orchard_page_cache_register_dependency( $epoch, 'term-list/', $any_reader );
+wp_update_term_count_now( array( $cat['term_taxonomy_id'] ), 'category' );
+foreach ( array( $count_reader, $any_reader ) as $reader ) {
+	orchard_test_expect( orchard_page_cache_revision( $reader ) !== '', 'Term recount missed a listing' );
+}
 $term_reader = home_url( '/ordered-categories/' );
 orchard_page_cache_register_dependency( $epoch, 'term-list/category', $term_reader );
 update_term_meta( $cat['term_id'], 'order', 42 );
@@ -322,6 +364,22 @@ orchard_test_expect( array() === $observed->getValue() && array() === $observed_
 Orchard_Page_Delivery::observe_term_listing( (object) array( 'query_vars' => array( 'taxonomy' => array( 'category' ), 'hide_empty' => false ) ) );
 orchard_test_expect( array( 'term-list/category', 'term-list-all/category' ) === array_keys( $observed->getValue() ) && array( 'term' ) === array_keys( $observed_serials->getValue() ),
 	'A listing of empty terms missed its dependencies' );
+
+// This first render has observed the listing but has no dependency row yet.
+$context = array( 'url' => home_url( '/new-counts-' . wp_generate_uuid4() . '/' ), 'epoch' => orchard_test_epoch(), 'rev' => '' );
+orchard_test_expect( orchard_page_cache_context_current( $context ), 'New listing should start current' );
+$fail_term_serial = static function ( $sql ) {
+	return 0 === strpos( $sql, 'UPDATE ' ) && false !== strpos( $sql, 'orchard_pc_meta_serial_term' ) ? '' : $sql;
+};
+add_filter( 'query', $fail_term_serial );
+try {
+	wp_update_term_count_now( array( $cat['term_taxonomy_id'] ), 'category' );
+} finally {
+	remove_filter( 'query', $fail_term_serial );
+}
+orchard_test_expect( $current->invoke( null ), 'Failed recount write unexpectedly changed the term serial' );
+orchard_test_expect( orchard_test_epoch() !== $context['epoch'] && ! orchard_page_cache_context_current( $context ),
+	'A failed term serial write left an in-flight listing publishable' );
 $observed->setValue( null, array() );
 $observed_serials->setValue( null, array() );
 
@@ -1334,5 +1392,17 @@ $render_listing( $recent_comments_reader, static function () { Orchard_Page_Deli
 $comments_revision = orchard_page_cache_revision( $recent_comments_reader );
 wp_update_post( array( 'ID' => $commented_post, 'post_content' => 'Body edit ' . wp_generate_uuid4() ) );
 orchard_test_expect( $comments_revision === orchard_page_cache_revision( $recent_comments_reader ), 'A body edit of a commented post refreshed a Recent Comments widget' );
+
+$purge_url = home_url( '/failed-purge/' );
+$fail_purge = static function ( $sql ) use ( $purge_url ) {
+	return 0 === strpos( $sql, 'REPLACE INTO' ) && false !== strpos( $sql, orchard_page_cache_job_name( 'purge', $purge_url ) ) ? '' : $sql;
+};
+$epoch = orchard_test_epoch();
+add_filter( 'option_orchard_page_cache_settings', $enable_edge );
+add_filter( 'query', $fail_purge );
+orchard_page_cache_invalidate_urls( array( $purge_url ) );
+remove_filter( 'query', $fail_purge );
+remove_filter( 'option_orchard_page_cache_settings', $enable_edge );
+orchard_test_expect( $epoch !== orchard_test_epoch() && orchard_test_epoch() === get_option( 'orchard_page_cache_edge_wanted' ), 'Failed purge job missed full purge' );
 
 WP_CLI::success( 'Cache invalidation and managed file regression checks passed.' );
