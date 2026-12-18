@@ -196,8 +196,9 @@ final class Orchard_Page_Changes {
 		unset( self::$before[ $id ] );
 		$old_link = $previous['permalink'] ?? null;
 		$public_page = self::listed_page( $post ) || self::listed_page( $before );
-		if ( $public_page ) {
-			orchard_page_cache_rotate_meta_serial( 'page_content' );
+		if ( $public_page && ! orchard_page_cache_rotate_meta_serial( 'page_content' ) ) {
+			orchard_page_cache_invalidate();
+			return;
 		}
 		if ( self::page_body_update( $post, $before, $old_link ) ) {
 			$permalink = array( get_permalink( $post ) );
@@ -248,8 +249,9 @@ final class Orchard_Page_Changes {
 		}
 		$change = self::$deletions[ $id ];
 		unset( self::$deletions[ $id ] );
-		if ( $change['listed_page'] ) {
-			orchard_page_cache_rotate_meta_serial( 'page_content' );
+		if ( $change['listed_page'] && ! orchard_page_cache_rotate_meta_serial( 'page_content' ) ) {
+			orchard_page_cache_invalidate();
+			return;
 		}
 		foreach ( $change['attachments'] as $attachment ) {
 			// Core reparents attachments in one SQL update that skips their caches.
@@ -375,8 +377,8 @@ function orchard_page_cache_meta_serial_name( $type ) {
 	return 'post' === $type ? 'orchard_pc_meta_serial' : 'orchard_pc_meta_serial_' . $type;
 }
 
-function orchard_page_cache_rotate_meta_serial( $type ) {
-	update_option( orchard_page_cache_meta_serial_name( $type ), wp_generate_uuid4(), false );
+function orchard_page_cache_rotate_meta_serial( $type, $autoload = false ) {
+	return update_option( orchard_page_cache_meta_serial_name( $type ), wp_generate_uuid4(), $autoload );
 }
 
 function orchard_page_cache_private_meta_key( $type, $key ) {
@@ -423,7 +425,10 @@ function orchard_page_cache_object_meta_changed( $type, $id, $key ) {
 			$urls[] = get_permalink( $comment->comment_post_ID );
 		}
 	}
-	orchard_page_cache_rotate_meta_serial( $private ? $type . '_private' : $type );
+	if ( ! orchard_page_cache_rotate_meta_serial( $private ? $type . '_private' : $type ) ) {
+		orchard_page_cache_invalidate();
+		return;
+	}
 	orchard_page_cache_invalidate_urls( $urls, $urls, false, $readers, false );
 }
 
@@ -435,7 +440,10 @@ function orchard_page_cache_meta_readers( $type, $id, $key ) {
 }
 
 function orchard_page_cache_term_created( $id, $tt_id, $taxonomy ) {
-	orchard_page_cache_rotate_meta_serial( 'term' );
+	if ( ! orchard_page_cache_rotate_meta_serial( 'term' ) ) {
+		orchard_page_cache_invalidate();
+		return;
+	}
 	orchard_page_cache_invalidate_urls( array(), array(), false, array( 'term-list-all/' . $taxonomy, 'term-list-all/' ), false );
 }
 
@@ -456,7 +464,10 @@ function orchard_page_cache_post_meta( $meta, $id, $key ) {
 			orchard_page_cache_content_changed();
 			return;
 		}
-		orchard_page_cache_rotate_meta_serial( 'post' );
+		if ( ! orchard_page_cache_rotate_meta_serial( 'post' ) ) {
+			orchard_page_cache_invalidate();
+			return;
+		}
 		$readers = array( 'meta/' . $id . '/' . strtolower( $key ), 'meta/' . $id . '/' );
 		if ( ! orchard_page_cache_can_be_listed( $post ) ) {
 			orchard_page_cache_invalidate_urls( array(), array(), false, $readers, false );
@@ -577,6 +588,16 @@ function orchard_page_cache_register_changes() {
 	add_action( 'add_term_relationship', array( 'Orchard_Page_Changes', 'changing_terms' ), 10, 3 );
 	add_action( 'delete_term_relationships', array( 'Orchard_Page_Changes', 'removing_terms' ), 10, 3 );
 	add_action( 'deleted_term_relationships', array( 'Orchard_Page_Changes', 'changed_terms' ), 10, 3 );
+	// Core cleans the affected terms after updating their counts, including deferred recounts.
+	add_action( 'clean_term_cache', static function ( $ids, $taxonomy, $clean_taxonomy ) {
+		if ( ! $clean_taxonomy && $ids ) {
+			if ( ! orchard_page_cache_rotate_meta_serial( 'term' ) ) {
+				orchard_page_cache_invalidate();
+				return;
+			}
+			orchard_page_cache_invalidate_urls( array(), array(), false, array( 'term-list/' . $taxonomy, 'term-list/' ), false );
+		}
+	}, 10, 3 );
 	add_action( 'created_term', 'orchard_page_cache_term_created', 10, 3 );
 	add_action( 'edited_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );
 	add_action( 'delete_term', array( 'Orchard_Page_Changes', 'term_changed' ), 10, 3 );

@@ -21,12 +21,15 @@ final class Orchard_Page_Delivery {
 	private static $dependency_limit = false;
 	private static $meta_serials = array();
 	private static $page_content_serial;
+	private static $initial_epoch;
 	private static $page_sources = array();
 	private static $page_query_dependencies = array();
 	private static $listings = array();
 
 	public static function observe_dependencies() {
 		if ( ! is_admin() && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) && 'GET' === orchard_page_cache_request_value( 'REQUEST_METHOD' ) ) {
+			self::$initial_epoch = get_option( 'orchard_page_cache_epoch' );
+			self::observe_meta_serial( 'render' );
 			// The main query may fetch a page before the template reveals that it uses the body.
 			self::$page_content_serial = (string) get_option( orchard_page_cache_meta_serial_name( 'page_content' ), '' );
 			add_action( 'orchard_page_cache_read_page_content', array( __CLASS__, 'read_page_content' ) );
@@ -678,11 +681,14 @@ REGEX;
 			if ( ! self::validate_output( $body, $headers ) ) {
 				return;
 			}
+			if ( is_page() ) {
+				self::$meta_serials['page_content'] = self::$page_content_serial;
+			}
 			foreach ( self::$page_query_dependencies as $dependency ) {
 				self::dependency( $dependency, false, self::$context['rev'] );
 				self::$meta_serials['page_content'] = self::$page_content_serial;
 			}
-			if ( ! self::$dependencies_registered || ! self::register_metadata() || ! orchard_page_cache_context_current( self::$context ) ) {
+			if ( self::$context['epoch'] !== self::$initial_epoch || ! self::$dependencies_registered || ! self::register_metadata() || ! orchard_page_cache_context_current( self::$context ) ) {
 				self::private_response();
 				return;
 			}
