@@ -42,7 +42,7 @@ node --test plugins/orchard-page-cache/tests/viewport.test.js
 cd plugins/orchard-object-cache && lua5.1 tests/lua.lua
 ```
 
-The full integration matrix runs in `Orchard plugin checks` on pull requests and pushes to `main`. The required status check is **Orchard CI**. It tests both plugins on WordPress 7.2 with PHP 8.3 and 8.6, and tests Page Cache on WordPress 6.9/PHP 7.4 and Object Cache on WordPress 6.9/PHP 8.0. The PHP 8.3 jobs also run the WordPress.org Plugin Check directory checks.
+The full integration matrix runs in `Orchard plugin checks` on pull requests and pushes to `main` when changes touch `plugins/*/src/**`; documentation-only changes skip the heavy jobs while still reporting a successful **Orchard CI** check. Manual `workflow_dispatch` runs unconditional full checks. The required status check is **Orchard CI**. It tests both plugins on WordPress 7.2 with PHP 8.3 and 8.6, and tests Page Cache on WordPress 6.9/PHP 7.4 and Object Cache on WordPress 6.9/PHP 8.0. The PHP 8.3 jobs also run the WordPress.org Plugin Check directory checks.
 
 Standalone PHP suites can be run against a disposable WordPress install with WP-CLI, for example:
 
