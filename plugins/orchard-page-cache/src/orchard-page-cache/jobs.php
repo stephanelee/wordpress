@@ -247,7 +247,7 @@ function orchard_page_cache_invalidate_urls( $urls, $warm = array(), $page_list_
 	$settings = orchard_page_cache_settings();
 	$epoch = get_option( 'orchard_page_cache_epoch' );
 	// Fence renders already holding old query results, before enumerating their readers.
-	if ( ( $recent || $page_list_changed ) && ! update_option( orchard_page_cache_meta_serial_name( 'render' ), wp_generate_uuid4(), true ) ) {
+	if ( ! orchard_page_cache_rotate_meta_serial( 'render', true ) ) {
 		orchard_page_cache_invalidate();
 		return;
 	}
