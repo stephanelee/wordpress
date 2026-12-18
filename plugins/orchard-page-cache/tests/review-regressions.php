@@ -383,6 +383,43 @@ orchard_test_expect( orchard_test_epoch() !== $context['epoch'] && ! orchard_pag
 $observed->setValue( null, array() );
 $observed_serials->setValue( null, array() );
 
+// A metadata edit fences renders that capture the new type serial after the write.
+$serial->invoke( null, 'render' );
+update_post_meta( $article, '_orchard_render_fence', 'changed' );
+$serial->invoke( null, 'post' );
+orchard_test_expect( ! $current->invoke( null ), 'A post metadata edit left a render started before publication current' );
+$observed_serials->setValue( null, array() );
+
+$epoch = orchard_test_epoch();
+$post_serial_before = get_option( 'orchard_pc_meta_serial' );
+$fail_post_serial = static function ( $sql ) {
+	return 0 === strpos( $sql, 'UPDATE ' ) && false !== strpos( $sql, "'orchard_pc_meta_serial'" ) ? '' : $sql;
+};
+add_filter( 'query', $fail_post_serial );
+try {
+	update_post_meta( $article, '_orchard_failed_serial', '1.00' );
+} finally {
+	remove_filter( 'query', $fail_post_serial );
+}
+orchard_test_expect( get_option( 'orchard_pc_meta_serial' ) === $post_serial_before, 'Failed post serial write unexpectedly changed the serial' );
+orchard_test_expect( orchard_test_epoch() !== $epoch, 'Failed post serial write did not fall back to a full invalidation' );
+
+$page_for_serial = orchard_test_post( 'page' );
+update_option( 'orchard_pc_meta_serial_page_content', wp_generate_uuid4(), false );
+$page_serial_before = get_option( 'orchard_pc_meta_serial_page_content' );
+$epoch = orchard_test_epoch();
+$fail_page_serial = static function ( $sql ) {
+	return 0 === strpos( $sql, 'UPDATE ' ) && false !== strpos( $sql, "'orchard_pc_meta_serial_page_content'" ) ? '' : $sql;
+};
+add_filter( 'query', $fail_page_serial );
+try {
+	wp_update_post( array( 'ID' => $page_for_serial, 'post_content' => 'Updated page body with a failed serial write' ) );
+} finally {
+	remove_filter( 'query', $fail_page_serial );
+}
+orchard_test_expect( get_option( 'orchard_pc_meta_serial_page_content' ) === $page_serial_before, 'Failed page content serial write unexpectedly changed the serial' );
+orchard_test_expect( orchard_test_epoch() !== $epoch, 'Failed page content serial write did not fall back to a full invalidation' );
+
 global $wpdb;
 $draft = orchard_test_post( 'post', 'draft' );
 $serial = get_option( 'orchard_pc_meta_serial' );
